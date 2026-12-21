@@ -1,0 +1,36 @@
+# 模拟操作员（开发说明 §4）。模拟操作员扮演“现场人员”，不是导航系统，
+# 因此它有自己的经验参数；导航与识别只从本体读取，不读这个文件。【全部为假设】
+
+initial_feed: 1.0             # 步 13 通料时每炉膛初始进料 t/h
+initial_fuel_ratio: 2.4
+gap_ab_s: [3, 8]              # A、B 炉膛先后操作的间隔
+blocks:
+  A: {load_max: 70}
+  B: {load_max: 90}
+  C: {load_max: 100, max_step: 1.0}
+  D: {cot_target: 835, ds_target: 1500, ds_step: 125}
+ds_hold: 2880                 # 步 17
+ds_after_19: 2000             # 步 19
+burner_interval_s: [15, 30]   # 步 18 外操逐个点燃
+burner_fuel_trim_every: 4     # 每点 4 支，QIC 减 4×0.6
+steady:                       # 操作员自己的“看平稳”习惯（与本体判据接近但独立）
+  hold_s: 90
+  cot_slope: 1.0
+  cot_std: 2.0
+  feed_slope: 0.3
+  fg_slope: 2.0
+o2_low: 2.0
+o2_high: 3.0
+o2_force_low: 1.6             # damper_policy=0 时只在 O2 低于此值时调风门
+damper_step: 3.0
+step21: {tdic: 80, nox_target: 28}
+nox_trim: {high: 28.5, step: 2.0, cooldown_s: 180}   # 轮间微调注氨
+
+styles:                       # 风格默认范围（§4.2）
+  feed_step: [1.0, 3.0]
+  fuel_ratio: [1.8, 3.0]
+  fuel_delay: [20, 90]
+  wait_extra: [0, 120]
+  cot_step: [8, 15]
+  mistake_prob: 0.15
+  mistake_factor: 2.5

@@ -1,0 +1,118 @@
+# 裂解炉模拟器参数（开发说明 §3）。全部数值为【假设】，只为让演示合理。
+# 模拟器代码只认“角色名”，位号全部由此文件按模板展开，代码中不写死位号。
+
+pfx: "01"
+dt: 1.0
+hearths: [A, B]
+coils: {A: [1, 2, 3, 4], B: [5, 6, 7, 8]}
+
+# ---------------- 位号模板 ----------------
+# {pfx} 炉号前缀；{h} 炉膛 A/B；{c} 炉管组号
+tags:
+  furnace:
+    mode: "HZS{pfx}001"              # 0=热备 1=运行 2=停车
+    trip_first: "FRIST_TRIP_NUM{pfx}"
+    o2: "AI{pfx}101O"
+    draft: "PIC{pfx}000.PV"
+    nox: "AI{pfx}101N"
+    nh3_sp: "FIC{pfx}951.SP"
+    nh3: "FIC{pfx}951.PV"
+    vhs: ["TZT{pfx}094A", "TZT{pfx}094B", "TZT{pfx}094C"]
+    drum: ["LZT{pfx}090", "LZT{pfx}091", "LZT{pfx}092"]
+    scr: ["TZT{pfx}180A", "TZT{pfx}180B", "TZT{pfx}180C"]
+  hearth:
+    feed_sp: "FIC{pfx}000{h}.SP"
+    feed_pv: "FIC{pfx}000{h}.PV"
+    cot_avg: "TIC{pfx}000{h}.PV"
+    qic_op: "QIC{pfx}081{h}.OP"
+    qic_mode: "QZY{pfx}081{h}"       # 1=自动 0=手动
+    fg_p: ["PZT{pfx}084{h}A", "PZT{pfx}084{h}B", "PZT{pfx}084{h}C"]
+    sec_valve: "HZSO_{pfx}084{h}"
+    sec_p: "PI{pfx}085{h}"
+    feed_valve: "XZSO_{pfx}010{h}"
+    tdic: "TDIC{pfx}000{h}.OP"       # 组间偏差修正强度 0~100%
+  hearth_specific:
+    A: {feed_p: ["PZT{pfx}010A", "PZT{pfx}010B", "PZT{pfx}010C"], damper: ["HV{pfx}080", "HV{pfx}081"]}
+    B: {feed_p: ["PZT{pfx}040A", "PZT{pfx}040B", "PZT{pfx}040C"], damper: ["HV{pfx}082", "HV{pfx}083"]}
+  coil:
+    coil_feed: "FIC{pfx}01{c}.PV"
+    coil_ds_sp: "FIC{pfx}04{c}.SP"
+    coil_ds: "FIC{pfx}04{c}.PV"
+    coil_cot: "TY{pfx}01{c}.PV"
+  shared:
+    header_p: "PIC00010.PV"
+    hv: "AI93001"
+  affected:                           # F-002 只作为受影响对象
+    f002_feed_p: ["PZT02010A", "PZT02010B", "PZT02010C"]
+
+# 可写位号（角色）及其操作日志动作类型
+writable:
+  mode: MODE
+  nh3_sp: SP
+  feed_sp: SP
+  qic_op: OP
+  qic_mode: MODE
+  sec_valve: VALVE
+  feed_valve: VALVE
+  tdic: OP
+  damper: OP
+  coil_ds_sp: SP
+
+# ---------------- 炉膛模型 ----------------
+model:
+  design_feed_per_hearth: 20.0        # t/h，100% 负荷
+  feed_tau: 20.0
+  coil_feed_dev: 0.015                # 每组 ±1.5%
+  ds_tau: 15.0
+  ds_hot_standby: 2880.0              # kg/h 每组
+  fg_gain: 2.0                        # FG_P = 2.0 × QIC_OP (kPa)
+  fg_tau: 10.0
+  burners_per_hearth: 24
+  burner_heat: 0.6                    # 每支相当于底部输出 0.6%
+  sec_p_open: 60.0
+  sec_p_tau: 20.0
+  q_req: {base: 30.0, per_feed: 2.4, per_ds: 0.002, ds_ref: 11520.0}
+  cot: {base: 790.0, gain: 6.0, dead_s: 20, tau: 120.0, noise: 0.5, coil_bias_max: 6.0}
+  o2: {base: 2.5, gain: 0.08, req_base: 20.0, req_per_q: 0.5, tau: 30.0}
+  draft: {base: -35.0, gain: -0.4, ref: 50.0, tau: 10.0}
+  vhs: {base: 505.0, per_q: 0.25, tau: 90.0, damper_rate_lim: 5.0, bump: 8.0}
+  drum: {base: 50.0, noise: 0.3, per_rate: -0.4, max_dev: 5.0, tau: 30.0}
+  scr: {base: 250.0, per_q: 1.2, tau: 300.0}
+  nox: {base: 25.0, per_q: 0.15, per_nh3: -0.8, tau: 30.0}
+  nh3_tau: 10.0
+  nh3_hot_standby: 6.0                # 热备时已投注氨，NOx 约 25
+  # 原料总管：dP 由 F-001 进料变化率驱动，回复 τ=60 s。
+  # 实现：d(dev)/dt = -gain × d(F_A+F_B)/dt[t/h/min] / 60 - dev/τ
+  # gain 已标定：基准 0.55 每炉膛提 2 t/h → 约 0.50；基准 0.45 提 6 t/h → < 0.35（见 tests）。
+  header: {base: 0.55, gain: 0.02, tau: 60.0, noise: 0.001}
+  feed_p_drop: 0.01                   # 炉膛原料压力 = HEADER_P − 0.01 × FEED_PV/20
+  f002_drop: 0.02
+  meas_noise: 0.002                   # 三取二变送器的小噪声（相对量程）
+
+# ---------------- 联锁（三取二） ----------------
+# vote: low/high = 三取二表决（取中值）
+interlocks:
+  - {id: LIMIT-02, code: 2, name: 原料压力低低, group: hearth.feed_p, vote: low, op: le, limit: 0.35, delay_s: 7,
+     action: {if_role: qic_mode, eq: 1, then: partial, else: full}}
+  - {id: LIMIT-03, code: 3, name: 底部燃料气压力低低, group: hearth.fg_p, vote: low, op: le, limit: 12.0, delay_s: 0,
+     action: full}
+  - {id: LIMIT-04, code: 4, name: 超高压蒸汽温度高高, group: furnace.vhs, vote: high, op: ge, limit: 535.0, delay_s: 0,
+     action: full}
+  - {id: LIMIT-05, code: 5, name: 汽包液位低低, group: furnace.drum, vote: low, op: le, limit: 12.0, delay_s: 0,
+     action: full}
+  - {id: LIMIT-06, code: 6, name: SCR床层温度低, group: furnace.scr, vote: low, op: le, limit: 200.0, delay_s: 5,
+     action: cut_nh3}
+
+# ---------------- 报警（H/L） ----------------
+# 注：说明书写 COT > 810 报警，但循环块 D 的设计 COT 为 835，会持续报警；
+#     这里 H 限放到 845，可改回。
+alarms:
+  - {tag_role: hearth.cot_avg, type: L, limit: 775.0}
+  - {tag_role: hearth.cot_avg, type: H, limit: 845.0}
+  - {tag_role: hearth.fg_p, vote: low, type: L, limit: 25.0}
+  - {tag_role: hearth.feed_p, vote: low, type: L, limit: 0.42}
+  - {tag_role: furnace.vhs, vote: high, type: H, limit: 528.0}
+  - {tag_role: furnace.nox, type: H, limit: 30.0}
+  - {tag_role: furnace.o2, type: L, limit: 1.0}
+  - {tag_role: furnace.o2, type: H, limit: 4.0}
+alarm_deadband: 0.01                  # 相对限值，用于恢复判定
