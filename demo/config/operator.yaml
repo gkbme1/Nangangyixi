@@ -34,3 +34,17 @@ styles:                       # 风格默认范围（§4.2）
   cot_step: [8, 15]
   mistake_prob: 0.15
   mistake_factor: 2.5
+  drift_correct: [0.5, 1.0]
+
+drift: {cot_ref: 790, cot_per_qic: 6.0, deadband: 3.0}   # 操作员经验：QIC 1% ≈ COT 6 ℃
+alarm_ack_s: [10, 60]
+irrelevant:                   # 其他单元操作，日志中出现但与投料无关
+  count: [4, 9]
+  horizon_s: 6000
+  pool:
+    - ["LIC30021.SP", SP, 40, 60, "急冷塔液位设定调整"]
+    - ["FIC20015.SP", SP, 10, 30, "F-002 DS 微调"]
+    - ["PIC40002.SP", SP, 1.5, 2.0, "压缩机段间压力设定"]
+    - ["TIC51003.SP", SP, 30, 45, "循环水温度设定"]
+    - ["HV70010", OP, 20, 80, "火炬气阀门调整"]
+    - ["FIC02000A.SP", SP, 18, 20, "F-002 进料微调"]

@@ -38,6 +38,7 @@ class Style:
     cot_step: float = 10.0
     mistake_round: int | None = None  # 循环块 A 中第几轮“调过头”
     mistake_factor: float = 2.5
+    drift_correct: float = 0.7        # 跟燃料时顺带修正 COT 累积偏差的力度（0 = 不修正）
 
     @classmethod
     def random(cls, rng: np.random.Generator, ocfg: dict, **override) -> "Style":
@@ -53,6 +54,7 @@ class Style:
             cot_step=round(u("cot_step")),
             mistake_round=int(rng.integers(2, 5)) if rng.random() < s["mistake_prob"] else None,
             mistake_factor=s["mistake_factor"],
+            drift_correct=round(u("drift_correct"), 2),
         )
         for k, v in override.items():
             setattr(st, k, v)
@@ -162,6 +164,8 @@ class OperatorBot:
         self.burner_next: dict[str, float] = {}
         self.events: list[dict] = []
         self._nox_next = 0.0
+        self.side: list[_Action] = []          # 不阻塞推进的旁路动作（无关日志、报警确认）
+        self._alarms_seen = 0
 
     # ------------------------------------------------------------ utilities
     def v(self, h: str, role: str) -> float:
@@ -220,6 +224,7 @@ class OperatorBot:
         self.steady.update()
         if self.cond:
             self.cond.update(self.t)
+        self._side_tick()
         for a in [a for a in self.queue if a.due <= self.t]:
             self.queue.remove(a)
             if not self.sim.tripped and not self.sim.partial_tripped:
@@ -230,6 +235,27 @@ class OperatorBot:
             return self._on_trip()
         self._nox_trim()
         getattr(self, f"_ph_{self.phase}")()
+
+    def _side_tick(self) -> None:
+        ack = self.o["alarm_ack_s"]
+        while self._alarms_seen < len(self.sim.alarms):
+            al = self.sim.alarms[self._alarms_seen]
+            self._alarms_seen += 1
+            self.side.append(_Action(self.t + self.rng.uniform(*ack), lambda al=al: self.sim.log_only(
+                al.tag, "ACK", f"确认报警 {al.type}")))
+        for a in [a for a in self.side if a.due <= self.t]:
+            self.side.remove(a)
+            a.fn()
+
+    def plan_irrelevant(self, horizon_s: float) -> None:
+        """在投料期间随机插入少量其他单元操作（演示筛选与“不相关”标注）。"""
+        ir = self.o["irrelevant"]
+        for _ in range(int(self.rng.integers(*ir["count"]))):
+            tag, action, lo, hi, note = ir["pool"][int(self.rng.integers(len(ir["pool"])))]
+            old = round(float(self.rng.uniform(lo, hi)), 1)
+            new = round(old + float(self.rng.choice([-1, 1])) * (hi - lo) * 0.05, 1)
+            self.side.append(_Action(self.t + self.rng.uniform(60, horizon_s), lambda tag=tag, action=action,
+                                     note=note, old=old, new=new: self.sim.log_only(tag, action, note, old=old, new=new)))
 
     def _nox_trim(self) -> None:
         """轮间微调：NOx 偏高时加注氨（不属于主导动作）。"""
@@ -268,6 +294,7 @@ class OperatorBot:
     def _ph_PREP(self) -> None:
         if self.sub == "enter":
             self.open_step("PREP")
+            self.plan_irrelevant(self.o["irrelevant"]["horizon_s"])
             f = self.tm.furnace
             for i, txt in enumerate(["确认炉膛吹扫完成", "确认燃料系统正常", "确认急冷锅炉/汽包液位正常",
                                      "确认 DS 热备 2880 kg/h", "确认原料线排凝完成", "确认联锁投用、无旁路"], 1):
@@ -359,7 +386,11 @@ class OperatorBot:
 
         def fuel(h):
             self.leading()
-            self.write(self.tm.hearth[h]["qic_op"], self.cmd(h, "qic_op") + dq, "跟燃料")
+            dc = self.o["drift"]
+            dev = dc["cot_ref"] - self.v(h, "cot_avg")
+            corr = st.drift_correct * dev / dc["cot_per_qic"] if abs(dev) > dc["deadband"] else 0.0
+            self.write(self.tm.hearth[h]["qic_op"], self.cmd(h, "qic_op") + dq + corr,
+                       "跟燃料" + ("（含 COT 修正）" if corr else ""))
 
         if st.strategy == "feed_first":
             d = self.per_hearth(0, feed)
