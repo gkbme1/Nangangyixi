@@ -3,6 +3,21 @@
 设计文档：[`docs/投料导航Demo开发说明_v0.2.md`](../docs/投料导航Demo开发说明_v0.2.md)。按说明书 §14 的顺序分步实现（步骤 1–9）。
 步骤 10 起按《裂解炉自动投料导航概要设计》v0.3（[`docs/裂解炉自动投料导航概要设计_v0.3.docx`](../docs/裂解炉自动投料导航概要设计_v0.3.docx)）修改。
 
+## 启动
+
+需要 Python 3.11+、Node 20.19+ 或 22.12+。在 `demo` 目录下执行（Windows / Linux 命令相同）：
+
+```bash
+pip install -r requirements.txt
+python -m backend.tools.gen_history        # 生成 12 个历史批次
+python -m backend.offline.recognize        # 批次识别
+npm --prefix frontend install
+npm --prefix frontend run build
+python -m uvicorn backend.api.main:app --port 8000     # 打开 http://127.0.0.1:8000
+```
+
+以后再启动只需最后一条。
+
 ## 进度
 
 | 步骤 | 内容 | 状态 |

@@ -367,7 +367,7 @@ def c10(cx: Ctx):
     sug = sorted({p.rsplit("/", 1)[-1] for p in nav_paths if "/suggestions/" in p})
     dcs = [p for p in paths if p.startswith("/api/dcs")]
     src = ROOT / "frontend" / "src"
-    text = (src / "pages" / "Navigate.tsx").read_text() + (src / "components" / "NavParts.tsx").read_text()
+    text = (src / "pages" / "Navigate.tsx").read_text(encoding="utf-8") + (src / "components" / "NavParts.tsx").read_text(encoding="utf-8")
     labels = sorted({l.strip() for l in re.findall(r">([^<>]*)</button>", text) if l.strip()})
     exe = [l for l in labels if "执行" in l]
     writes = re.findall(r"dcsWrite|dcsLight", text)
@@ -395,7 +395,7 @@ def c11(cx: Ctx):
            [p for p in (ROOT / "frontend" / "src").rglob("*.ts*")]
     hits = []
     for p in code:
-        t = p.read_text()
+        t = p.read_text(encoding="utf-8")
         for tg in tags:
             if re.search(rf"['\"`]{re.escape(tg)}['\"`.]", t):
                 hits.append(f"{p.relative_to(ROOT)}:{tg}")
@@ -409,12 +409,12 @@ def c11(cx: Ctx):
     nums = sorted(str(n) for n in nums if len(str(n)) >= 3 and n not in (0, 1))   # 0 / 1 为中性系数，不算阈值
     nhits = []
     for p in [p for p in code if p.parts[-2] in ("engine", "online", "predictor", "offline") and p.suffix == ".py"]:
-        for i, line in enumerate(p.read_text().splitlines(), 1):
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
             body = line.split("#", 1)[0]
             for n in nums:
                 if re.search(rf"(?<![\w.]){re.escape(n)}(?![\w.])", body):
                     nhits.append(f"{p.relative_to(ROOT)}:{i} `{n}`")
-    tool_hits = [p.name for p in (ROOT / "backend" / "tools").glob("*.py") if any(tg in p.read_text() for tg in tags)]
+    tool_hits = [p.name for p in (ROOT / "backend" / "tools").glob("*.py") if any(tg in p.read_text(encoding="utf-8") for tg in tags)]
     ok = same and seg_ver == {cur} and sess_ver <= {cur} and not hits and not nhits
     return ok, [f"离线识别与在线会话用同一个 Engine / SFCRunner 类={same}；识别结果的本体版本 {sorted(seg_ver)}，在线会话版本 {sorted(sess_ver)}，当前发布 {cur}",
                 f"扫描 backend（工具脚本除外）与 frontend/src：本体中 {len(tags)} 个位号 / 回路 id 作为字面量出现 {len(hits)} 处" + (f"：{hits[:5]}" if hits else ""),

@@ -169,8 +169,8 @@ def main(argv=None):
     summary["style"] = style.__dict__
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     (out / "truth.json").write_text(json.dumps(bot.truth(), ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    sim.op_log_frame().to_csv(out / "op_log.csv", index=False)
-    sim.alarm_frame().to_csv(out / "alarms.csv", index=False)
+    sim.op_log_frame().to_csv(out / "op_log.csv", index=False, encoding="utf-8-sig")
+    sim.alarm_frame().to_csv(out / "alarms.csv", index=False, encoding="utf-8-sig")
     sim.history().to_parquet(out / "timeseries.parquet")
     plot(sim, bot, out / "trend.png",
          f"F-001 投料模拟  HV={a.hv}  策略={style.strategy}  结果={summary['result']}")

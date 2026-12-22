@@ -257,7 +257,7 @@ def test_navigation_page_has_no_execute_button():
     import re
     from pathlib import Path
     src = Path(__file__).resolve().parents[1] / "frontend" / "src"
-    text = (src / "pages" / "Navigate.tsx").read_text() + (src / "components" / "NavParts.tsx").read_text()
+    text = (src / "pages" / "Navigate.tsx").read_text(encoding="utf-8") + (src / "components" / "NavParts.tsx").read_text(encoding="utf-8")
     labels = [l.strip() for l in re.findall(r">([^<>]*)</button>", text)]
     assert labels and not [l for l in labels if "执行" in l]
     assert "外操确认" in labels and "已阅" in labels and "不采纳（原因）" in labels

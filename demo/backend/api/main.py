@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import mimetypes
 from functools import lru_cache
 from pathlib import Path
 
@@ -149,6 +150,10 @@ app.include_router(_online.router)
 
 
 # ------------------------------------------------------- built frontend (optional)
+# Windows 注册表可能把 .js 映射成 text/plain，浏览器会拒绝执行模块脚本（页面空白）
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+
 DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if DIST.exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")

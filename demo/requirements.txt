@@ -7,5 +7,5 @@ pytest>=8
 networkx>=3.2
 fastapi>=0.110
 uvicorn>=0.29
-httpx>=0.27     # FastAPI TestClient
-websockets>=12   # uvicorn WebSocket 支持（在线导航推送）
+httpx>=0.27
+websockets>=12
