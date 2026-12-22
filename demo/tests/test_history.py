@@ -10,12 +10,8 @@ from backend.tools import gen_history
 
 
 @pytest.fixture(scope="module")
-def data(tmp_path_factory):
-    d = tmp_path_factory.mktemp("data")
-    gen_history.main(["--data", str(d)])
-    con = store.connect(d / "demo.db")
-    yield d, con
-    con.close()
+def data(history_data):
+    return history_data
 
 
 def q(con, sql, *a):

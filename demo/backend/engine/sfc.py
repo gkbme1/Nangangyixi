@@ -1,0 +1,253 @@
+"""SFC runner (开发说明 §7.2, §7.3): turns per-second criterion results and
+operation events into step / loop-block / round segments. Used unchanged for
+offline batch recognition and for online navigation.
+
+Per second the caller does: ``on_op(...)`` for every operation of that second,
+then ``engine.tick(...)``, then ``runner.tick()``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+from typing import Any
+
+from ..ontology.model import Ontology
+from .expr import Engine, Held
+
+
+@dataclass
+class Seg:
+    kind: str                      # step / loop / round
+    code: str                      # 13, A, A#3 ...
+    start: float
+    end: float | None = None
+    parent: str | None = None
+    instance_of: str = ""
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class OpEvent:
+    t: float
+    tag: str
+    loop: str | None
+    kind: str | None
+    symbol: str | None
+    stage: str | None
+    round: str | None              # 所属轮；None 表示不在轮内
+    role: str = ""                 # leading / in_round / between / pre_steady / step / other
+
+
+class SymbolMapper:
+    """日志位号 → 回路 → 动作符号（§7.2 表）。只用本体中的回路定义，不写死位号。"""
+
+    def __init__(self, onto: Ontology, furnace_id: str):
+        self.rules = onto.meta.get("symbols", [])
+        self.tag_loop: dict[str, tuple[str, str]] = {}
+        scope = {furnace_id, *onto.hearths(furnace_id)}
+        scope |= {c for h in onto.hearths(furnace_id) for c in onto.coils(h)}
+        for lp in onto.by_type("ControlLoop"):
+            if not set(onto.out(lp.id, "controls")) & scope:
+                continue
+            for part in ("sp", "op"):
+                tags = lp.attrs.get(part)
+                for t in tags if isinstance(tags, list) else ([tags] if tags else []):
+                    self.tag_loop[t] = (lp.id, lp.attrs["kind"])
+
+    def map(self, tag: str, old: Any, new: Any, block: str | None) -> tuple[str | None, str | None, str | None]:
+        loop = self.tag_loop.get(tag)
+        if not loop:
+            return None, None, None
+        lid, kind = loop
+        try:
+            d = "up" if float(new) > float(old) else ("down" if float(new) < float(old) else None)
+        except (TypeError, ValueError):
+            d = None
+        for r in self.rules:
+            if r["loop_kind"] != kind:
+                continue
+            if r["direction"] != "any" and r["direction"] != d:
+                continue
+            if "in_block" in r and block not in r["in_block"]:
+                continue
+            return lid, kind, r["symbol"]
+        return lid, kind, None
+
+
+class SFCRunner:
+    def __init__(self, engine: Engine):
+        self.e = engine
+        self.o = engine.o
+        self.seq = self.o.sfc_sequence()
+        self.mapper = SymbolMapper(self.o, engine.fid)
+        self.round_cfg = self.o.meta.get("round", {})
+        self.idx = -1
+        self.cur: Seg | None = None
+        self.round: Seg | None = None
+        self.round_no = 0
+        self.segments: list[Seg] = []
+        self.ops: list[OpEvent] = []
+        self.events: list[dict] = []
+        self.finished = False
+        self.aborted = False
+        self._fallback_since: float | None = None
+
+    # -------------------------------------------------------------- helpers
+    def obj(self, i: int | None = None):
+        return self.o[self.seq[self.idx if i is None else i]]
+
+    @property
+    def code(self) -> str | None:
+        return self.obj().attrs["code"] if 0 <= self.idx < len(self.seq) else None
+
+    @property
+    def is_loop(self) -> bool:
+        return 0 <= self.idx < len(self.seq) and self.obj().type == "LoopBlock"
+
+    def _res(self, cid: str) -> Held:
+        return self.e.results.get(cid, Held(False, None))
+
+    def _enter(self, idx: int, t: float) -> None:
+        self.idx = idx
+        if idx >= len(self.seq):
+            self.cur = None
+            self.finished = True
+            self.e.runtime["stage"] = None
+            self.events.append({"t": t, "kind": "finished"})
+            return
+        ob = self.obj()
+        self.cur = Seg("loop" if ob.type == "LoopBlock" else "step", ob.attrs["code"], t, instance_of=ob.id)
+        self.segments.append(self.cur)
+        self.round, self.round_no = None, 0
+        self.e.runtime.update(stage=ob.attrs["code"], round_no=0, stage_start=t, next_leading=None)
+        self.events.append({"t": t, "kind": "stage_change", "stage": ob.attrs["code"]})
+
+    def _close_cur(self, end: float, note: str = "") -> None:
+        self.cur.end = max(end, self.cur.start)
+        if note:
+            self.cur.note = note
+
+    # ---------------------------------------------------------------- input
+    def start(self, t: float) -> None:
+        """批次开始（步序 1–12 开始）。"""
+        self._enter(0, t)
+
+    def confirm(self, cid: str, t: float) -> None:
+        self.e.runtime["confirmed"][cid] = t
+        self.events.append({"t": t, "kind": "confirm", "id": cid})
+
+    def on_op(self, t: float, tag: str, old: Any, new: Any) -> OpEvent:
+        block = self.code if self.is_loop else self._next_block_code()
+        lid, kind, sym = self.mapper.map(tag, old, new, block)
+        ev = OpEvent(t, tag, lid, kind, sym, self.code, None, "other" if lid is None else "step")
+        self.ops.append(ev)
+        if self.finished or self.cur is None or lid is None:
+            return ev
+        if self.is_loop:
+            leading = sym in self.obj().attrs.get("leading", [])
+            if self.round is not None:
+                ev.round, ev.role = self.round.code, "in_round"
+            elif leading:
+                steady_now = self._res("CRIT:steady").ok
+                need = self.round_cfg.get("first_round_requires_steady", True) and self.round_no == 0
+                if steady_now or not need:
+                    self.round_no += 1
+                    self.round = Seg("round", f"{self.code}#{self.round_no}", t, parent=self.code,
+                                     instance_of=self.obj().id)
+                    self.segments.append(self.round)
+                    self.e.runtime["round_no"] = self.round_no
+                    ev.round, ev.role = self.round.code, "leading"
+                else:
+                    ev.role = "pre_steady"
+                    self.events.append({"t": t, "kind": "unsteady_op", "tag": tag, "symbol": sym})
+            else:
+                ev.role = "between"                       # 轮间微调
+        else:
+            nb = self._next_block_code()
+            if nb and sym in self.o[f"SFC:{nb}"].attrs.get("leading", []) and self.e.runtime["next_leading"] is None:
+                self.e.runtime["next_leading"] = t        # 供 done_inferred 使用
+        return ev
+
+    def _next_block_code(self) -> str | None:
+        for i in range(self.idx + 1, len(self.seq)):
+            ob = self.obj(i)
+            if ob.type == "LoopBlock":
+                return ob.attrs["code"]
+            break
+        return None
+
+    # ----------------------------------------------------------------- tick
+    def tick(self) -> None:
+        if self.finished or self.cur is None:
+            return
+        t = self.e.t
+        if self.idx > 0:
+            ab = self._res("CRIT:abort")
+            if ab.ok:
+                end = ab.since if ab.since is not None else t
+                if self.round:
+                    self.round.end, self.round.note = max(end, self.round.start), "abort"
+                self._close_cur(end, "abort")
+                self.aborted = self.finished = True
+                self.events.append({"t": end, "kind": "abort"})
+                return
+        for _ in range(len(self.seq)):                   # 同一秒内可连续推进多个步
+            if not (self._step_loop() if self.is_loop else self._step_step()):
+                break
+            if self.finished:
+                break
+
+    def _step_step(self) -> bool:
+        code = self.code
+        done = self._res(f"CRIT:{code}:done")
+        inferred = False
+        if f"CRIT:{code}:done_manual" in self.o.objects or f"CRIT:{code}:done_inferred" in self.o.objects:
+            done = self._res(f"CRIT:{code}:done_manual")
+            if not done.ok:
+                done = self._res(f"CRIT:{code}:done_inferred")
+                inferred = done.ok
+        if not done.ok:
+            return False
+        end = done.since if done.since is not None else self.e.t
+        self._close_cur(end, "系统推断，未人工确认" if inferred else "")
+        if inferred:
+            self.events.append({"t": end, "kind": "inferred", "stage": code})
+        self._enter(self.idx + 1, self.cur.end)
+        return True
+
+    def _step_loop(self) -> bool:
+        t = self.e.t
+        steady = self._res("CRIT:steady")
+        if self.round is not None:
+            if steady.ok and steady.since is not None and steady.since > self.round.start:
+                self.round.end = steady.since
+                self.events.append({"t": steady.since, "kind": "round_end", "round": self.round.code})
+                self.round = None
+            else:
+                self._check_fallback(t)
+                return False
+        ex = self._res(f"CRIT:{self.code}:exit")
+        if ex.ok:
+            end = ex.since if ex.since is not None else t
+            last = max((s.end for s in self.segments if s.kind == "round" and s.parent == self.code and s.end),
+                       default=self.cur.start)
+            self._close_cur(max(end, last))
+            self._enter(self.idx + 1, self.cur.end)
+            return True
+        return False
+
+    def _check_fallback(self, t: float) -> None:
+        rng = self.obj().attrs.get("range") or {}
+        lo = rng.get("load_min", 0)
+        if lo <= 0:
+            return
+        load = self.e.cur.get(f"DER:load_pct@{self.e.fid}")
+        if load is not None and load < lo - 1:
+            self._fallback_since = self._fallback_since or t
+            if t - self._fallback_since >= self.round_cfg.get("fallback_load_s", 60):
+                self.events.append({"t": t, "kind": "fallback", "from": self.code})
+                self._fallback_since = None
+        else:
+            self._fallback_since = None

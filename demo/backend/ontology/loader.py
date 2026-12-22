@@ -158,12 +158,17 @@ class _Builder:
                                                            "note": st.get("note", "")}))
         self.uses("CRIT:steady", st["expr"])
         self.o.rel("CRIT:steady", "derived_from", st["source"])
+        ab = sfc.get("abort")
+        if ab:
+            self.o.add(Obj("CRIT:abort", "Criterion", "中止", {"expr": ab["expr"], "purpose": "abort"}))
+            self.uses("CRIT:abort", ab["expr"])
+            self.o.rel("CRIT:abort", "derived_from", ab["source"])
         prev = None
         for s in sfc["steps"]:
             sid = f"SFC:{s['id']}"
             is_loop = s.get("type") == "loop"
             attrs = {"code": s["id"], "name": s["name"], "actor": s.get("actor", "board")}
-            for k in ("leading", "range", "std_min"):
+            for k in ("leading", "range", "std_min", "confirm"):
                 if k in s:
                     attrs[k] = s[k]
             self.o.add(Obj(sid, "LoopBlock" if is_loop else "Step", f"{s['id']} {s['name']}", attrs))

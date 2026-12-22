@@ -161,6 +161,8 @@ class OperatorBot:
         self.mistake_done = False
         self.reworked = False
         self.cond: CondTracker | None = None
+        self.last_lit_t: float | None = None
+        self.bg = self._build_bg()             # 后台持续跟踪的“完成条件”（与识别口径一致，§7.2）
         self.burner_next: dict[str, float] = {}
         self.events: list[dict] = []
         self._nox_next = 0.0
@@ -211,6 +213,27 @@ class OperatorBot:
         self.step_seg = Segment("step", code, self.last_end())
         self.segments.append(self.step_seg)
 
+    def _build_bg(self) -> dict[str, CondTracker]:
+        v, tm, cfg = self.sim.values, self.tm, self.sim.cfg
+        coils = [c for h in self.H for c in cfg["coils"][h]]
+        feed = [tm.coil[c]["coil_feed"] for c in coils]
+        ds = [tm.coil[c]["coil_ds"] for c in coils]
+        cots = [tm.coil[c]["coil_cot"] for c in coils]
+        nox = tm.furnace["nox"]
+        self._hdr = deque(maxlen=60)
+        d17, d19 = self.o["ds_hold"], self.o["ds_after_19"]
+        return {
+            "13": CondTracker(lambda: all(v[t] > 0.1 for t in feed)),
+            "17": CondTracker(lambda: all(abs(v[t] - d17) < 100 for t in ds)),
+            "17h": CondTracker(lambda: abs(_slope_per_min(self._hdr, 60)) < 0.005),
+            "19": CondTracker(lambda: all(abs(v[t] - d19) < 100 for t in ds)),
+            "21": CondTracker(lambda: max(v[t] for t in cots) - min(v[t] for t in cots) < 8 and v[nox] <= 30),
+        }
+
+    def step_end(self, since: float | None) -> float:
+        """步的终点 = 完成条件本次开始成立的时刻，但不早于本步起点（§7.2）。"""
+        return max(since if since is not None else self.t, self.step_seg.start)
+
     def close_step(self, end: float) -> None:
         if self.step_seg:
             self.step_seg.end = end
@@ -222,8 +245,9 @@ class OperatorBot:
         if self.finished:
             return
         self.steady.update()
-        if self.cond:
-            self.cond.update(self.t)
+        self._hdr.append(self.sim.values[self.tm.shared["header_p"]])
+        for tr in self.bg.values():
+            tr.update(self.t)
         self._side_tick()
         for a in [a for a in self.queue if a.due <= self.t]:
             self.queue.remove(a)
@@ -315,18 +339,16 @@ class OperatorBot:
             self.per_hearth(d + 20, lambda h: self.write(
                 self.tm.hearth[h]["qic_op"], self.cmd(h, "qic_op") + f0 * self.o["initial_fuel_ratio"] / hv,
                 "通料后跟燃料"))
-            coils = [self.tm.coil[c]["coil_feed"] for h in self.H for c in self.sim.cfg["coils"][h]]
-            self.cond = CondTracker(lambda: all(self.sim.values[t] > 0.1 for t in coils))
             self.sub = "wait"
-        elif self.cond.held(self.t, 1) and not self.queue:
-            self.close_step(self.cond.since)
-            self.cond = None
+        elif self.bg["13"].held(self.t, 1) and not self.queue:
+            self.close_step(self.step_end(self.bg["13"].since))
             self.phase, self.sub = "A", "enter"
 
     # ---- generic loop block ----
     def _loop(self, code: str, exit_fn: Callable[[], bool], plan_round: Callable[[], None]) -> None:
         if self.sub == "enter":
             self.block_seg = Segment("loop", code, self.last_end())
+            self._exit_seen = False
             self.segments.append(self.block_seg)
             self.round_no = 0
             self.sub = "wait"
@@ -348,10 +370,13 @@ class OperatorBot:
                 self.sub = "wait"
                 self.wait_until = self.t + self.style.wait_extra
             return
-        # sub == wait：稳态成立后额外等待，再决定下一轮或退出
+        # sub == wait：稳态成立后额外等待，再决定下一轮或退出。
+        # 稳态期间只要退出条件出现过就算满足（与识别引擎“稳态后任一秒成立”的口径一致）。
+        if self.steady.steady and exit_fn():
+            self._exit_seen = True
         if not self.steady.steady or self.t < self.wait_until:
             return
-        if exit_fn():
+        if self._exit_seen:
             end = self.segments[-1].end if self.round_no else self.steady.since
             self.block_seg.end = max(end, self.block_seg.start)
             self.block_seg = None
@@ -359,6 +384,7 @@ class OperatorBot:
             self.phase, self.sub = nxt, "enter"
             return
         self.round_no += 1
+        self._exit_seen = False
         self.round = Segment("round", f"{code}#{self.round_no}", None, parent=code)  # start = 首个主导动作
         self.segments.append(self.round)
         plan_round()
@@ -437,19 +463,12 @@ class OperatorBot:
     def _ph_17(self) -> None:
         if self.sub == "enter":
             self.open_step("17")
-            ds = self.o["ds_hold"]
-            tags = [self.tm.coil[c]["coil_ds"] for h in self.H for c in self.sim.cfg["coils"][h]]
-            hdr = deque(maxlen=60)
-
-            def ok():
-                hdr.append(self.sim.values[self.tm.shared["header_p"]])
-                return (all(abs(self.sim.values[t] - ds) < 100 for t in tags)
-                        and abs(_slope_per_min(hdr, 60)) < 0.005)
-            self.cond = CondTracker(ok)
             self.sub = "wait"
-        elif self.cond.held(self.t, 60):
-            self.close_step(self.cond.since)
-            self.cond = None
+            return
+        a, b = self.bg["17"], self.bg["17h"]
+        if a.since is not None and b.held(self.t, 60):
+            # done = DS 达标 and hold(总管压力平稳, 60)：边界取两者开始成立时刻的较晚者
+            self.close_step(self.step_end(max(a.since, b.since)))
             self.phase, self.sub = "18", "enter"
 
     # ---- step 18：投用二级喷枪（外操） ----
@@ -469,13 +488,14 @@ class OperatorBot:
             nxt = self.burner_next.setdefault(h, self.t + self.rng.uniform(*self.o["burner_interval_s"]))
             if self.t >= nxt:
                 if self.sim.field_light_burner(h):
+                    self.last_lit_t = self.t
                     if self.sim.lit(h) % k == 0:
                         trim = k * self.sim.m["burner_heat"]
                         self.schedule(self.rng.uniform(5, 15), lambda h=h, trim=trim: self.write(
                             self.tm.hearth[h]["qic_op"], self.cmd(h, "qic_op") - trim, "随喷枪投用减小底部燃料"))
                 self.burner_next[h] = self.t + self.rng.uniform(*self.o["burner_interval_s"])
         if all(self.sim.lit(h) >= n for h in self.H) and not self.queue:
-            self.close_step(self.t)
+            self.close_step(self.last_lit_t)          # 外操确认 = 最后一支喷枪点燃
             self.phase, self.sub = "B", "enter"
 
     # ---- step 19：DS 降至 2000 ----
@@ -494,12 +514,9 @@ class OperatorBot:
                     d += 2
                 self.schedule(d + 5, lambda h=h, dq=dq: self.write(
                     self.tm.hearth[h]["qic_op"], self.cmd(h, "qic_op") - dq, "降 DS 后减燃料"))
-            tags = [self.tm.coil[c]["coil_ds"] for h in self.H for c in self.sim.cfg["coils"][h]]
-            self.cond = CondTracker(lambda: all(abs(self.sim.values[t] - ds) < 100 for t in tags))
             self.sub = "wait"
-        elif self.cond.held(self.t, 1) and not self.queue:
-            self.close_step(self.cond.since)
-            self.cond = None
+        elif self.bg["19"].held(self.t, 1) and not self.queue:
+            self.close_step(self.step_end(self.bg["19"].since))
             self.phase, self.sub = "C", "enter"
 
     # ---- loop D：调稀释比·升 COT ----
@@ -549,15 +566,9 @@ class OperatorBot:
             q = np.mean([self.sim.values[f"SIM.{h}.Q"] for h in self.H])  # 操作员按经验估注氨量
             nh3 = round((nx["base"] + nx["per_q"] * q - s["nox_target"]) / -nx["per_nh3"], 1)
             self.schedule(30, lambda: self.write(self.tm.furnace["nh3_sp"], nh3, "调注氨控 NOx"))
-            cots = [self.tm.coil[c]["coil_cot"] for h in self.H for c in self.sim.cfg["coils"][h]]
-            nox = self.tm.furnace["nox"]
-            self.cond = CondTracker(lambda: (max(self.sim.values[t] for t in cots)
-                                             - min(self.sim.values[t] for t in cots) < 8
-                                             and self.sim.values[nox] <= 30))
             self.sub = "wait"
-        elif self.cond.held(self.t, 30) and not self.queue:
-            self.close_step(self.cond.since)
-            self.cond = None
+        elif self.bg["21"].held(self.t, 30) and not self.queue:
+            self.close_step(self.step_end(self.bg["21"].since))
             self.phase = "DONE"
             self.done_t = self.t
 
