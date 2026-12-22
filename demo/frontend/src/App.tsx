@@ -1,16 +1,23 @@
-import { NavLink, Route, Routes } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import OntologyPage from './pages/Ontology'
 import BatchesPage from './pages/Batches'
 import BatchDetailPage from './pages/BatchDetail'
 import ComparePage from './pages/Compare'
 import ExperiencesPage from './pages/Experiences'
+import OnlineStartPage from './pages/OnlineStart'
+import NavigatePage from './pages/Navigate'
+import DcsPage from './pages/Dcs'
+import { online } from './api'
 
 function Home() {
   const items = [
     { t: '离线', d: '批次总览、详情、跨批次对比、经验库', s: '已可用', href: '/batches' },
-    { t: '在线', d: '导航、建议卡、约束面板、模拟 DCS', s: '步骤 7–8' },
+    { t: '在线', d: '导航、建议卡、约束面板、模拟 DCS、自动演示', s: '已可用', href: '/online' },
     { t: '本体浏览', d: '对象、关系、判据 / 规则 / 经验、版本', s: '已可用', href: '/ontology' },
   ]
+  const [live, setLive] = useState<any | null>(null)
+  useEffect(() => { online.sessions().then((r) => setLive(r.find((x) => x.live) ?? null)).catch(() => {}) }, [])
   return (
     <div className="home">
       <h2>裂解炉投料导航 Demo</h2>
@@ -24,11 +31,20 @@ function Home() {
           </a>
         ))}
       </div>
+      <div className="panel home-live">
+        <b>模拟器</b>{' '}
+        {live ? <>导航会话 #{live.id}（{live.scenario}，本体 {live.onto_version}）运行中 · <Link to={`/online/${live.id}`}>进入导航</Link> · <a href={`/dcs/${live.id}`} target={`dcs-${live.id}`}>模拟 DCS 面板</a></>
+          : <span className="muted">当前没有运行的导航会话 · <Link to="/online">选择场景启动</Link></span>}
+      </div>
     </div>
   )
 }
 
 export default function App() {
+  const loc = useLocation()
+  if (loc.pathname.startsWith('/dcs/')) {
+    return <Routes><Route path="/dcs/:id" element={<DcsPage />} /></Routes>   // 独立页面，扮演 DCS
+  }
   return (
     <div className="app">
       <header className="topbar">
@@ -37,7 +53,7 @@ export default function App() {
         <NavLink to="/batches">批次</NavLink>
         <NavLink to="/compare">对比</NavLink>
         <NavLink to="/experiences">经验库</NavLink>
-        <span className="nav-disabled" title="步骤 7–8">在线</span>
+        <NavLink to="/online">在线</NavLink>
         <NavLink to="/ontology">本体浏览</NavLink>
       </header>
       <main>
@@ -48,6 +64,8 @@ export default function App() {
           <Route path="/batches/:id" element={<BatchDetailPage />} />
           <Route path="/compare" element={<ComparePage />} />
           <Route path="/experiences" element={<ExperiencesPage />} />
+          <Route path="/online" element={<OnlineStartPage />} />
+          <Route path="/online/:id" element={<NavigatePage />} />
         </Routes>
       </main>
     </div>

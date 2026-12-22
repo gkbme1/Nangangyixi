@@ -136,3 +136,75 @@ export const exp = {
   validate: () => send<Report>('POST', '/api/experiences/validate'),
   publish: () => send<Report>('POST', '/api/experiences/publish'),
 }
+
+// ------------------------------------------------------------------- online
+export type NavAction = {
+  t_s: number; hearth: string; loop: string; tags: string[]; symbol: string; role: string
+  from: number; to: number; delta: number; note?: string
+}
+export type Violation = { id: string; name: string; group: string; value: number; bound: number; margin: number; t_s: number; level: string; kind: string; interlock?: string | null }
+export type Prediction = { t: number[]; header: number[]; settle_s: number | null; hearths: Record<string, { cot: number[]; fg_p: number[]; feed_p: number[]; feed_pv: number[] }> }
+export type Suggestion = {
+  id: number; step: string; kind: 'loop' | 'step'; round_no: number | null; status: string; t: number; ts: string
+  generated_by: { id: string; type: string; kind: string; version: string; name: string; text?: string; params?: Record<string, any>; ranges?: Record<string, number[]> } | null
+  actions: NavAction[]; feed_step?: number; wait_min?: number; text?: string; hint?: string; confirm?: { id: string; text: string } | null
+  risk_hits: { id: string; message: string; trigger: string }[]; checked_by: string[]
+  prediction: Prediction | null; violations: Violation[]; settle_s?: number | null
+  alternative: { note: string; actions: NavAction[]; feed_step: number; prediction: Prediction; violations: Violation[]; settle_s: number | null } | null
+  context?: Record<string, any>; reject_reason?: string
+}
+export type ConstraintRow = {
+  id: string; name: string; group: string; scope: string; value: number; limit: number | number[]; op: string
+  margin: number | null; level: string; n_beyond: number; n_inputs: number; eta_s: number | null; consequence: string | null
+  interlock: string | null; interlock_name: string | null; applies_to: string[]; kind: string; yellow: number | null; red: number | null; bar_scale: number
+  input: string; unit: string | null
+}
+export type NavEvent = { t: number; ts: string; kind: string; [k: string]: any }
+export type SfcItem = { code: string; name: string; type: string; status: string; start: number | null; end: number | null; note: string; rounds: { code: string; start: number; end: number | null }[] }
+export type Deviation = {
+  rows: { symbol: string; hearth: string; suggested: number | null; actual: number | null; diff: number | null; status: string }[]
+  order_suggested: string[]; order_actual: string[]; order_ok: boolean; missing: string[]; extra: string[]
+}
+export type Snapshot = {
+  id: number; scenario: string; scenario_name: string; onto_version: string; t: number; ts: string; speed: number; paused: boolean
+  stage: string | null; round_no: number; round: string | null; steady: { ok: boolean; elapsed: number; required: number }
+  sfc: SfcItem[]; permit: { auto: { id: string; text: string; ok: boolean }[]; manual: { id: string; text: string; ok: boolean }[]; all_ok: boolean; entered: boolean } | null
+  suggestion: Suggestion | null; constraints: ConstraintRow[]; events: NavEvent[]; n_events: number
+  trend: Record<string, number | null>[]; values: Record<string, number>
+  autopilot: { on: boolean; delay_s: number; scale: number; confirm_field: boolean }
+  lit: Record<string, number>; burners: number; finished: boolean; result: string | null; summary: any
+  last_done: { id: number; step: string; round: string; round_no: number; deviation: Deviation; generated_by: any; feed_step: number } | null
+  confirm_pending: { id: string; text: string } | null
+  recent_ops: { t: number; ts: string; tag: string; old: number; new: number; symbol: string | null; role: string; round: string | null; note: string }[]
+  status: { kind: string; text: string }
+  full?: boolean; error?: string
+}
+export type DcsTag = {
+  tag: string; name: string; role: string | null; hearth: string | null; coil: number | null; kind: string; kind_name: string
+  loop: string | null; value: number; pv: string | null; unit: string | null; options: [number, string][] | null; step: number
+}
+export type OnlineConfig = {
+  scenarios: { id: string; name: string; hv: number; header_base?: number; disturbance?: any }[]
+  speeds: number[]; reject_reasons: string[]; autopilot: { delay_s: number; scale: number; confirm_field: boolean }
+  symbol_text: Record<string, string>
+}
+
+const S = (id: number) => `/api/online/sessions/${id}`
+export const online = {
+  config: () => get<OnlineConfig>('/api/online/config'),
+  sessions: () => get<any[]>('/api/online/sessions'),
+  create: (b: { scenario: string; speed: number; autopilot: boolean }) => send<{ id: number; onto_version: string }>('POST', '/api/online/sessions', b),
+  state: (id: number) => get<Snapshot>(S(id)),
+  record: (id: number) => get<{ session: any; suggestions: any[]; events: any[] }>(`${S(id)}/record`),
+  control: (id: number, action: string, speed?: number) => send('POST', `${S(id)}/control`, { action, speed }),
+  permit: (id: number, item: string, checked: boolean) => send('POST', `${S(id)}/permit`, { item, checked }),
+  enterMain: (id: number) => send('POST', `${S(id)}/enter_main`),
+  confirmField: (id: number) => send('POST', `${S(id)}/confirm_field`),
+  ack: (id: number, sid: number) => send('POST', `${S(id)}/suggestions/${sid}/ack`),
+  reject: (id: number, sid: number, reason: string) => send('POST', `${S(id)}/suggestions/${sid}/reject`, { reason }),
+  trace: (id: number, sid: number) => get<any>(`${S(id)}/suggestions/${sid}/trace`),
+  autopilot: (id: number, b: { on: boolean; delay_s?: number; scale?: number; confirm_field?: boolean }) => send('POST', `${S(id)}/autopilot`, b),
+  dcsTags: (id: number) => get<DcsTag[]>(`/api/dcs/${id}/tags`),
+  dcsWrite: (id: number, tag: string, value: number) => send('POST', `/api/dcs/${id}/write`, { tag, value }),
+  dcsLight: (id: number, hearth: string) => send<{ ok: boolean }>('POST', `/api/dcs/${id}/light`, { hearth }),
+}

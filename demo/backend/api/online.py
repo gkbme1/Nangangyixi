@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from ..online.session import NavSession, load_scenarios
-from ..offline.data import ui_config
+from ..offline.data import offline_config, ui_config
 from ..predictor.fopdt import online_config
 
 router = APIRouter()
@@ -46,6 +46,17 @@ class Runner:
                 if n:
                     self.nav.step(n)
             time.sleep(max(0.0, dt - (time.monotonic() - t0)))
+
+
+def _hearth(o, oid: str) -> str | None:
+    """对象所属炉膛：本身是炉膛，或被炉膛 contains（炉管组）。"""
+    ob = o[oid]
+    if ob.type == "Hearth":
+        return ob.attrs.get("hearth")
+    for p in o.inn(oid, "contains"):
+        if o[p].type == "Hearth":
+            return o[p].attrs.get("hearth")
+    return None
 
 
 def _get(sid: int) -> NavSession:
@@ -99,7 +110,8 @@ def config():
     c = online_config()
     scs = load_scenarios()
     return {"scenarios": [{"id": k, **v} for k, v in scs.items()], "speeds": c["session"]["speeds"],
-            "reject_reasons": c["ui"]["reject_reasons"], "autopilot": c["autopilot"]}
+            "reject_reasons": c["ui"]["reject_reasons"], "autopilot": c["autopilot"],
+            "symbol_text": offline_config()["extract"]["symbol_text"]}
 
 
 @router.post("/api/online/sessions")
@@ -240,18 +252,23 @@ def dcs_tags(sid: int):
     o = nav.onto
     ui = ui_config()
     names, kinds = ui.get("role_names", {}), ui.get("loop_kind_names", {})
+    opts, steps = ui.get("role_options", {}), ui.get("role_steps", {})
     out = []
     for tag in sorted(nav.sim.cmd):
         loops = [lid for lid in o.inn(tag, "has_signal") if o[lid].type == "ControlLoop"] if tag in o.objects else []
         kind = o[loops[0]].attrs["kind"] if loops else "switch"
         role = o[tag].attrs.get("role") if tag in o.objects else None
-        hk = next((o[d].attrs.get("hearth") for lid in loops for d in o.out(lid, "controls") if o[d].type == "Hearth"), None)
-        coil = next((o[d].name for lid in loops for d in o.out(lid, "controls") if o[d].type == "Coil"), None)
+        devs = [d for lid in loops for d in o.out(lid, "controls")]
+        devs += o.out(tag, "measures") if tag in o.objects else []                 # 信号 → 所测设备
+        hk = next((h for h in (_hearth(o, d) for d in devs) if h), None)
+        coil = next((o[d].attrs.get("coil", o[d].name) for d in devs if o[d].type == "Coil"), None)
         label = names.get(role, role or tag)
-        label = f"{label}·{coil}" if coil else f"{label}·炉膛 {hk}" if hk else label
+        label = f"{label}·{coil} 组" if coil else label
         out.append({"tag": tag, "name": label, "role": role, "hearth": hk, "kind_name": kinds.get(kind, kind),
                     "unit": o[tag].attrs.get("unit") if tag in o.objects else None,
-                    "kind": kind, "loop": loops[0] if loops else None, "value": nav.sim.cmd[tag]})
+                    "kind": kind, "loop": loops[0] if loops else None, "value": nav.sim.cmd[tag],
+                    "pv": o[loops[0]].attrs.get("pv") if loops else None, "coil": coil,
+                    "options": opts.get(role), "step": steps.get(role, 1)})
     return out
 
 

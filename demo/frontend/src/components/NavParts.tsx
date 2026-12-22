@@ -1,0 +1,513 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { EChart } from './EChart'
+import { online } from '../api'
+import type { ConstraintRow, NavAction, NavEvent, Prediction, SfcItem, Snapshot, Suggestion } from '../api'
+import { GRID, HEARTH_COLOR, TEXT2 } from '../lib/viz'
+import { LEVEL, SYMBOL_TEXT, fmtSim } from '../lib/useNav'
+
+const sym = (s: string) => SYMBOL_TEXT[s] ?? s
+const num = (v: number | null | undefined, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? '—' : v.toFixed(d))
+const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(d)}`
+
+// ------------------------------------------------------------------ SFC
+export function SfcPanel({ snap }: { snap: Snapshot }) {
+  return (
+    <div className="panel nav-sfc">
+      <div className="section-title">SFC · 本体 {snap.onto_version}</div>
+      {snap.sfc.map((s: SfcItem) => {
+        const loop = s.type === 'LoopBlock'
+        return (
+          <div key={s.code} className={`sfc-node st-${s.status} ${loop ? 'loop' : ''}`}>
+            <div className="sfc-node-head">
+              <span className="sfc-icon">{s.status === 'done' ? '✓' : s.status === 'active' ? '▶' : s.status === 'aborted' ? '✕' : '○'}</span>
+              <b>{s.code}</b>
+              <span className="sfc-name" title={s.name}>{s.name}</span>
+            </div>
+            {s.start !== null && (
+              <div className="muted">
+                {fmtSim(s.start)}{s.end !== null ? ` – ${fmtSim(s.end)}（${((s.end - s.start) / 60).toFixed(1)} min）` : ' 起'}
+              </div>
+            )}
+            {s.note && <div className="sfc-note">{s.note}</div>}
+            {loop && s.rounds.length > 0 && (
+              <div className="round-row">
+                {s.rounds.map((r) => (
+                  <span key={r.code} className={`chip small ${r.end === null && s.status === 'active' ? 'on' : ''}`}
+                        title={`${fmtSim(r.start)}${r.end !== null ? ' – ' + fmtSim(r.end) : ''}`}>
+                    {r.code.split('#')[1]}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// --------------------------------------------------------------- permit
+export function PermitPanel({ snap }: { snap: Snapshot }) {
+  const p = snap.permit!
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [local, setLocal] = useState<Record<string, boolean>>({})     // 勾选后先本地显示，服务端推送到来后以服务端为准
+  const isOn = (m: { id: string; ok: boolean }) => (local[m.id] !== undefined && local[m.id] !== m.ok ? local[m.id] : m.ok)
+  const allOk = p.auto.every((a) => a.ok) && p.manual.every(isOn)
+  return (
+    <div className="panel">
+      <h3 className="card-title">许可核对</h3>
+      <p className="muted">自动项由判据实时计算（在模拟 DCS 面板切“运行”、开进料切断阀）；人工项由班长逐项勾选。全部满足后才能进入主流程。</p>
+      <div className="permit-grid">
+        <div>
+          <div className="section-title">自动项</div>
+          {p.auto.map((a) => (
+            <div key={a.id} className={`permit-row ${a.ok ? 'ok' : 'no'}`}><span className="pi">{a.ok ? '✓' : '✕'}</span>{a.text}</div>
+          ))}
+        </div>
+        <div>
+          <div className="section-title">人工项</div>
+          {p.manual.map((m) => (
+            <label key={m.id} className="permit-row">
+              <input type="checkbox" checked={isOn(m)}
+                     onChange={(e) => { setLocal({ ...local, [m.id]: e.target.checked }); online.permit(snap.id, m.id, e.target.checked) }} />
+              {m.text}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="toolbar">
+        <button className="btn primary" disabled={!allOk || busy}
+                onClick={async () => {
+                  setBusy(true); setErr(null)
+                  try { await online.enterMain(snap.id) } catch (e: any) { setErr(String(e.message)) } finally { setBusy(false) }
+                }}>进入主流程</button>
+        {!allOk && <span className="muted">还有 {p.auto.filter((a) => !a.ok).length + p.manual.filter((m) => !isOn(m)).length} 项未满足</span>}
+        {err && <span className="error">{err}</span>}
+      </div>
+    </div>
+  )
+}
+
+// ----------------------------------------------------------- prediction
+const PRED_SERIES: { key: 'cot' | 'fg_p' | 'feed_p'; input: string; title: string; digits: number }[] = [
+  { key: 'cot', input: 'h.cot_avg', title: 'COT', digits: 1 },
+  { key: 'fg_p', input: 'h.fg_p', title: '燃料气压力', digits: 1 },
+  { key: 'feed_p', input: 'h.feed_p', title: '原料压力', digits: 3 },
+]
+
+/** 5 分钟预测：COT / 燃料气压力 / 原料压力 三个小图（各自一根纵轴），A 蓝 B 橙；限值线取约束行。 */
+export function PredChart({ pred, rows, violations }: { pred: Prediction; rows: ConstraintRow[]; violations: Suggestion['violations'] }) {
+  const option = useMemo(() => {
+    const hs = Object.keys(pred.hearths).sort()
+    const n = PRED_SERIES.length
+    const top = 26, gap = 34, h = 76
+    const grids = PRED_SERIES.map((_, i) => ({ left: 58, right: 74, top: top + i * (h + gap), height: h }))
+    const series: any[] = []
+    PRED_SERIES.forEach((p, i) => {
+      const row = rows.find((r) => r.input === p.input && r.level !== 'inactive')
+      const lines: any[] = []
+      if (row) {
+        const lims = Array.isArray(row.limit) ? row.limit : [row.limit]
+        lims.forEach((l) => lines.push({ yAxis: l, label: { formatter: `${row.kind === 'interlock' ? '联锁' : '规程'} ${l}`, color: '#c62828', fontSize: 10 }, lineStyle: { color: '#c62828', type: 'dashed', width: 1 } }))
+        if (row.red && !Array.isArray(row.limit)) {
+          const y = row.op === 'le' ? row.limit + row.red : row.limit - row.red
+          lines.push({ yAxis: +y.toFixed(4), label: { formatter: `红区 ${+y.toFixed(3)}`, color: '#b26a00', fontSize: 10 }, lineStyle: { color: '#b26a00', type: 'dotted', width: 1 } })
+        }
+      }
+      hs.forEach((hk, j) => {
+        const v = violations.filter((x) => x.group.endsWith(hk) && rows.find((r) => r.id === x.id)?.input === p.input)
+        series.push({
+          name: `炉膛 ${hk}`, type: 'line', xAxisIndex: i, yAxisIndex: i, showSymbol: false, lineStyle: { width: 2 },
+          color: HEARTH_COLOR[hk], data: pred.t.map((t, k) => [t, pred.hearths[hk][p.key][k]]),
+          markLine: j === 0 && lines.length ? { symbol: 'none', silent: true, data: lines } : undefined,
+          markPoint: v.length ? { symbol: 'circle', symbolSize: 10, itemStyle: { color: '#c62828', borderColor: '#fff', borderWidth: 2 },
+            label: { show: false }, data: v.map((x) => ({ coord: [x.t_s, x.value] })) } : undefined,
+        })
+      })
+    })
+    return {
+      animation: false,
+      legend: { top: 0, right: 0, itemWidth: 14, textStyle: { color: TEXT2 } },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'line' }, valueFormatter: (v: number) => (typeof v === 'number' ? v.toFixed(3) : v) },
+      axisPointer: { link: [{ xAxisIndex: 'all' }] },
+      grid: grids,
+      title: PRED_SERIES.map((p, i) => ({ text: p.title, left: grids[i].left + 4, top: grids[i].top - 20, textStyle: { fontSize: 12, fontWeight: 500, color: TEXT2 } })),
+      xAxis: PRED_SERIES.map((_, i) => ({ type: 'value', gridIndex: i, min: 0, max: pred.t[pred.t.length - 1], axisLabel: { show: i === n - 1, formatter: '{value} s', color: TEXT2 }, splitLine: { show: false }, axisLine: { lineStyle: { color: GRID } } })),
+      yAxis: PRED_SERIES.map((_, i) => ({ type: 'value', gridIndex: i, scale: true, splitNumber: 2, axisLabel: { color: TEXT2 }, splitLine: { lineStyle: { color: GRID } } })),
+      series,
+    }
+  }, [pred, rows, violations])
+  return <EChart option={option} style={{ height: 26 + 3 * 76 + 2 * 34 + 24 }} />
+}
+
+// ---------------------------------------------------------- actions table
+function ActionsTable({ actions }: { actions: NavAction[] }) {
+  return (
+    <table className="grid actions">
+      <thead><tr><th>时刻</th><th>炉膛</th><th>动作</th><th>位号</th><th className="num">当前</th><th className="num">目标</th><th className="num">调整量</th></tr></thead>
+      <tbody>
+        {actions.map((a, i) => (
+          <tr key={i} title={a.note}>
+            <td className="num">+{a.t_s.toFixed(0)} s</td>
+            <td><span className="swatch" style={{ background: HEARTH_COLOR[a.hearth] }} />{a.hearth}</td>
+            <td>{sym(a.symbol)}</td>
+            <td><code>{a.tags.join(', ')}</code></td>
+            <td className="num">{num(a.from)}</td>
+            <td className="num"><b>{num(a.to)}</b></td>
+            <td className="num">{signed(a.delta)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+// ------------------------------------------------------------ trace
+function TracePanel({ sessionId, sug }: { sessionId: number; sug: Suggestion }) {
+  const [tr, setTr] = useState<any>(null)
+  const [open, setOpen] = useState<Record<string, boolean>>({ basis: true })
+  useEffect(() => { online.trace(sessionId, sug.id).then(setTr).catch(() => setTr({ error: true })) }, [sessionId, sug.id])
+  if (!tr) return <div className="muted">加载依据链…</div>
+  if (tr.error) return <div className="error">依据链不可用（会话已结束）</div>
+  const T = (k: string, title: string, n: number) => (
+    <div className="trace-head" onClick={() => setOpen({ ...open, [k]: !open[k] })}>{open[k] ? '▾' : '▸'} {title} <span className="muted">（{n}）</span></div>
+  )
+  const Src = ({ s }: { s: any[] }) => (s?.length ? <div className="trace-src">来源：{s.map((x) => <span key={x.id} className="tag" title={x.note ?? ''}>{x.kind ? `${x.kind}·` : ''}{x.name}</span>)}</div> : null)
+  const b = tr.basis
+  return (
+    <div className="trace">
+      {T('cons', '约束', tr.constraints.length)}
+      {open.cons && tr.constraints.map((c: any) => (
+        <div key={c.id} className="trace-item">
+          <b>{c.id}</b> {c.name} <span className="muted">{c.op} {JSON.stringify(c.limit)} · 输入 {c.inputs.join(', ')}</span>
+          {c.interlock.map((i: any) => <div key={i.id} className="trace-sub">→ 联锁 <b>{i.id}</b> {i.name}{i.action ? `：${i.action}` : ''}<Src s={i.sources} /></div>)}
+          <Src s={c.sources} />
+        </div>
+      ))}
+      {T('basis', b?.type === 'Experience' ? '经验' : '规则', b ? 1 : 0)}
+      {open.basis && b && (
+        <div className="trace-item">
+          <b>{b.id}</b>（{b.type === 'Experience' ? `已发布 ${b.version}` : `默认规则 · ${b.version}`}）{b.name !== b.id ? b.name : ''}
+          {b.text && <div className="trace-text">{b.text}</div>}
+          {b.evidence?.length > 0 && (
+            <div className="trace-sub">证据批次：
+              {b.evidence.map((e: any) => (
+                <span key={e.batch}>{e.batch}{' '}
+                  {(Array.isArray(e.rounds) ? e.rounds : [e.rounds]).map((n: number) => (
+                    <Link key={n} className="chip small" to={`/batches/${e.batch}?seg=${sug.step}%23${n}`} target="_blank">第 {n} 轮</Link>
+                  ))}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="trace-sub muted">作用回路：{b.acts_on.join('、')}</div>
+          <Src s={b.sources} />
+        </div>
+      )}
+      {T('risk', '历史风险提示', tr.risks.length)}
+      {open.risk && (tr.risks.length ? tr.risks.map((r: any) => (
+        <div key={r.id} className="trace-item risk"><b>{r.id}</b> {r.message}
+          {r.evidence?.length > 0 && <div className="trace-sub">证据：{r.evidence.map((e: any) => (
+            <Link key={e.batch} className="chip small" target="_blank" to={`/batches/${e.batch}?seg=${sug.step}%23${(e.rounds ?? [])[0]}`}>{e.batch} 第 {(e.rounds ?? []).join(',')} 轮</Link>))}</div>}
+          <Src s={r.sources} />
+        </div>
+      )) : <div className="trace-item muted">本轮建议未命中风险经验</div>)}
+    </div>
+  )
+}
+
+// -------------------------------------------------------- suggestion card
+const SUG_STATUS: Record<string, string> = { shown: '待执行', acked: '已阅', executing: '执行中', done: '已执行', rejected: '未采纳', expired: '已过期' }
+
+export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: string[] }) {
+  const sug = snap.suggestion!
+  const [view, setView] = useState<'orig' | 'alt'>('orig')
+  const [showTrace, setShowTrace] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
+  const [reason, setReason] = useState('')
+  const [extra, setExtra] = useState('')
+  const g = sug.generated_by
+  if (sug.kind === 'step') {
+    return (
+      <div className="panel sug-card">
+        <div className="sug-head"><h3 className="card-title">步 {sug.step} 操作要点</h3>
+          {g && <span className="tag">规则 {g.id} · {g.version}</span>}</div>
+        <div className="sug-text">{sug.text}</div>
+        {sug.hint && <div className="muted">提示：{sug.hint}</div>}
+        {snap.confirm_pending && (
+          <div className="confirm-box">
+            <div><b>{snap.confirm_pending.text}</b></div>
+            <div className="muted">外操完成后点“外操确认”（这是确认，不是执行）。未确认时，若喷枪阀开、压力建立且检测到下一循环块的主导动作，系统会推断推进并标注“系统推断，未人工确认”。</div>
+            <button className="btn primary" onClick={() => online.confirmField(snap.id)}>外操确认</button>
+          </div>
+        )}
+      </div>
+    )
+  }
+  const hasAlt = !!sug.alternative && sug.violations.length > 0
+  const cur = view === 'alt' && hasAlt ? sug.alternative! : sug
+  const active = ['shown', 'acked'].includes(sug.status)
+  return (
+    <div className="panel sug-card">
+      <div className="sug-head">
+        <h3 className="card-title">第 {sug.round_no} 轮建议 · 循环块 {sug.step}</h3>
+        <span className={`st st-sug-${sug.status}`}>{SUG_STATUS[sug.status] ?? sug.status}</span>
+        {g && <span className="tag">{g.type === 'Experience' ? `经验 ${g.id}（已发布 ${g.version}）` : `规则 ${g.id}（${g.version}）`}</span>}
+        <span className="spacer" />
+        <span className="muted">{sug.ts.slice(11)} 给出</span>
+      </div>
+      {g?.text && <div className="sug-text">{g.text}</div>}
+      {sug.violations.length > 0 && (
+        <div className="viol-box">
+          <div className="viol-title">✕ 该建议预测越界</div>
+          {sug.violations.map((v, i) => (
+            <div key={i}>{v.name} · {v.group}：预测 <b>{num(v.value, v.value > 50 ? 1 : 3)}</b>，边界 {v.bound}，约 {v.t_s} s 后{v.interlock ? `（联锁 ${v.interlock}）` : ''}</div>
+          ))}
+          {sug.alternative && (
+            <div className="alt-note">备选：{sug.alternative.note}
+              {sug.alternative.violations.length ? <span className="error">（备选仍预测越界 {sug.alternative.violations.length} 项）</span> : <span className="ok-inline">（备选预测不越界）</span>}
+            </div>
+          )}
+        </div>
+      )}
+      {hasAlt && (
+        <div className="tabs">
+          <button className={`chip ${view === 'orig' ? 'on' : ''}`} onClick={() => setView('orig')}>原建议</button>
+          <button className={`chip ${view === 'alt' ? 'on' : ''}`} onClick={() => setView('alt')}>备选建议</button>
+        </div>
+      )}
+      <ActionsTable actions={cur.actions} />
+      <div className="muted">
+        本轮提量 {num(cur.feed_step ?? 0)} t/h{sug.wait_min ? ` · 稳定 ${sug.wait_min} min 后下一轮` : ''}
+        {cur.settle_s != null ? ` · 预计 ${cur.settle_s.toFixed(0)} s 回稳` : ' · 5 分钟内未回稳'}
+        {g?.params && Object.keys(g.ranges ?? {}).length > 0 && ` · 参数取经验中位数`}
+      </div>
+      {cur.prediction && <PredChart pred={cur.prediction} rows={snap.constraints} violations={cur.violations} />}
+      {sug.risk_hits.length > 0 && (
+        <div className="risk-box">! 历史风险提示：{sug.risk_hits.map((r) => <div key={r.id}><b>{r.id}</b> {r.message}</div>)}</div>
+      )}
+      <div className="toolbar">
+        <button className="btn" disabled={sug.status !== 'shown'} onClick={() => online.ack(snap.id, sug.id)}>已阅</button>
+        <button className="btn" disabled={!active} onClick={() => setRejecting(!rejecting)}>不采纳（原因）</button>
+        <button className="btn" onClick={() => setShowTrace(!showTrace)}>{showTrace ? '收起依据' : '依据'}</button>
+        <span className="spacer" />
+        <span className="muted">操作在模拟 DCS 面板完成，系统自动识别执行</span>
+      </div>
+      {rejecting && active && (
+        <div className="reject-box">
+          <select value={reason} onChange={(e) => setReason(e.target.value)}>
+            <option value="">选择原因…</option>
+            {reasons.map((r) => <option key={r}>{r}</option>)}
+          </select>
+          <input placeholder="补充说明（可选）" value={extra} onChange={(e) => setExtra(e.target.value)} />
+          <button className="btn primary" disabled={!reason}
+                  onClick={async () => { await online.reject(snap.id, sug.id, extra ? `${reason}：${extra}` : reason); setRejecting(false) }}>确定不采纳</button>
+        </div>
+      )}
+      {sug.status === 'rejected' && <div className="muted">未采纳原因：{sug.reject_reason}</div>}
+      {showTrace && <TracePanel sessionId={snap.id} sug={sug} />}
+    </div>
+  )
+}
+
+export function LastDone({ snap }: { snap: Snapshot }) {
+  const d = snap.last_done
+  if (!d) return null
+  const dv = d.deviation
+  return (
+    <div className="panel">
+      <div className="sug-head"><b>上一轮执行对比 · {d.round}</b>
+        <span className={`st ${dv.order_ok && !dv.missing.length ? 'st-confirmed' : 'st-rejected'}`}>{dv.order_ok ? '顺序一致' : '顺序不同'}{dv.missing.length ? ` · 遗漏 ${dv.missing.length}` : ''}{dv.extra.length ? ` · 多余 ${dv.extra.length}` : ''}</span></div>
+      <table className="grid">
+        <thead><tr><th>动作</th><th>炉膛</th><th className="num">建议</th><th className="num">实际</th><th className="num">差</th></tr></thead>
+        <tbody>{dv.rows.map((r, i) => (
+          <tr key={i}><td>{sym(r.symbol)}</td><td>{r.hearth}</td><td className="num">{num(r.suggested)}</td><td className="num">{num(r.actual)}</td>
+            <td className="num">{r.status === 'missing' ? '遗漏' : r.status === 'extra' ? '多余' : signed(r.diff ?? 0)}</td></tr>))}</tbody>
+      </table>
+      <div className="muted">建议顺序 {dv.order_suggested.map(sym).join(' → ')}；实际 {dv.order_actual.map(sym).join(' → ') || '—'}</div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------- constraints
+function MarginBar({ r }: { r: ConstraintRow }) {
+  const lv = LEVEL[r.level] ?? LEVEL.unknown
+  const w = r.margin === null ? 0 : Math.max(0, Math.min(1, r.margin / (r.bar_scale || 1)))
+  return (
+    <div className="mbar" title={r.yellow ? `黄区 < ${r.yellow}，红区 < ${r.red}` : ''}>
+      <i style={{ width: `${w * 100}%`, background: lv.color }} />
+      {r.yellow && <b style={{ left: `${Math.min(1, r.yellow / r.bar_scale) * 100}%` }} />}
+    </div>
+  )
+}
+
+export function ConstraintPanel({ rows }: { rows: ConstraintRow[] }) {
+  const groups = [
+    { title: '联锁', rows: rows.filter((r) => r.kind === 'interlock') },
+    { title: '规程限值', rows: rows.filter((r) => r.kind !== 'interlock') },
+  ]
+  const fmt = (r: ConstraintRow) => {
+    const d = Math.abs(typeof r.limit === 'number' ? r.limit : r.limit[0]) < 5 ? 3 : 1
+    return { v: num(r.value, d), m: num(r.margin, d), lim: Array.isArray(r.limit) ? `${r.limit[0]}–${r.limit[1]}` : `${r.op === 'le' ? '≤' : r.op === 'ge' ? '≥' : '≤'} ${r.limit}` }
+  }
+  return (
+    <div className="panel nav-cons">
+      <div className="section-title">约束面板</div>
+      {groups.map((g) => (
+        <div key={g.title}>
+          <div className="cons-group">{g.title}</div>
+          {g.rows.map((r) => {
+            const lv = LEVEL[r.level] ?? LEVEL.unknown
+            const f = fmt(r)
+            return (
+              <div key={r.id + r.scope} className={`cons-row lv-${r.level}`}>
+                <div className="cons-top">
+                  <span className="lv" style={{ color: lv.color }}>{lv.icon} {lv.text}</span>
+                  <b>{r.name}</b><span className="muted">{r.group}</span>
+                </div>
+                <div className="cons-mid">
+                  <span className="cons-val">{f.v} <small>{r.unit}</small></span>
+                  <MarginBar r={r} />
+                  <span className="muted">余量 {f.m}</span>
+                </div>
+                <div className="cons-bot muted">
+                  {r.kind === 'interlock' ? `联锁值 ${f.lim}` : `限值 ${f.lim}`}
+                  {r.n_inputs > 1 && ` · 越限测点 ${r.n_beyond}/${r.n_inputs}`}
+                  {r.eta_s != null && <span className="eta"> · 预计 {fmtSim(r.eta_s)} 后触发</span>}
+                  {r.consequence && <span> · 后果：<b className={r.consequence.includes('全炉') ? 'conseq-full' : ''}>{r.consequence}</b></span>}
+                  {r.level === 'inactive' && ` · 适用于 ${r.applies_to.join('/')}`}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------- trends
+const TREND_PANELS = [
+  { key: 'cot_avg', title: 'COT ℃' },
+  { key: 'feed_pv', title: '进料量 t/h' },
+  { key: 'feed_p_vote', title: '原料压力 MPa（表决）' },
+]
+
+export function TrendPanel({ snap }: { snap: Snapshot }) {
+  const n = snap.trend.length
+  const last = snap.trend[n - 1]?.t ?? 0
+  const option = useMemo(() => {
+    const hs = Object.keys(snap.lit).sort()
+    const top = 24, gap = 30, h = 70
+    const grids = TREND_PANELS.map((_, i) => ({ left: 56, right: 16, top: top + i * (h + gap), height: h }))
+    const bands = snap.sfc.filter((s) => s.start !== null).map((s, i) => [
+      { xAxis: s.start! / 60, name: s.code, itemStyle: { color: s.type === 'LoopBlock' ? 'rgba(0,184,148,0.10)' : (i % 2 ? 'rgba(93,100,112,0.06)' : 'rgba(93,100,112,0.12)') } },
+      { xAxis: (s.end ?? last) / 60 },
+    ])
+    const series: any[] = []
+    TREND_PANELS.forEach((p, i) => hs.forEach((hk, j) => series.push({
+      name: `炉膛 ${hk}`, type: 'line', xAxisIndex: i, yAxisIndex: i, showSymbol: false, lineStyle: { width: 2 }, color: HEARTH_COLOR[hk],
+      data: snap.trend.map((pt) => [pt.t! / 60, pt[`${p.key}.${hk}`]]),
+      markArea: i === 0 && j === 0 ? { silent: true, label: { position: 'insideTop', color: TEXT2, fontSize: 10 }, data: bands } : undefined,
+    })))
+    return {
+      animation: false,
+      legend: { top: 0, right: 0, itemWidth: 14, textStyle: { color: TEXT2 } },
+      tooltip: { trigger: 'axis', valueFormatter: (v: number) => (typeof v === 'number' ? v.toFixed(3) : v) },
+      axisPointer: { link: [{ xAxisIndex: 'all' }] },
+      grid: grids,
+      title: TREND_PANELS.map((p, i) => ({ text: p.title, left: grids[i].left + 4, top: grids[i].top - 20, textStyle: { fontSize: 12, fontWeight: 500, color: TEXT2 } })),
+      xAxis: TREND_PANELS.map((_, i) => ({ type: 'value', gridIndex: i, min: 0, max: Math.max(5, Math.ceil(last / 60)), axisLabel: { show: i === TREND_PANELS.length - 1, formatter: '{value} min', color: TEXT2 }, splitLine: { show: false } })),
+      yAxis: TREND_PANELS.map(() => ({ type: 'value', scale: true, splitNumber: 2, axisLabel: { color: TEXT2 }, splitLine: { lineStyle: { color: GRID } } })).map((y, i) => ({ ...y, gridIndex: i })),
+      series,
+    }
+    // 每 10 个点重绘一次即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Math.floor(n / 5), snap.sfc.length, snap.stage, snap.round])
+  return <EChart option={option} style={{ height: 24 + 3 * 70 + 2 * 30 + 26 }} />
+}
+
+// ------------------------------------------------------------- events
+const EV_ICON: Record<string, string> = {
+  stage_change: '▶', suggestion: '◆', predicted_violation: '✕', executed: '✓', unsteady_op: '!', stay: '⏱', inferred: '?',
+  field_confirm: '✓', permit_ok: '✓', alarm: '!', trip: '✕', abort: '✕', disturbance: '~', round_start: '·', round_end: '·',
+  suggestion_reject: '✕', suggestion_ack: '·', autopilot: '⚙', finished: '■', session_start: '■',
+}
+const EV_CLASS: Record<string, string> = { predicted_violation: 'bad', trip: 'bad', abort: 'bad', unsteady_op: 'warn', stay: 'warn', alarm: 'warn', inferred: 'warn', disturbance: 'warn' }
+
+export function evText(e: NavEvent): string {
+  switch (e.kind) {
+    case 'session_start': return `开始导航：${e.scenario} ${e.scenario_name}，锁定本体 ${e.onto_version}`
+    case 'stage_change': return `进入 ${e.stage} ${e.name ?? ''}`
+    case 'suggestion': return `第 ${e.round_no ?? '-'} 轮建议（${e.step}）${e.generated_by ? ' · ' + e.generated_by : ''}${e.violations ? ` · 预测越界 ${e.violations} 项` : ''}${e.risk_hits?.length ? ' · 命中风险 ' + e.risk_hits.join(',') : ''}`
+    case 'predicted_violation': return `建议 #${e.suggestion} 预测越界：${e.items.map((i: any) => `${i.group} ${i.name} ${(+i.value).toFixed(i.value > 50 ? 1 : 3)}`).join('；')}${e.alternative ? ` → 备选：${e.alternative}` : ''}`
+    case 'round_start': return `${e.round} 开始${e.suggestion !== null && e.suggestion !== undefined ? `（对应建议 #${e.suggestion}）` : e.text ? `（${e.text}）` : ''}`
+    case 'round_end': return `${e.round} 结束（稳态）`
+    case 'executed': return `${e.round} 执行识别：${e.deviation.order_ok ? '顺序一致' : '顺序不同'}${e.deviation.missing.length ? `，遗漏 ${e.deviation.missing.join(',')}` : ''}；提量偏差 ${e.deviation.rows.filter((r: any) => r.symbol === 'FEED_UP' && r.diff !== null).map((r: any) => `${r.hearth} ${signed(r.diff)}`).join(' ') || '—'}`
+    case 'unsteady_op': return `未稳态操作：${e.tag}（${sym(e.symbol)}），稳态重新计时`
+    case 'stay': return e.text
+    case 'inferred': return `步 ${e.stage} 系统推断完成，未人工确认`
+    case 'field_confirm': return `外操确认：${e.text}（${e.by}）`
+    case 'permit_ok': return `许可核对完成，进入主流程`
+    case 'alarm': return `报警 ${e.tag} ${e.type}：${e.value}（限 ${e.limit}）`
+    case 'trip': return `联锁动作 ${e.interlock} ${e.name}（${e.scope === 'full' ? '全炉' : e.scope === 'partial' ? '部分' : e.scope}）`
+    case 'abort': return e.text
+    case 'disturbance': return e.text
+    case 'suggestion_ack': return `建议 #${e.suggestion} 已阅`
+    case 'suggestion_reject': return `建议 #${e.suggestion} 不采纳：${e.reason}`
+    case 'autopilot': return `自动演示${e.on ? `开启（延时 ${e.delay_s} s，幅度 ×${e.scale}）` : '关闭'}`
+    case 'finished': return `导航结束：${e.result}`
+    default: return e.text ?? e.kind
+  }
+}
+
+export function EventFeed({ events, filter }: { events: NavEvent[]; filter?: (e: NavEvent) => boolean }) {
+  const list = events.filter(filter ?? ((e) => !['round_start', 'suggestion_ack'].includes(e.kind))).slice(-200).reverse()
+  return (
+    <div className="panel events">
+      <div className="section-title">事件流</div>
+      {list.map((e, i) => (
+        <div key={i} className={`ev ${EV_CLASS[e.kind] ?? ''}`}>
+          <span className="ev-t">{e.ts.slice(11, 19)}</span>
+          <span className="ev-i">{EV_ICON[e.kind] ?? '·'}</span>
+          <span>{evText(e)}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------- summary
+export function SummaryPanel({ s }: { s: any }) {
+  if (!s) return null
+  const R: Record<string, string> = { completed: '投料完成', aborted: '中止', stopped: '手动结束', timeout: '超时' }
+  return (
+    <div className="panel summary">
+      <h3 className="card-title">复盘摘要 · {R[s.result] ?? s.result}</h3>
+      <div className="kpis">
+        <div><b>{s.total_min}</b><span>总用时 min</span></div>
+        <div><b>{s.adoption_rate === null ? '—' : `${Math.round(s.adoption_rate * 100)}%`}</b><span>建议采纳率（{s.adopted}/{s.suggestions}）</span></div>
+        <div><b>{s.feed_step_dev_mean ?? '—'}</b><span>提量平均偏差 t/h</span></div>
+        <div><b>{s.predicted_violations}</b><span>预测越界建议</span></div>
+        <div><b>{s.unsteady_ops}</b><span>未稳态操作</span></div>
+      </div>
+      <div className="summary-grid">
+        <table className="grid">
+          <thead><tr><th>步</th><th className="num">用时 min</th><th className="num">轮数</th></tr></thead>
+          <tbody>{s.steps.map((x: any) => <tr key={x.code}><td>{x.code}</td><td className="num">{x.min}</td><td className="num">{x.rounds || ''}</td></tr>)}</tbody>
+        </table>
+        <div>
+          <div className="section-title">最紧余量</div>
+          {s.tightest_margins.map((m: any, i: number) => (
+            <div key={i} className="muted">{m.name} · {m.group}：{m.margin < 0 ? '越限 ' : '余量 '}{num(Math.abs(m.margin), Math.abs(m.margin) < 5 ? 3 : 1)}（{fmtSim(m.t)}）</div>
+          ))}
+          {s.inferred_steps.length > 0 && <div className="muted">系统推断推进：步 {s.inferred_steps.join('、')}</div>}
+          {s.rejected > 0 && <div className="muted">未采纳建议 {s.rejected} 条</div>}
+          <div className="muted">本体版本 {s.onto_version}</div>
+        </div>
+      </div>
+    </div>
+  )
+}

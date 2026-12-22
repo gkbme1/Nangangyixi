@@ -226,3 +226,36 @@ def test_api_has_no_execute_and_websocket_pushes(db):
     c.post(f"/api/online/sessions/{sid}/control", json={"action": "stop"})
     rec = c.get(f"/api/online/sessions/{sid}/record").json()
     assert rec["session"]["result"] == "stopped" and rec["events"]
+
+
+def test_snapshot_fields_for_pages(s1):
+    nav, _ = s1
+    sn = nav.snapshot()
+    assert sn["status"]["kind"] == "finished" and sn["last_done"]["deviation"]["rows"]
+    assert sn["burners"] > 0 and all(r["bar_scale"] > 0 and r["input"] for r in sn["constraints"])
+    n2 = NavSession("S1", persist=False)
+    n2.step(2)
+    assert n2.snapshot()["status"]["kind"] == "permit"
+
+
+def test_dcs_tags_grouped_from_ontology(db):
+    import backend.api.main as M
+    M.DB_PATH = db
+    c = TestClient(M.app)
+    sid = c.post("/api/online/sessions", json={"scenario": "S1", "speed": 1}).json()["id"]
+    tags = {t["tag"]: t for t in c.get(f"/api/dcs/{sid}/tags").json()}
+    c.post(f"/api/online/sessions/{sid}/control", json={"action": "stop"})
+    assert tags["XZSO_01010A"]["hearth"] == "A" and tags["XZSO_01010A"]["options"]
+    assert tags["FIC01045.SP"]["hearth"] == "B" and tags["FIC01045.SP"]["coil"] == 5
+    assert tags["FIC01000A.SP"]["pv"] == "FIC01000A.PV" and tags["FIC01000A.SP"]["step"] > 0
+    assert tags["HZS01001"]["hearth"] is None and len(tags["HZS01001"]["options"]) == 3
+
+
+def test_navigation_page_has_no_execute_button():
+    import re
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[1] / "frontend" / "src"
+    text = (src / "pages" / "Navigate.tsx").read_text() + (src / "components" / "NavParts.tsx").read_text()
+    labels = [l.strip() for l in re.findall(r">([^<>]*)</button>", text)]
+    assert labels and not [l for l in labels if "执行" in l]
+    assert "外操确认" in labels and "已阅" in labels and "不采纳（原因）" in labels

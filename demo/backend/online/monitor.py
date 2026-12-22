@@ -79,15 +79,31 @@ class Monitor:
             return "red" if a.get("interlock") else "violated"
         if n_beyond and a.get("interlock"):
             return "red"
-        w = a.get("warn") or {}
-        lim = a["limit"] if isinstance(a["limit"], (int, float)) else None
-        red = w.get("red", (w.get("red_pct", 0) / 100 * abs(lim)) if lim else 0)
-        yellow = w.get("yellow", (w.get("yellow_pct", 0) / 100 * abs(lim)) if lim else 0)
+        yellow, red = Monitor.thresholds(a)
+        red, yellow = red or 0, yellow or 0
         if margin < red:
             return "red"
         if margin < yellow:
             return "yellow"
         return "green"
+
+    @staticmethod
+    def thresholds(a: dict) -> tuple[float | None, float | None]:
+        w = a.get("warn") or {}
+        lim = a["limit"] if isinstance(a["limit"], (int, float)) else None
+        yel = w.get("yellow", (w["yellow_pct"] / 100 * abs(lim)) if lim and "yellow_pct" in w else None)
+        red = w.get("red", (w["red_pct"] / 100 * abs(lim)) if lim and "red_pct" in w else None)
+        return yel, red
+
+    @staticmethod
+    def bar_scale(a: dict, yellow: float | None) -> float:
+        """余量条满格对应的余量：有黄区时为黄区阈值的 2 倍，范围限值为半宽，其余为限值的一半。"""
+        if yellow:
+            return 2 * yellow
+        lim = a["limit"]
+        if isinstance(lim, (list, tuple)):
+            return (lim[1] - lim[0]) / 2
+        return abs(lim) / 2 or 1.0
 
     def _beyond(self, a: dict, vals: list[float]) -> int:
         op, lim = a["op"], a["limit"]
@@ -126,7 +142,10 @@ class Monitor:
                 except (ExprError, KeyError):
                     cons = None
             ilk = self.o.out(g.cid, "implements")
+            yel, red = self.thresholds(a)
             rows.append({
+                "yellow": yel, "red": red, "bar_scale": self.bar_scale(a, yel), "input": a["input"],
+                "unit": self.o[g.keys[0]].attrs.get("unit") if g.keys and g.keys[0] in self.o.objects else None,
                 "id": g.cid, "name": c.name, "group": g.label, "scope": g.scope, "value": round(v, 4),
                 "limit": a["limit"], "op": a["op"], "margin": None if m is None else round(m, 4),
                 "level": self.level(a, m, nb) if active else "inactive", "n_beyond": nb, "n_inputs": len(g.keys),

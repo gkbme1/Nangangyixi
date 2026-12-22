@@ -485,7 +485,47 @@ class NavSession:
                 "autopilot": {"on": self.pilot is not None, **self.pilot_cfg},
                 "lit": {hk: self.sim.lit(hk) for hk in self.builder.H},
                 "finished": self.finished, "result": self.result, "summary": self.summary,
+                "last_done": self._last_done(), "confirm_pending": self._confirm_pending(),
+                "recent_ops": self.ops[-15:], "burners": self.sim.m["burners_per_hearth"],
+                "status": self._status(steady, el, need),
             }
+
+    def _last_done(self) -> dict | None:
+        for s in reversed(self.suggestions):
+            if s.get("deviation"):
+                return {k: s.get(k) for k in ("id", "step", "round", "round_no", "deviation", "generated_by", "feed_step")}
+        return None
+
+    def _confirm_pending(self) -> dict | None:
+        if self.stage is None:
+            return None
+        c = self.onto[f"SFC:{self.stage}"].attrs.get("confirm")
+        if c and c["id"] not in self.eng.runtime["confirmed"]:
+            return c
+        return None
+
+    def _status(self, steady, el, need) -> dict:
+        """导航页当前状态一句话（§9.2 循环块逻辑）。"""
+        r = self.runner
+        if self.finished:
+            return {"kind": "finished", "text": {"completed": "投料完成", "aborted": "导航中止（停车 / 切断进料）",
+                                                 "stopped": "已手动结束", "timeout": "超时结束"}.get(self.result, self.result)}
+        if self.stage == "PREP":
+            return {"kind": "permit", "text": "许可核对：满足全部条件后点“进入主流程”"}
+        if not r.is_loop:
+            name = self.onto[f"SFC:{self.stage}"].attrs.get("name")
+            return {"kind": "step", "text": f"步 {self.stage}：{name}"}
+        if r.round is not None:
+            return {"kind": "executing", "text": f"第 {r.round_no} 轮执行中，等待稳态"}
+        if not (steady and steady.ok):
+            return {"kind": "wait_steady", "text": f"等待稳态（已稳定 {el:.0f}/{need:.0f} s），稳态前不出建议"}
+        s = self.current_suggestion
+        if s and s["status"] in ("shown", "acked"):
+            mins = (self.sim.t - s["t"]) / 60
+            return {"kind": "suggest", "text": f"第 {r.round_no + 1} 轮建议已给出，等待执行（{mins:.0f} 分钟）"}
+        if s and s["status"] == "rejected":
+            return {"kind": "rejected", "text": "本轮建议未采纳，等待操作"}
+        return {"kind": "steady", "text": "稳态"}
 
     def dcs_values(self) -> dict:
         return {t: (round(v, 3) if isinstance(v, float) else v) for t, v in self.sim.values.items() if not t.startswith("SIM.")}
