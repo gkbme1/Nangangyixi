@@ -159,6 +159,8 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
     blocks = {s["code"]: s for s in segs if s["kind"] == "loop"}
     anns = {r["op_log_id"]: r["label"] for r in con.execute(
         "SELECT op_log_id, label FROM annotation WHERE op_log_id IS NOT NULL ORDER BY id")}
+    rv = con.execute("SELECT usage, reason FROM batch_review WHERE batch_id=?", (batch_id,)).fetchone()
+    conds = json.loads(b.get("cond_json") or "{}")
     out = []
     for i, r in enumerate(rounds):
         st, en = pd.Timestamp(r["start_ts"]), pd.Timestamp(r["end_ts"])
@@ -204,6 +206,8 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
             "load_start": round(float(load.loc[:st].iloc[-1]), 1) if load is not None else None,
             "hv": b["hv"], "hv_level": b["hv_level"], "result": b["result"], "label": r.get("label"),
             "n_ops": int(len(o)), "last_in_block": nxt is None,
+            "usage": rv["usage"] if rv else None, "usage_reason": rv["reason"] if rv else None,   # 批次用途（专家确定）
+            **{k: v for k, v in conds.items() if k not in ("hv", "hv_level")},              # 工况标签
         })
     return out
 

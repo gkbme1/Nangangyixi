@@ -38,7 +38,9 @@ def load_scenarios() -> dict:
     import yaml
     from ..sim.config import CONFIG_DIR
     with open(CONFIG_DIR / SCENARIOS_FILE, encoding="utf-8") as f:
-        return yaml.safe_load(f)["online"]
+        y = yaml.safe_load(f)
+    base = y.get("history", {}).get("conditions", {})
+    return {k: {**v, "conditions": {**base, **v.get("conditions", {})}} for k, v in y["online"].items()}
 
 
 class NavSession:
@@ -62,6 +64,7 @@ class NavSession:
         self.runner = SFCRunner(self.eng, online=True)
         self.mon = Monitor(self.onto, self.eng, self.cfg["monitor"])
         self.builder = Builder(self.onto, self.eng, self.mon, self.cfg["suggestion"])
+        self.builder.conditions = dict(self.sc.get("conditions", {}))     # 工况标签（原料、投料类型、另一台炉）
         self.speed = speed
         self.paused = False
         self.lock = threading.RLock()
@@ -82,6 +85,7 @@ class NavSession:
         self.summary: dict | None = None
         self._stay_next: float | None = None
         self._steady_was = False
+        self._round_end_t: float | None = None
         self.id = self._db_create() if persist else 0
         self.runner.start(0.0)
         self.pilot: Pilot | None = None
@@ -392,10 +396,13 @@ class NavSession:
                 self.current_suggestion = None
             elif s and s["status"] == "rejected":
                 self.current_suggestion = None
+            self._round_end_t = self.sim.t
         s = self.current_suggestion
-        if s is None and r.round is None and steady and steady.ok:
-            if not self.eng.results.get(f"CRIT:{code}:exit", None) or not self.eng.results[f"CRIT:{code}:exit"].ok:
-                self._new_suggestion()
+        wait = self._round_end_t is not None and self.sim.t - self._round_end_t < self.cfg["suggestion"].get("next_round_after_s", 0)
+        if s is None and r.round is None and steady and steady.ok and not wait:
+            ex = f"CRIT:{code}:exit"
+            if not (self.eng.results.get(ex) and self.eng.results[ex].ok) and ex not in self.eng.pending:
+                self._new_suggestion()                # 步完成判据已成立（保持中）时不再给下一轮建议
         elif s and s["status"] in ("shown", "acked") and self._stay_next and self.sim.t >= self._stay_next:
             mins = (self.sim.t - s["t"]) / 60
             self._event("stay", suggestion=s["id"], minutes=round(mins, 1), text=f"建议已停留 {mins:.0f} 分钟，尚未执行")

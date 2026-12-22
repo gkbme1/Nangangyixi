@@ -7,24 +7,26 @@ history:
   standby_s: 1800               # 每批次前后各保留 30 分钟热备 / 满负荷段
   post_s: 1800
   hv_levels: {low: 0.93, high: 1.03}   # hv < low → 低；hv > high → 高；其余正常
+  # 工况标签（概要设计 v0.3 §3.2.3、表 3-2）：原料、投料类型、另一台炉状态。Demo 中只作标签，不改变模拟器动态。
+  conditions: {feed_type: C2, charge_type: 热备后, other_furnace: 运行}
   # 每批次：kind 只是剧本标签；style 中未给出的参数按 operator.yaml 的范围随机（seed 决定）。
   batches:
     - {seed: 101, kind: normal,   hv: 1.00,  style: {strategy: feed_first}}
     - {seed: 102, kind: normal,   hv: 0.97,  style: {strategy: fuel_first}}
     - {seed: 103, kind: low_hv,   hv: 0.90,  style: {strategy: feed_first}}
-    - {seed: 104, kind: normal,   hv: 1.03,  style: {strategy: feed_first}}
-    - {seed: 105, kind: normal,   hv: 0.95,  style: {strategy: feed_first}}
+    - {seed: 104, kind: normal,   hv: 1.03,  conditions: {charge_type: 烧焦后}, style: {strategy: feed_first}}
+    - {seed: 105, kind: normal,   hv: 0.95,  conditions: {feed_type: C2C3}, style: {strategy: feed_first}}
     - {seed: 106, kind: mistake,  hv: 1.00,  style: {strategy: feed_first, feed_step: 2.0, fuel_ratio: 2.4,
                                                    fuel_delay: 90, mistake_round: 3, mistake_factor: 2.8}}
     - {seed: 107, kind: normal,   hv: 1.05,  style: {strategy: fuel_first}}
-    - {seed: 108, kind: normal,   hv: 0.99,  style: {strategy: feed_first}}
+    - {seed: 108, kind: normal,   hv: 0.99,  conditions: {charge_type: 烧焦后, other_furnace: 退料}, style: {strategy: feed_first}}
     - {seed: 109, kind: trip,     hv: 1.00,  header_base: 0.45, qic_mode: 0,
        style: {strategy: feed_first, feed_step: 2.0, mistake_round: 2, mistake_factor: 3.0}}
     - {seed: 110, kind: low_hv,   hv: 0.90,  style: {strategy: fuel_first}}
     - {seed: 111, kind: normal,   hv: 1.01,  style: {strategy: feed_first}}
-    - {seed: 112, kind: normal,   hv: 0.96,  style: {strategy: feed_first}}
+    - {seed: 112, kind: normal,   hv: 0.96,  conditions: {other_furnace: 退料}, style: {strategy: feed_first}}
 
-online:                          # 在线演示场景（步骤 7 使用）
+online:                          # 在线演示场景（步骤 7 使用）；工况标签未写的取 history.conditions
   S1: {name: 正常,         hv: 1.00}
   S2: {name: 低热值,       hv: 0.85}   # 按经验比例跟燃料不足 → 块 A 预测 COT 跌破 780
   S3: {name: 热值扰动,     hv: 1.00, disturbance: {at_load_pct: 40, hv: 0.95}}

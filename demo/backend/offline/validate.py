@@ -105,19 +105,26 @@ def _changed_vs_stored(con, r) -> int:
     return n + max(0, len(stored) - len(r["segments"]))
 
 
+def _ctx(cfg: dict, r: dict) -> dict:
+    """历史轮的匹配上下文：热值等级、负荷 + 工况标签。"""
+    return {**{k: r.get(k) for k in cfg.get("scope_keys", []) if r.get(k) is not None},
+            "hv_level": r["hv_level"], "load_pct": r["load_start"] or 0.0}
+
+
 def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:
     """候选版本 vs 当前版本：每个历史正常轮的建议幅度与实际幅度的偏差；风险经验对问题轮的命中。"""
     cfg = D.offline_config()["extract"]
     rounds = X.all_rounds(con, cand)
     skip = set(cfg["exclude_round_labels"])
+    use = set(cfg["usage_for_experience"])
     ec, ep = Engine(cand), (Engine(cur) if cur else None)
     out: dict[str, dict] = {}
     for blk in sorted({r["block"] for r in rounds}):
         rows = {"candidate": [], "current": [], "sources_c": {}, "sources_p": {}}
         for r in rounds:
-            if r["block"] != blk or r["result"] != "normal" or r["label"] in skip:
+            if r["block"] != blk or r.get("usage") not in use or r["label"] in skip:
                 continue
-            ctx = {"hv_level": r["hv_level"], "load_pct": r["load_start"] or 0.0}
+            ctx = _ctx(cfg, r)
             key = "feed_step" if abs(r["feed_step"] or 0) > 1e-6 else "fuel_delta"
             for name, onto, eng, src in (("candidate", cand, ec, "sources_c"), ("current", cur, ep, "sources_p")):
                 if onto is None:
@@ -140,7 +147,7 @@ def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:
                     "current": st(rows["current"]), "sources_candidate": rows["sources_c"], "sources_current": rows["sources_p"]}
     hits = []
     for r, info in X._bad_rounds(con, rounds, skip):
-        ctx = {"hv_level": r["hv_level"], "load_pct": r["load_start"] or 0.0}
+        ctx = _ctx(cfg, r)
         h = advice.risk_hits(cand, r["block"], ctx, {"feed_step": r["feed_up"]}, ec)
         hits.append({"batch": r["batch"], "round": r["round"], "kind": info["kind"], "feed_up": r["feed_up"],
                      "hit": [x.id for x in h]})

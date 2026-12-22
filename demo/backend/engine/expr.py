@@ -115,6 +115,7 @@ class Engine:
         self.criteria = list(onto.by_type("Criterion"))
         self.criteria.sort(key=lambda c: 0 if c.id == "CRIT:steady" else 1)
         self.results: dict[str, Held] = {}
+        self.pending: dict[str, float] = {}          # 判据条件已成立、hold 未满：条件开始成立的时刻
         self.needed_tags = sorted(self._needed_tags())
 
     # ------------------------------------------------------------- compile
@@ -173,6 +174,10 @@ class Engine:
                 since = prev.since if (prev and prev.ok and prev.since is not None) else t
             res[c.id] = Held(ok, since if ok else None)
             self.results[c.id] = res[c.id]
+            if not ok and since is not None:                 # hold 中：条件已成立、保持时间未到
+                self.pending[c.id] = since
+            else:
+                self.pending.pop(c.id, None)
         return res
 
     def hold_progress(self, cid: str) -> tuple[float, float]:

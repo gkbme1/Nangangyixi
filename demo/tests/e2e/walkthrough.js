@@ -55,6 +55,28 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const msg3 = await page.locator('p.ok').textContent()
   check('离线3 预置标注', /已加载预置标注 \d+ 条/.test(msg3), msg3)
 
+  // 3b. 批次用途（概要设计 v0.3 §3.2.3）：按初筛意见批量确定；初筛“待确定”的进入详情由专家判断
+  await page.goto(B + '/batches')
+  await page.waitForSelector('.usage-bar')
+  await page.getByRole('button', { name: '按初筛意见批量确定' }).click()
+  await page.waitForSelector('p.ok')
+  const msg3b = await page.locator('p.ok').textContent()
+  await shot('off3_usage')
+  let rows3 = await api('/api/batches')
+  const pend = rows3.filter((r) => !r.review)
+  for (const r of pend) {
+    await page.goto(`${B}/batches/${r.id}`)
+    await page.waitForSelector('.review-box')
+    await page.locator('.review-box textarea').fill('经核实：热值偏低时 COT 短时波动，操作正常')
+    await page.locator('.review-box').getByRole('button', { name: '参考批次' }).click()
+    await page.waitForSelector('p.ok')
+  }
+  if (pend.length) await shot('off3_usage_detail')
+  rows3 = await api('/api/batches')
+  const nu = (u) => rows3.filter((r) => r.review?.usage === u).length
+  check('离线3b 批次用途', rows3.every((r) => r.review) && nu('abnormal') === 2 && rows3.filter((r) => r.review.usage === 'abnormal').every((r) => r.review.reason),
+    `${msg3b}；专家逐个确定 ${pend.map((r) => r.id).join('、') || '无'} → 参考 ${nu('reference')} / 异常 ${nu('abnormal')}（原因已写明）`)
+
   // 4. 对比页：A、5 个批次 → 两种骨架、不同提量
   const five = rows.filter((r) => r.result === 'normal').slice(0, 5).map((r) => r.id)
   await page.goto(`${B}/compare?block=A&batches=${five.join(',')}`)
@@ -74,9 +96,9 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.getByRole('button', { name: '一键提取' }).click()
   await page.waitForSelector('.exp-card', { timeout: 120000 })
   const items = (await api("/api/experiences")).items
-  const rec = items.find((i) => i.attrs.bind_to === 'A' && i.attrs.role === 'recommended' && /低/.test(i.attrs.hv_level))
-    || items.find((i) => i.attrs.bind_to === 'A' && i.attrs.role === 'recommended')
-  const alt = items.find((i) => i.attrs.role === 'alternative')
+  const rec = items.find((i) => i.attrs.bind_to === 'A' && i.attrs.level_suggested === '推荐' && /低/.test(i.attrs.hv_level))
+    || items.find((i) => i.attrs.bind_to === 'A' && i.attrs.level_suggested === '推荐')
+  const alt = items.find((i) => i.attrs.level_suggested === '可选')
   const risk = items.find((i) => i.type === 'RiskPattern')
   await shot('off5_extracted')
   for (const it of [rec, risk]) {
@@ -89,8 +111,9 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const msg5 = await page.locator('p.ok, p.error').first().textContent()
   await shot('off5_published')
   const v1 = (await api('/api/ontology/versions')).current
-  check('离线5 经验提取 / 确认 / 发布', rec && alt && risk && v1 !== v0 && /已发布/.test(msg5),
-    `草稿 ${items.length} 条（推荐 ${rec?.id}，另一种 ${alt?.id}，风险 ${risk?.id}：${risk?.attrs.message?.slice(0, 30)}…）；确认 ${rec?.id}、${risk?.id} → ${msg5}`)
+  const lv = (await api('/api/experiences')).items.find((i) => i.id === rec?.id)?.attrs.level
+  check('离线5 经验提取 / 确认 / 发布', rec && alt && risk && v1 !== v0 && /已发布/.test(msg5) && lv === '推荐',
+    `草稿 ${items.length} 条（推荐 ${rec?.id}，另一种 ${alt?.id}，风险 ${risk?.id}：${risk?.attrs.message?.slice(0, 30)}…）；确认 ${rec?.id}（推荐级别 ${lv}）、${risk?.id} → ${msg5}`)
 
   // 6. 本体浏览：循环块 A；原料总管供给 F-001、F-002
   await page.goto(B + '/ontology')

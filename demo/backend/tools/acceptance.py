@@ -183,8 +183,15 @@ def c4(cx: Ctx):
     cmp = c.get("/api/compare", params={"block": "A", "batches": ",".join(pick)}).json()
     skel = sorted({s["skeleton"] for s in cmp["skeletons"]})
     two = {s.split("→")[0] for s in skel} >= {"FEED_UP", "FUEL_UP"}
+    from ..offline import review as RV
     con = store.connect(cx.db)
     v_before = V.current_version(con)
+    # 批次用途（概要设计 v0.3 §3.2.3）：按初筛批量确定，初筛“待确定”的由专家逐个判断（此处核实后定为参考）
+    acc = RV.accept_prescreen(con, reviewer="验收")
+    for bid, p in RV.prescreen_all(con).items():
+        if bid not in RV.usage_of(con):
+            RV.set_review(con, bid, "reference", "验收：经核实操作正常", reviewer="验收")
+    cx.shared["usage"] = RV.usage_of(con)
     res = X.extract(con)
     items = X.list_items(con)
     exps = [i for i in items if i["type"] == "Experience"]
@@ -197,11 +204,14 @@ def c4(cx: Ctx):
     rep0 = VAL.validate(con, cx.db)
     cx.shared["draft_only_can_publish"] = rep0["can_publish"]
     # 确认：每个循环块的推荐做法 + A 的另一种做法 + 风险经验
-    conf = [i["id"] for i in exps if i["attrs"]["role"] == "recommended"]
-    conf += [next(i["id"] for i in exps if i["attrs"]["bind_to"] == "A" and i["attrs"]["role"] == "alternative")]
-    conf += [i["id"] for i in risks]
+    conf = [i["id"] for i in exps if i["attrs"]["level_suggested"] == "推荐"]
+    alt_a = next(i["id"] for i in exps if i["attrs"]["bind_to"] == "A" and i["attrs"]["level_suggested"] == "可选")
     for oid in conf:
-        X.set_status(con, oid, "confirmed")
+        X.set_status(con, oid, "confirmed", user="验收", level="推荐")
+    X.set_status(con, alt_a, "confirmed", user="验收", level="可选")             # 专家给定推荐级别
+    conf += [alt_a] + [i["id"] for i in risks]
+    for oid in [i["id"] for i in risks]:
+        X.set_status(con, oid, "confirmed", user="验收")
     t0 = time.time()
     pub = VAL.publish(con, cx.db, note="验收：确认经验发布")
     dt = time.time() - t0
@@ -210,12 +220,19 @@ def c4(cx: Ctx):
     published = [o.id for o in onto.by_type("Experience", "RiskPattern") if o.status == "published"]
     con.close()
     cx.shared.update(v_before=v_before, v_after=v_after, published=published, validate=pub)
-    ok = two and layered and texts and set(conf) <= set(published) and v_after != v_before
+    used = {b for i in exps for b in (e["batch"] for e in i["attrs"]["evidence"])}
+    ref = {b for b, u in cx.shared["usage"].items() if u == "reference"}
+    only_ref = used <= ref
+    lv_ok = all(onto[o].attrs.get("level") in ("推荐", "可选") for o in published if onto[o].type == "Experience")
+    ok = two and layered and texts and set(conf) <= set(published) and v_after != v_before and only_ref and lv_ok
+    nu = {u: sum(1 for x in cx.shared["usage"].values() if x == u) for u in ("reference", "abnormal", "excluded")}
     return ok, [
+        f"批次用途：按初筛批量确定 {acc}，其余专家逐个确定 → 参考 {nu['reference']} / 异常 {nu['abnormal']} / 排除 {nu['excluded']}；"
+        f"经验证据只来自参考批次={only_ref}",
         f"对比页 循环块 A、{len(pick)} 个正常批次：骨架 {', '.join(skel)} → 两种骨架{'已区分' if two else '未区分'}",
         f"一键提取：经验 {len(exps)} 条（热值分层 {', '.join(levels)}）、风险 {len(risks)} 条；每条参数含 p25 / 中位数 / p75={layered}，均有文本={texts}",
         f"确认 {len(conf)} 条 → 回放验证（{dt:.0f} s，边界平均偏差 {pub['report']['boundary']['mean_dev_s'] if 'report' in pub else pub.get('boundary', {}).get('mean_dev_s', '?')} s）→ 发布 {v_before} → **{v_after}**",
-        f"新版本中已发布：{', '.join(published)}（在线使用见第 13、14 项）",
+        f"新版本中已发布：{', '.join(published)}；已发布经验均有专家给定的推荐级别={lv_ok}（在线使用见第 13、14 项）",
     ]
 
 

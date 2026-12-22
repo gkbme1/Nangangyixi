@@ -55,7 +55,7 @@ class Builder:
 
     def context(self, values: dict) -> dict[str, Any]:
         """匹配条件用的上下文：派生量（热值等级、负荷）由引擎在线计算。"""
-        ctx = {}
+        ctx = dict(getattr(self, "conditions", {}))
         for name, d in self.e.derived.items():
             if d.attrs.get("scope") in ("furnace", "global"):
                 x = self.e.cur.get(f"DER:{name}@{self.e.fid}")

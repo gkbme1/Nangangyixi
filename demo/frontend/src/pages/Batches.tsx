@@ -1,26 +1,50 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { offline, type BatchRow } from '../api'
+import { offline, USAGE_TEXT, type BatchRow } from '../api'
 import { EChart } from '../components/EChart'
 import { RESULT_LABEL, SERIES, TEXT2, GRID } from '../lib/viz'
 
 const STEP_GRAY = '#b8bec8'
 const BLOCK_COLOR: Record<string, string> = { A: SERIES[2], B: SERIES[0], C: SERIES[6], D: SERIES[1] }
 
-/** 批次总览（§8.2）：筛选、步骤甘特、表格；勾选批次进入对比。 */
+const COND_TEXT = (c: Record<string, string>) => [c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`].filter(Boolean).join(' · ')
+
+/** 用途：已确定的实心；未确定的显示系统初筛意见（虚线框）。 */
+export function UsageTag({ r }: { r: Pick<BatchRow, 'review' | 'prescreen'> }) {
+  if (r.review) return <span className={`usage usage-${r.review.usage}`} title={`${r.review.reviewer} ${r.review.ts}${r.review.reason ? `：${r.review.reason}` : ''}`}>{USAGE_TEXT[r.review.usage]}</span>
+  if (!r.prescreen) return <span className="muted">—</span>
+  const p = r.prescreen
+  return <span className={`usage usage-${p.suggest} usage-suggest`} title={[p.reason, ...p.outcome, ...p.process].filter(Boolean).join('；') || '结果与过程无明显问题'}>
+    初筛：{USAGE_TEXT[p.suggest]}</span>
+}
+
+/** 批次总览（§8.2、概要设计 v0.3 §3.2.4）：用途与标注进度、筛选、步骤甘特、表格；勾选批次进入对比。 */
 export default function BatchesPage() {
   const [rows, setRows] = useState<BatchRow[]>([])
   const [err, setErr] = useState('')
   const [fRes, setFRes] = useState('')
   const [fStrat, setFStrat] = useState('')
   const [fHv, setFHv] = useState('')
+  const [fUse, setFUse] = useState('')
+  const [msg, setMsg] = useState('')
   const [sel, setSel] = useState<string[]>([])
   const nav = useNavigate()
 
-  useEffect(() => { offline.batches().then(setRows).catch((e) => setErr(String(e))) }, [])
-
+  const load = () => offline.batches().then(setRows).catch((e) => setErr(String(e)))
+  useEffect(() => { load() }, [])
+  const usage = (r: BatchRow) => r.review?.usage ?? 'unreviewed'
   const shown = useMemo(() => rows.filter((r) =>
-    (!fRes || r.result === fRes) && (!fStrat || r.strategy === fStrat) && (!fHv || r.hv_level === fHv)), [rows, fRes, fStrat, fHv])
+    (!fRes || r.result === fRes) && (!fStrat || r.strategy === fStrat) && (!fHv || r.hv_level === fHv) && (!fUse || usage(r) === fUse)),
+  [rows, fRes, fStrat, fHv, fUse])
+  const nUse = (u: string) => rows.filter((r) => usage(r) === u).length
+  const nUnreviewed = nUse('unreviewed')
+  const accept = async () => {
+    try {
+      const r = await offline.acceptPrescreen()
+      setMsg(`已按初筛意见确定：${Object.entries(r).map(([k, n]) => `${USAGE_TEXT[k]} ${n} 个`).join('，') || '无'}；初筛为“待确定”的请进入批次详情逐个判断`)
+      load()
+    } catch (e) { setErr(String(e)) }
+  }
 
   const gantt = useMemo(() => {
     const ys = shown.map((r) => r.id).reverse()
@@ -66,12 +90,23 @@ export default function BatchesPage() {
           {uniq('strategy').map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
         <label>热值 <select value={fHv} onChange={(e) => setFHv(e.target.value)}><option value="">全部</option>
           {uniq('hv_level').map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+        <label>用途 <select value={fUse} onChange={(e) => setFUse(e.target.value)}><option value="">全部</option>
+          {[...Object.keys(USAGE_TEXT), 'unreviewed'].map((v) => <option key={v} value={v}>{USAGE_TEXT[v] ?? '未确定'}</option>)}</select></label>
         <span className="spacer" />
         <span className="muted">已选 {sel.length} 个批次</span>
         <button className="btn primary" disabled={sel.length < 1}
           onClick={() => nav(`/compare?batches=${sel.join(',')}`)}>跨批次对比</button>
       </div>
       {err && <p className="error">{err}</p>}
+      <div className="panel usage-bar">
+        <b>批次用途</b>
+        {Object.entries(USAGE_TEXT).map(([k, t]) => <span key={k}><span className={`usage usage-${k}`}>{t}</span> {nUse(k)}</span>)}
+        <span>未确定 {nUnreviewed}</span>
+        <span className="muted">经验只从参考批次提取；风险经验只从原因已核实的异常批次归纳。系统初筛只给意见，由工艺专家确定。</span>
+        <span className="spacer" />
+        <button className="btn" disabled={!nUnreviewed} onClick={accept}>按初筛意见批量确定</button>
+      </div>
+      {msg && <p className="ok">{msg}</p>}
       <div className="panel" style={{ height: 40 + shown.length * 30 }}>
         <EChart option={gantt} onClick={(p) => nav(`/batches/${shown.slice().reverse()[p.value[0]].id}`)} />
       </div>
@@ -82,7 +117,7 @@ export default function BatchesPage() {
       </div>
       <div className="panel">
         <table className="grid">
-          <thead><tr><th /><th>批次</th><th>开始</th><th>结果</th><th>自动识别策略</th><th>热值</th><th className="num">总时长 min</th>
+          <thead><tr><th /><th>批次</th><th>开始</th><th>用途</th><th>结果</th><th>工况</th><th>自动识别策略</th><th>热值</th><th className="num">总时长 min</th>
             <th className="num">轮数</th><th className="num">COT 最低 ℃</th><th className="num">原料压力余量 MPa</th><th>标注进度</th></tr></thead>
           <tbody>
             {shown.map((r) => (
@@ -90,7 +125,9 @@ export default function BatchesPage() {
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(r.id)} onChange={() => toggle(r.id)} /></td>
                 <td><b>{r.id}</b></td>
                 <td>{r.start_ts.slice(0, 16)}</td>
+                <td><UsageTag r={r} /></td>
                 <td><span className={`res res-${r.result}`}>{RESULT_LABEL[r.result] ?? r.result}</span>{r.trip_cause && <span className="muted"> {r.trip_cause}</span>}</td>
+                <td className="muted">{COND_TEXT(r.conditions ?? {})}</td>
                 <td>{r.strategy ?? '—'}</td>
                 <td>{r.hv_level} <span className="muted">{r.hv.toFixed(2)}</span></td>
                 <td className="num">{r.total_min?.toFixed(0) ?? '—'}</td>

@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..offline import data as D
+from ..offline import review as RV
 from ..store.timeseries import read_wide
 
 router = APIRouter(prefix="/api")
@@ -52,6 +53,8 @@ def batches():
         n_ann = dict(con.execute(
             "SELECT o.batch_id, COUNT(DISTINCT a.op_log_id) FROM annotation a JOIN op_log o ON o.id=a.op_log_id "
             "GROUP BY o.batch_id").fetchall())
+        pre = RV.prescreen_all(con)
+        rvs = RV.reviews(con)
         for b in con.execute("SELECT * FROM batch ORDER BY start_ts"):
             b = dict(b)
             st = json.loads(b["stats_json"] or "{}")
@@ -65,10 +68,42 @@ def batches():
                 "rounds": sum(rec.get("rounds", {}).values()) if rec else None,
                 "cot_min": st.get("cot_min"), "feed_p_margin_min": st.get("feed_p_margin_min"),
                 "annotated": n_ann.get(b["id"], 0), "annotatable": n_logs.get(b["id"], 0),
+                "conditions": RV.conditions(b), "prescreen": pre.get(b["id"]),
+                "review": {k: v for k, v in rvs[b["id"]].items() if k != "prescreen_json"} if b["id"] in rvs else None,
                 "segments": [{"kind": s["kind"], "code": s["code"], "s": _rel(s["start_ts"], t0) / 60,
                               "e": _rel(s["end_ts"], t0) / 60} for s in segs if s["code"] != "PREP"],
             })
         return out
+    finally:
+        con.close()
+
+
+class ReviewIn(BaseModel):
+    usage: str
+    reason: str = ""
+    reviewer: str | None = None
+
+
+@router.post("/batches/{bid}/review")
+def review_batch(bid: str, r: ReviewIn):
+    """专家确定批次用途（参考 / 异常 / 排除 / 待确定），记录确定人、时间、理由和当时的初筛意见。"""
+    con = _con()
+    try:
+        return RV.set_review(con, bid, r.usage, r.reason, r.reviewer)
+    except KeyError:
+        raise HTTPException(404, f"无批次 {bid}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        con.close()
+
+
+@router.post("/batches/review/accept-prescreen")
+def accept_prescreen():
+    """按初筛意见批量确定尚未确定的批次（参考 / 异常）；初筛为“待确定”的仍需逐个判断。"""
+    con = _con()
+    try:
+        return RV.accept_prescreen(con)
     finally:
         con.close()
 
@@ -84,6 +119,11 @@ def batch(bid: str):
         b = dict(r)
         b["stats"] = json.loads(b.pop("stats_json") or "{}")
         b["style"] = json.loads(b.pop("style_json") or "{}")
+        b["conditions"] = RV.conditions({**b, "cond_json": b.pop("cond_json", None)})
+        b["prescreen"] = RV.prescreen_all(con).get(bid)
+        rv = RV.reviews(con).get(bid)
+        b["review"] = {k: v for k, v in rv.items() if k != "prescreen_json"} if rv else None
+        b["usage_text"] = RV.cfg()["usage"]
         segs = D.segments(con, bid)
         onto = _onto()
         names = {o.attrs["code"]: o.attrs["name"] for o in onto.by_type("Step", "LoopBlock")}
@@ -340,7 +380,9 @@ _last_report: dict = {}
 def experiences():
     con = _con()
     try:
-        return {"items": X.list_items(con), "current_version": _V.current_version(con),
+        n_ref = sum(1 for u in RV.usage_of(con).values() if u == "reference")
+        return {"items": X.list_items(con), "current_version": _V.current_version(con), "n_reference": n_ref,
+                "levels": list(D.offline_config()["extract"]["levels"]),
                 "last_report": _last_report.get("report")}
     finally:
         con.close()
@@ -370,13 +412,14 @@ def edit_experience(oid: str, changes: dict):
 
 class StatusIn(BaseModel):
     status: str
+    level: str | None = None            # 确认时专家给定的推荐级别（推荐 / 可选）
 
 
 @router.post("/experiences/{oid}/status")
 def experience_status(oid: str, s: StatusIn):
     con = _con()
     try:
-        X.set_status(con, oid, s.status)
+        X.set_status(con, oid, s.status, level=s.level)
         return {"ok": True}
     except KeyError:
         raise HTTPException(404, f"无此经验 {oid}")

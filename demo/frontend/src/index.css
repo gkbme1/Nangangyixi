@@ -245,3 +245,16 @@ table.grid.actions td { font-size: 12px; }
 .dcs table.grid th { background: #343b45; color: #9aa3af; }
 .dcs table.grid td { border-bottom-color: #3d444f; }
 .dcs .ops { max-height: 640px; overflow: auto; }
+
+/* 批次用途 / 推荐级别（概要设计 v0.3 §3.2.3、§3.2.7） */
+.tag.lv-set { background: #e3eefc; color: #1a5fb4; font-weight: 600; }
+.lv-pick { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
+.usage { display: inline-block; font-size: 12px; padding: 0 6px; border-radius: 4px; border: 1px solid #d0d5dc; }
+.usage-reference { background: #e8f5e9; border-color: #a5d6a7; color: #1b5e20; }
+.usage-abnormal { background: #fff3e0; border-color: #ffcc80; color: #8a4b00; }
+.usage-excluded { background: #f2f2f2; color: #666; }
+.usage-pending { background: #fffde7; border-color: #fff176; color: #6d5d00; }
+.usage-suggest { border-style: dashed; opacity: .85; }
+.review-box { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.review-box ul { margin: 4px 0 0 16px; padding: 0; }
+.usage-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

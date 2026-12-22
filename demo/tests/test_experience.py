@@ -6,6 +6,7 @@ import pytest
 from backend.engine import advice
 from backend.offline import experience as X
 from backend.offline import recognize
+from backend.offline import review as RV
 from backend.offline import validate as VAL
 from backend.ontology import versions as V
 
@@ -14,6 +15,14 @@ from backend.ontology import versions as V
 def lib(history_data):
     d, con = history_data
     recognize.main(["--db", str(d / "demo.db")])
+    con.execute("DELETE FROM onto_object WHERE version=?", (V.WORKING,))
+    con.execute("DELETE FROM batch_review")
+    con.commit()
+    assert not [i for i in X.extract(con)["created"] if i.startswith("EXP")]   # 未确定用途时没有参考批次，不提经验
+    RV.accept_prescreen(con, reviewer="test")
+    for bid in RV.prescreen_all(con):
+        if bid not in RV.usage_of(con):
+            RV.set_review(con, bid, "reference", "已核实操作正常", reviewer="test")
     con.execute("DELETE FROM onto_object WHERE version=?", (V.WORKING,))
     con.commit()
     res = X.extract(con)
@@ -25,10 +34,11 @@ def test_extract_skeleton_classes_and_layers(lib):
     a = [i for i in items.values() if i["type"] == "Experience" and i["attrs"]["bind_to"] == "A"]
     skel = {tuple(i["attrs"]["skeleton"][:2]) for i in a}
     assert ("FEED_UP", "FUEL_UP") in skel and ("FUEL_UP", "FEED_UP") in skel       # 两种做法
-    rec = [i for i in a if i["attrs"]["role"] == "recommended"]
+    rec = [i for i in a if i["attrs"]["level_suggested"] == "推荐"]
     assert rec and all(i["attrs"]["skeleton"][0] == "FEED_UP" for i in rec)
     assert any("另有" in i["attrs"]["text"] for i in rec)
-    alt = next(i for i in a if i["attrs"]["role"] == "alternative")
+    alt = next(i for i in a if i["attrs"]["level_suggested"] == "可选")
+    assert all(i["attrs"]["level"] is None for i in a)                              # 级别由专家确认时给定
     assert alt["attrs"]["params"]["fuel_delay_s"]["median"] < 0                     # 先提燃料
     for i in a:
         p = i["attrs"]["params"]["feed_step"]
@@ -45,7 +55,7 @@ def test_params_skip_remainder_rounds_and_sources(lib):
     ev = {(e["batch"], n) for i in items.values() if i["attrs"].get("bind_to") == "A" for e in i["attrs"].get("evidence", []) for n in e["rounds"]}
     tails = [r for r in rounds if r["block"] == "A" and r["last_in_block"] and (r["batch"], r["no"]) in ev]
     assert tails                                                              # 零头轮仍作为证据
-    a = next(i for i in items.values() if i["attrs"].get("bind_to") == "A" and i["attrs"].get("role") == "recommended")
+    a = next(i for i in items.values() if i["attrs"].get("bind_to") == "A" and i["attrs"].get("level_suggested") == "推荐")
     assert a["attrs"]["params"]["feed_step"]["p25"] > min(r["feed_step"] for r in tails)
     onto = V.load_version(con)
     rule_src = set(onto.out("RULE-A", "derived_from"))
@@ -57,12 +67,14 @@ def test_params_skip_remainder_rounds_and_sources(lib):
 def test_abnormal_rounds_excluded_and_turned_into_risks(lib):
     _, con, _, items = lib
     bad = {r["id"] for r in con.execute("SELECT id FROM batch WHERE result != 'normal'")}
+    assert bad == {b for b, u in RV.usage_of(con).items() if u == "abnormal"}             # 初筛把返工 / 停车批次判为异常
     for i in items.values():
         if i["type"] == "Experience":
             assert not bad & {e["batch"] for e in i["attrs"]["evidence"]}
     risks = [i for i in items.values() if i["type"] == "RiskPattern"]
     assert {e["batch"] for r in risks for e in r["attrs"]["evidence"]} == bad
     assert all("proposed.feed_step >" in r["attrs"]["trigger"] for r in risks)
+    assert all("专家核实原因" in r["attrs"]["message"] for r in risks)
 
 
 def test_status_rules(lib):
@@ -80,7 +92,7 @@ def test_status_rules(lib):
 
 def test_validate_and_publish(lib):
     d, con, _, items = lib
-    rec = next(i for i, x in items.items() if x["attrs"].get("bind_to") == "A" and x["attrs"].get("role") == "recommended"
+    rec = next(i for i, x in items.items() if x["attrs"].get("bind_to") == "A" and x["attrs"].get("level_suggested") == "推荐"
                and x["attrs"].get("hv_level") == "正常")
     trip_risk = next(i for i, x in items.items() if x["type"] == "RiskPattern" and "停车" in x["attrs"]["message"])
     before = V.current_version(con)
@@ -108,3 +120,44 @@ def test_validate_and_publish(lib):
     rep2 = VAL.publish(con, d / "demo.db")
     o2 = V.load_version(con, rep2["published"])
     assert rec not in o2.objects and trip_risk in o2.objects
+
+
+def test_batch_review_audit_and_exclusion(lib):
+    """概要设计 v0.3 §3.2.3：初筛只给意见；异常 / 排除必须写原因；确定留痕；排除的批次不进经验。"""
+    _, con, _, _ = lib
+    pre = RV.prescreen_all(con)
+    assert {p["suggest"] for p in pre.values()} <= {"reference", "abnormal", "pending"}
+    bid = next(b for b, u in RV.usage_of(con).items() if u == "reference")
+    with pytest.raises(ValueError):
+        RV.set_review(con, bid, "excluded", "")
+    row = RV.set_review(con, bid, "excluded", "DCS 数据缺失，经核实不可用", reviewer="张工")
+    rv = RV.reviews(con)[bid]
+    assert rv["reviewer"] == "张工" and rv["ts"] and rv["prescreen"]["suggest"] == pre[bid]["suggest"]
+    X.extract(con)
+    drafts = [i for i in X.list_items(con) if i["type"] == "Experience" and i["status"] == "draft"]
+    assert drafts and all(bid not in {e["batch"] for e in i["attrs"]["evidence"]} for i in drafts)
+    RV.set_review(con, bid, "reference", "恢复", reviewer="张工")
+    X.extract(con)
+
+
+def test_level_set_by_expert_and_rank(lib):
+    """推荐级别由专家给定；在线候选按 推荐级别 → 匹配程度 → 样本批次数 排序，效果不参与。"""
+    _, con, _, items = lib
+    eid = next(i for i, x in items.items() if x["type"] == "Experience" and x["attrs"]["level_suggested"] == "推荐"
+               and x["attrs"]["bind_to"] == "C")
+    X.set_status(con, eid, "confirmed", level="可选")
+    d = next(i for i in X.list_items(con) if i["id"] == eid)
+    assert d["attrs"]["level"] == "可选" and "可选做法" in d["attrs"]["text"] and "推荐做法" not in d["attrs"]["text"]
+    with pytest.raises(ValueError):
+        X.update(con, eid, {"level": "必选"})
+    X.set_status(con, eid, "draft")
+    from backend.ontology.model import Obj
+    mk = lambda i, lv, nb, sc, drop: Obj(i, "Experience", i, {"level": lv, "scope": sc,
+                                                               "effect": {"batches": nb, "cot_drop_max": drop}})
+    ctx = {"charge_type": "烧焦后", "hv_level": "正常"}
+    a = mk("a", "可选", 9, {"charge_type": {"烧焦后": 3}}, 1.0)
+    b = mk("b", "推荐", 2, {"charge_type": {"热备后": 2}}, 9.0)
+    c = mk("c", "推荐", 3, {"charge_type": {"烧焦后": 1}}, 9.0)
+    e = mk("e", "推荐", 8, {"charge_type": {"热备后": 8}}, 0.1)
+    order = [o.id for o in sorted([a, b, c, e], key=lambda o: advice.rank_key(o, ctx))]
+    assert order == ["c", "e", "b", "a"]

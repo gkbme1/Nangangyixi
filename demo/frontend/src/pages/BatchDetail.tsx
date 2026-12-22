@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { offline, type Alarm, type LogRow, type Segment, type Trend } from '../api'
+import { offline, USAGE_TEXT, type Alarm, type LogRow, type Segment, type Trend } from '../api'
+import { UsageTag } from './Batches'
 import { EChart } from '../components/EChart'
 import { bandColor, fmtTime, GRID, HEARTH_COLOR, RESULT_LABEL, TEXT2 } from '../lib/viz'
 
-const LOG_LABELS: [string, string][] = [['direct', '直接操作'], ['response', '响应调整'], ['irrelevant', '无关'], ['unsure', '不确定']]
-const SEG_LABELS: [string, string][] = [['normal', '正常'], ['over', '过量'], ['under', '不足']]
+// 标注标签（概要设计 v0.3 表 3-1）
+const LOG_LABELS: [string, string][] = [['direct', '直接影响'], ['response', '响应操作'], ['irrelevant', '不相关'], ['unsure', '不确定']]
+const SEG_LABELS: [string, string][] = [['normal', '正常'], ['over', '调整过量'], ['under', '调整不足']]
 
 const TREND_H = 760
 const parse = (s: string) => new Date(s.replace(' ', 'T'))
@@ -151,6 +153,8 @@ export default function BatchDetailPage() {
           加载预置标注</button>
       </div>
 
+      <ReviewPanel b={b} onSaved={(m) => { setMsg(m); reload() }} setErr={setErr} />
+
       <div className="seg-strip panel">
         {steps.map((s) => (
           <div key={s.id} className="seg-col">
@@ -256,4 +260,50 @@ function TrendChart({ option, editing, onBrush, zoom }: { option: any; editing: 
     })
     if (editing) c.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'lineX', brushMode: 'single' } })
   }} />
+}
+
+/** 批次用途（概要设计 v0.3 §3.2.3）：系统初筛意见 → 专家确定（参考 / 异常 / 排除 / 待确定），记录确定人、时间、理由。 */
+function ReviewPanel({ b, onSaved, setErr }: { b: any; onSaved: (m: string) => void; setErr: (s: string) => void }) {
+  const p = b.prescreen
+  const [reason, setReason] = useState<string>(b.review?.reason ?? '')
+  const [open, setOpen] = useState(!b.review)
+  const save = async (usage: string) => {
+    try {
+      const r = reason || (usage === b.prescreen?.suggest ? b.prescreen?.reason ?? '' : '')
+      await offline.review(b.id, usage, r)
+      setOpen(false)
+      onSaved(`已确定为${USAGE_TEXT[usage]}`)
+    } catch (e) { setErr(String(e)) }
+  }
+  const c = b.conditions ?? {}
+  return (
+    <div className="panel">
+      <div className="toolbar small">
+        <b>批次用途</b> <UsageTag r={{ review: b.review, prescreen: p }} />
+        {b.review && <span className="muted">{b.review.reviewer} · {b.review.ts}{b.review.reason && ` · ${b.review.reason}`}</span>}
+        <span className="muted">工况：{[c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`, c.hv_level && `热值${c.hv_level}`].filter(Boolean).join(' · ')}</span>
+        <span className="spacer" />
+        <button className="btn small" onClick={() => setOpen(!open)}>{open ? '收起' : b.review ? '修改用途' : '确定用途'}</button>
+      </div>
+      {open && p && <div className="review-box">
+        <div>
+          <div className="section-title">系统初筛意见：{USAGE_TEXT[p.suggest]}{p.reason && `（${p.reason}）`}</div>
+          <div className="muted">结果：{p.outcome.length ? '' : '用时、COT、停车均无明显问题'}</div>
+          {p.outcome.length > 0 && <ul>{p.outcome.map((x: string) => <li key={x}>{x}</li>)}</ul>}
+          <div className="muted">过程：{p.process.length ? '' : '无返工、调整频次与响应正常'}</div>
+          {p.process.length > 0 && <ul>{p.process.map((x: string) => <li key={x}>{x}</li>)}</ul>}
+          <div className="muted">同工况组：{Object.values(p.group).join(' · ')}{p.group_median_min != null && `，正常批次用时中位 ${p.group_median_min.toFixed(0)} min`}</div>
+        </div>
+        <div>
+          <div className="section-title">专家确定</div>
+          <textarea rows={2} placeholder="理由（异常 / 排除必须写明经核实的原因；留空时采用初筛理由）" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div className="toolbar small">
+            {Object.entries(USAGE_TEXT).map(([k, t]) => (
+              <button key={k} className={`btn ${k === p.suggest ? 'primary' : ''}`} onClick={() => save(k)}>{t}</button>))}
+          </div>
+          <p className="muted">参考批次用于提取经验；异常批次（原因已核实）用于归纳风险经验；排除的批次两者都不用。</p>
+        </div>
+      </div>}
+    </div>
+  )
 }

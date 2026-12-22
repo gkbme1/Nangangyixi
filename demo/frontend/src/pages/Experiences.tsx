@@ -4,12 +4,15 @@ import { exp, type ExpItem, type Report, type Stat } from '../api'
 
 const STATUS: Record<string, string> = { draft: '草稿', confirmed: '已确认', published: '已发布', rejected: '驳回', withdrawn: '已撤回' }
 const PARAM: Record<string, string> = { feed_step: '每轮提量', fuel_ratio: '燃料跟进比例', fuel_delay_s: '燃料跟进延时', fuel_delta: 'QIC 调整量', wait_min: '轮后等待' }
+const COND: Record<string, string> = { hv_level: '热值', feed_type: '原料', charge_type: '投料类型', other_furnace: '另一台炉' }
 const EFFECT: Record<string, string> = { cot_drop_max: 'COT 最大跌幅 ℃', settle_min: '回稳 min', fg_margin_min: '燃料气压力余量 kPa', rounds: '轮数', batches: '批次数' }
 
 /** 经验库（§8.5 第 7 条、§10）：提取 → 编辑 / 确认 / 驳回 → 回放验证并发布。 */
 export default function ExperiencesPage() {
   const [items, setItems] = useState<ExpItem[]>([])
   const [ver, setVer] = useState<string | null>(null)
+  const [nRef, setNRef] = useState<number | null>(null)
+  const [levels, setLevels] = useState<string[]>(['推荐', '可选'])
   const [report, setReport] = useState<Report | null>(null)
   const [tab, setTab] = useState('all')
   const [selId, setSelId] = useState<string | null>(null)
@@ -17,7 +20,10 @@ export default function ExperiencesPage() {
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
 
-  const load = () => exp.list().then((d) => { setItems(d.items); setVer(d.current_version); if (d.last_report) setReport(d.last_report) })
+  const load = () => exp.list().then((d) => {
+    setItems(d.items); setVer(d.current_version); setNRef(d.n_reference); setLevels(d.levels)
+    if (d.last_report) setReport(d.last_report)
+  })
     .catch((e) => setErr(String(e)))
   useEffect(() => { load() }, [])
 
@@ -40,7 +46,7 @@ export default function ExperiencesPage() {
     <div className="page">
       <div className="toolbar">
         <h2>经验库</h2>
-        <span className="muted">当前发布版本 <b>{ver ?? '—'}</b></span>
+        <span className="muted">当前发布版本 <b>{ver ?? '—'}</b> · 参考批次 <b>{nRef ?? '—'}</b> 个</span>
         <span className="spacer" />
         <button className="btn" disabled={!!busy} onClick={() => run('提取中…', exp.extract,
           (r) => `提取完成：新草稿 ${r.created.length} 条${r.kept.length ? `，保留已处理的 ${r.kept.length} 条` : ''}`)}>一键提取</button>
@@ -49,6 +55,7 @@ export default function ExperiencesPage() {
           onClick={() => run('回放验证并发布中…', async () => { const r = await exp.publish(); setReport(r); return r },
             (r) => (r.published ? `已发布新本体版本 ${r.published}` : `未发布：${r.reason}`))}>回放验证并发布</button>
       </div>
+      {nRef === 0 && <p className="error">还没有专家确定的参考批次：经验只从参考批次提取，请先在“批次总览”确定批次用途。</p>}
       {busy && <p className="muted">{busy}</p>}
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
@@ -71,7 +78,8 @@ export default function ExperiencesPage() {
                     <b>{i.id}</b>
                     <span className={`st st-${i.status}`}>{STATUS[i.status] ?? i.status}</span>
                     {i.type === 'RiskPattern' ? <span className="tag">风险经验</span> :
-                      <span className="tag">{i.attrs.role === 'recommended' ? '推荐做法' : '另一种做法'}</span>}
+                      <span className={`tag ${i.attrs.level ? 'lv-set' : ''}`} title={i.attrs.level ? '专家确定的推荐级别' : '系统初值，确认时由专家给定'}>
+                        {i.attrs.level ?? `${i.attrs.level_suggested}?`}</span>}
                     {i.attrs.hv_level && <span className="muted">热值 {i.attrs.hv_level}</span>}
                     {i.attrs.edited && <span className="muted">已编辑</span>}
                   </div>
@@ -80,7 +88,7 @@ export default function ExperiencesPage() {
             </div>))}
         </div>
         <div className="panel exp-detail">
-          {sel ? <Detail key={sel.id + sel.status} item={sel} onChanged={load} setErr={setErr} /> : <p className="muted">选择左侧一条经验查看详情</p>}
+          {sel ? <Detail key={sel.id + sel.status + (sel.attrs.level ?? '')} item={sel} levels={levels} onChanged={load} setErr={setErr} /> : <p className="muted">选择左侧一条经验查看详情</p>}
         </div>
       </div>
       {report && <ReportView r={report} />}
@@ -88,8 +96,9 @@ export default function ExperiencesPage() {
   )
 }
 
-function Detail({ item, onChanged, setErr }: { item: ExpItem; onChanged: () => void; setErr: (s: string) => void }) {
+function Detail({ item, levels, onChanged, setErr }: { item: ExpItem; levels: string[]; onChanged: () => void; setErr: (s: string) => void }) {
   const a = item.attrs
+  const [level, setLevel] = useState(a.level ?? a.level_suggested ?? levels[0])
   const [text, setText] = useState(a.text ?? a.message ?? '')
   const [cond, setCond] = useState(a.conditions ?? a.trigger ?? '')
   const [params, setParams] = useState<Record<string, Stat>>(a.params ?? {})
@@ -103,7 +112,7 @@ function Detail({ item, onChanged, setErr }: { item: ExpItem; onChanged: () => v
       onChanged()
     } catch (e) { setErr(String(e)) }
   }
-  const status = async (s: string) => { try { await exp.status(item.id, s); onChanged() } catch (e) { setErr(String(e)) } }
+  const status = async (s: string, lv?: string) => { try { await exp.status(item.id, s, lv); onChanged() } catch (e) { setErr(String(e)) } }
   const setP = (k: string, f: keyof Stat, v: string) => setParams({ ...params, [k]: { ...params[k], [f]: v === '' ? (null as any) : +v } })
 
   return (
@@ -115,7 +124,9 @@ function Detail({ item, onChanged, setErr }: { item: ExpItem; onChanged: () => v
       <div className="section">
         <div className="section-title">{isRisk ? '1 触发条件（代入建议幅度 proposed.*）' : '1 适用条件'}</div>
         <input className="code-input" value={cond} disabled={!editable} onChange={(e) => setCond(e.target.value)} />
-        {a.pooled && <p className="muted">该热值层样本不足，参数按更大范围统计。</p>}
+        {a.pooled && <p className="muted">该工况层样本不足，参数按更大范围统计。</p>}
+        {a.scope && <p className="muted">证据覆盖的工况：{Object.entries(a.scope).map(([k, v]) =>
+          `${COND[k] ?? k} ${Object.entries(v).map(([x, n]) => `${x}×${n}`).join('/')}`).join('；')}（在线按此计算匹配程度）</p>}
       </div>
       {!isRisk && <div className="section">
         <div className="section-title">2 做法骨架</div>
@@ -123,7 +134,7 @@ function Detail({ item, onChanged, setErr }: { item: ExpItem; onChanged: () => v
         <span className="muted"> 作用回路类型：{(a.acts_on ?? []).join('、')}</span>
       </div>}
       {!isRisk && <div className="section">
-        <div className="section-title">3 参数（效果前 50% 的轮次；推荐值取中位数）</div>
+        <div className="section-title">3 参数（全部参考批次的轮次：中位数 + 常见范围 P25～P75）</div>
         <table className="grid">
           <thead><tr><th>参数</th><th className="num">中位数</th><th className="num">P25</th><th className="num">P75</th><th>单位</th><th className="num">样本</th></tr></thead>
           <tbody>{Object.entries(params).map(([k, s]) => (
@@ -134,7 +145,7 @@ function Detail({ item, onChanged, setErr }: { item: ExpItem; onChanged: () => v
         </table>
       </div>}
       <div className="section">
-        <div className="section-title">{isRisk ? '3 历史观测' : '4 效果'}</div>
+        <div className="section-title">{isRisk ? '3 历史观测' : '4 效果评价（仅展示，不决定是否推荐）'}</div>
         <table className="attrs"><tbody>{Object.entries(isRisk ? a.observed ?? {} : a.effect ?? {}).map(([k, v]) => (
           <tr key={k}><td>{EFFECT[k] ?? k}</td><td>{v == null ? '—' : String(v)}</td></tr>))}</tbody></table>
       </div>
@@ -150,7 +161,11 @@ function Detail({ item, onChanged, setErr }: { item: ExpItem; onChanged: () => v
       </div>
       <div className="toolbar">
         {editable && <button className="btn" disabled={!dirty} onClick={save}>保存修改</button>}
-        {item.status !== 'confirmed' && item.status !== 'published' && <button className="btn primary" disabled={dirty} onClick={() => status('confirmed')}>确认</button>}
+        {!isRisk && item.status !== 'published' && <span className="lv-pick">推荐级别
+          {levels.map((l) => <button key={l} className={`chip small ${level === l ? 'on' : ''}`} disabled={!editable}
+            onClick={() => { setLevel(l); if (item.status === 'confirmed') exp.edit(item.id, { level: l }).then(onChanged).catch((e) => setErr(String(e))) }}>{l}</button>)}
+          {a.level_suggested && <small className="muted">系统初值 {a.level_suggested}</small>}</span>}
+        {item.status !== 'confirmed' && item.status !== 'published' && <button className="btn primary" disabled={dirty} onClick={() => status('confirmed', isRisk ? undefined : level)}>确认</button>}
         {item.status === 'confirmed' && <button className="btn" onClick={() => status('draft')}>退回草稿</button>}
         {item.status !== 'rejected' && <button className="btn" onClick={() => status('rejected')}>{item.status === 'published' ? '驳回（下一版本撤回）' : '驳回'}</button>}
         {item.status === 'rejected' && <button className="btn" onClick={() => status('draft')}>恢复为草稿</button>}

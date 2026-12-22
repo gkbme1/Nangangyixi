@@ -37,13 +37,32 @@ def bound(onto: Ontology, code: str, type_: str, status: str | None = None) -> l
     return [o for o in out if status is None or o.status == status]
 
 
+LEVEL_ORDER = ("推荐", "可选")
+
+
+def match(e: Obj, ctx: dict[str, Any]) -> float | None:
+    """适用条件的匹配程度：当前工况中，经验证据覆盖到的维度占比（无可比维度时为 None）。"""
+    sc = e.attrs.get("scope") or {}
+    keys = [k for k in sc if ctx.get(k) is not None]
+    if not keys:
+        return None
+    return sum(str(ctx[k]) in sc[k] for k in keys) / len(keys)
+
+
+def rank_key(e: Obj, ctx: dict[str, Any]):
+    """候选排序（概要设计 v0.3 §3.3.4）：推荐级别 → 适用条件匹配程度 → 样本批次数；效果评价不参与。"""
+    lv = e.attrs.get("level") or e.attrs.get("level_suggested")
+    m = match(e, ctx)
+    return (LEVEL_ORDER.index(lv) if lv in LEVEL_ORDER else len(LEVEL_ORDER), -(m if m is not None else 0),
+            -e.attrs.get("effect", {}).get("batches", 0), e.id)
+
+
 def select(onto: Ontology, code: str, ctx: dict[str, Any], eng: Engine | None = None) -> Choice | None:
-    """1 取已发布且条件成立的经验；2 多条时取证据批次多、COT 跌幅小的；3 无则默认规则；4 幅度取 median。"""
+    """1 取已发布且条件成立的经验；2 多条时按推荐级别、匹配程度、样本批次数排序；3 无则默认规则；4 幅度取 median。"""
     eng = eng or Engine(onto)
     exps = [e for e in bound(onto, code, "Experience", "published") if _cond(eng, e.attrs.get("conditions"), ctx)]
     if exps:
-        e = sorted(exps, key=lambda o: (-o.attrs.get("effect", {}).get("batches", 0),
-                                        o.attrs.get("effect", {}).get("cot_drop_max") or 0))[0]
+        e = sorted(exps, key=lambda o: rank_key(o, ctx))[0]
         p = e.attrs.get("params", {})
         return Choice(e, "experience", {k: v["median"] for k, v in p.items() if v.get("median") is not None},
                       {k: (v.get("p25"), v.get("p75")) for k, v in p.items()}, list(e.attrs.get("skeleton", [])))

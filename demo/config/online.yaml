@@ -3,6 +3,7 @@ predictor:                 # §9.4：与模拟器同结构的 FOPDT，参数故�
   horizon_s: 300
   perturb: {cot_gain: 0.9, cot_tau: 1.2, cot_dead: 1.0, header_gain: 1.1, header_tau: 0.8, feed_tau: 1.2, fg_tau: 0.8}
 suggestion:
+  next_round_after_s: 15   # 轮结束（稳态）后再等 15 s 才给下一轮建议：COT 余波可能让步完成判据随即成立
   two_step_gap_s: 90       # 压力余量不足时“提量 ×0.5 分两步”，两步间隔
   two_step_factor: 0.5
   cot_margin: 1.0          # 提高燃料跟进时多补的 COT 余量 ℃

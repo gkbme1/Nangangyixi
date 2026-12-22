@@ -17,7 +17,15 @@ CREATE TABLE IF NOT EXISTS batch (
   strategy_label TEXT,         -- 自动识别或人工
   scenario_kind TEXT,          -- 剧本标签（仅 Demo，用于验收）
   style_json TEXT, stats_json TEXT,
-  window_start_ts TEXT, window_end_ts TEXT   -- 含前后热备 / 满负荷段的数据范围
+  window_start_ts TEXT, window_end_ts TEXT,  -- 含前后热备 / 满负荷段的数据范围
+  cond_json TEXT               -- 工况标签：原料、投料类型、另一台炉状态（概要设计 v0.3 §3.2.3）
+);
+-- 批次用途（概要设计 v0.3 §3.2.3）：系统初筛 + 专家确定，留痕
+CREATE TABLE IF NOT EXISTS batch_review (
+  batch_id TEXT PRIMARY KEY,
+  usage TEXT,                  -- reference 参考 / abnormal 异常 / excluded 排除 / pending 待确定
+  reason TEXT, reviewer TEXT, ts TEXT,
+  prescreen_json TEXT          -- 确定时看到的系统初筛意见（快照）
 );
 CREATE TABLE IF NOT EXISTS op_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, tag TEXT, action TEXT,
@@ -77,10 +85,14 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(batch)")}
+    if "cond_json" not in cols:                       # 旧数据库补列
+        con.execute("ALTER TABLE batch ADD COLUMN cond_json TEXT")
+        con.commit()
     return con
 
 
-BATCH_TABLES = ("batch", "op_log", "alarm", "trip_event", "truth_segment", "segment", "annotation")
+BATCH_TABLES = ("batch", "op_log", "alarm", "trip_event", "truth_segment", "segment", "annotation", "batch_review")
 
 
 def clear_batches(con: sqlite3.Connection) -> None:
@@ -100,12 +112,14 @@ def save_batch(con: sqlite3.Connection, batch: dict, op_log, alarms, trips, trut
     for t in ("op_log", "alarm", "trip_event", "truth_segment"):
         con.execute(f"DELETE FROM {t} WHERE batch_id=?", (bid,))
     con.execute(
-        "INSERT INTO batch VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO batch (id, furnace, start_ts, end_ts, result, trip_cause, hv, hv_level, strategy_label, scenario_kind, "
+        "style_json, stats_json, window_start_ts, window_end_ts, cond_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (bid, batch["furnace"], _ts(batch["start_ts"]), _ts(batch["end_ts"]), batch["result"],
          batch.get("trip_cause"), batch["hv"], batch["hv_level"], batch.get("strategy_label"),
          batch.get("scenario_kind"), json.dumps(batch.get("style", {}), ensure_ascii=False),
          json.dumps(batch.get("stats", {}), ensure_ascii=False, default=str),
-         _ts(batch["window_start_ts"]), _ts(batch["window_end_ts"])))
+         _ts(batch["window_start_ts"]), _ts(batch["window_end_ts"]),
+         json.dumps(batch.get("conditions", {}), ensure_ascii=False)))
     con.executemany(
         "INSERT INTO op_log (ts, tag, action, old_value, new_value, actor, source, note, batch_id) "
         "VALUES (?,?,?,?,?,?,?,?,?)",

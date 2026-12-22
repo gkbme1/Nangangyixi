@@ -107,6 +107,7 @@ def run_one(args) -> dict:
         "result": result, "trip_cause": real_trips[0].name if real_trips else None,
         "hv": spec["hv"], "hv_level": hv_level(spec["hv"], hist["hv_levels"]),
         "strategy_label": None, "scenario_kind": spec["kind"],
+        "conditions": {**hist.get("conditions", {}), **spec.get("conditions", {})},
         "style": style.__dict__, "stats": stats,
     }
     return {"batch": batch, "op_log": sim.op_log, "alarms": sim.alarms, "trips": sim.trips, "truth": truth}

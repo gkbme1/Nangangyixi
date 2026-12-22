@@ -60,7 +60,12 @@ export type BatchRow = {
   hv: number; hv_level: string; strategy: string | null; total_min: number | null; rounds: number | null
   cot_min: number | null; feed_p_margin_min: number | null; annotated: number; annotatable: number
   segments: SegBrief[]
+  conditions: Record<string, string>; prescreen: Prescreen | null; review: Review | null
 }
+/** 批次用途初筛（系统意见）与专家确定（概要设计 v0.3 §3.2.3） */
+export type Prescreen = { suggest: string; reason: string; outcome: string[]; process: string[]; group: Record<string, string>; group_median_min: number | null }
+export type Review = { batch_id: string; usage: string; reason: string; reviewer: string; ts: string; prescreen?: Prescreen | null }
+export const USAGE_TEXT: Record<string, string> = { reference: '参考批次', abnormal: '异常批次', excluded: '排除', pending: '待确定' }
 export type Segment = {
   id: number; batch_id: string; kind: string; code: string; parent: string | null; start_ts: string
   end_ts: string | null; auto_or_manual: string; instance_of: string; onto_version: string; name: string
@@ -99,6 +104,8 @@ export const offline = {
   preset: (id: string) => send<{ labeled: number }>('POST', `/api/batches/${id}/annotations/preset`),
   editSegment: (sid: number, start_ts: string, end_ts: string) => send<{ id: number }>('PUT', `/api/segments/${sid}`, { start_ts, end_ts }),
   revertSegment: (sid: number) => send('DELETE', `/api/segments/${sid}/manual`),
+  review: (id: string, usage: string, reason: string) => send<Review>('POST', `/api/batches/${id}/review`, { usage, reason }),
+  acceptPrescreen: () => send<Record<string, number>>('POST', '/api/batches/review/accept-prescreen'),
   compare: (block: string, batches: string[]) =>
     get<{ block: string; series_meta: { key: string; name: string; unit: string; relative?: boolean }[]
       series: Record<string, { batch: string; round: string; points: [number, number][] }[]>
@@ -111,7 +118,8 @@ export type Stat = { median: number; p25: number; p75: number; n?: number; unit?
 export type ExpItem = {
   id: string; type: 'Experience' | 'RiskPattern'; name: string; status: string
   attrs: {
-    bind_to: string; role?: string; acts_on?: string[]; conditions?: string; hv_level?: string; pooled?: boolean
+    bind_to: string; level?: string | null; level_suggested?: string; acts_on?: string[]; conditions?: string; hv_level?: string; pooled?: boolean
+    scope?: Record<string, Record<string, number>>; sources?: string[]
     skeleton?: string[]; params?: Record<string, Stat>; effect?: Record<string, number | null>
     evidence: { batch: string; rounds: number[] }[]; text?: string; trigger?: string; message?: string
     observed?: Record<string, any>; extracted_from?: string; edited?: boolean; confirmed_by?: string
@@ -129,10 +137,10 @@ export type Report = {
 }
 
 export const exp = {
-  list: () => get<{ items: ExpItem[]; current_version: string | null; last_report: Report | null }>('/api/experiences'),
+  list: () => get<{ items: ExpItem[]; current_version: string | null; last_report: Report | null; n_reference: number; levels: string[] }>('/api/experiences'),
   extract: () => send<{ created: string[]; kept: string[] }>('POST', '/api/experiences/extract'),
   edit: (id: string, changes: Record<string, any>) => send<ExpItem>('PUT', `/api/experiences/${id}`, changes),
-  status: (id: string, status: string) => send('POST', `/api/experiences/${id}/status`, { status }),
+  status: (id: string, status: string, level?: string) => send('POST', `/api/experiences/${id}/status`, { status, level }),
   validate: () => send<Report>('POST', '/api/experiences/validate'),
   publish: () => send<Report>('POST', '/api/experiences/publish'),
 }

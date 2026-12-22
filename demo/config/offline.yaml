@@ -4,8 +4,14 @@ extract:
   optional_share: 0.5
   min_batches: 2                    # 一类做法至少来自几个批次才生成经验
   min_rounds: 4
-  top_frac: 0.5                     # 同类中效果前 50% 的轮次参数作为推荐值
-  rank_by: [cot_drop_max, settle_min]   # 效果排序（越小越好）
+  # 只用专家确定的参考批次（概要设计 v0.3 §3.2.7）：参数取全部参考轮的中位数 + 常见范围（p25～p75）；
+  # 效果评价只展示，不参与推荐。推荐级别（推荐 / 可选）由专家确认时给定，系统只给初值。
+  usage_for_experience: [reference]
+  usage_for_risk: [abnormal]
+  layer_by: [hv_level, charge_type, other_furnace, feed_type]   # 参数按工况分层：热值按样本够的层分；其余维度至少两个取值样本都够才分
+  layer_min_batches: 3              # 次要维度（投料类型等）每个取值至少几个批次才单独分层
+  scope_keys: [hv_level, feed_type, charge_type, other_furnace] # 经验记录证据覆盖的工况，在线算匹配程度
+  levels: {推荐: 推荐做法, 可选: 可选做法}
   exclude_round_labels: [over, under]
   exclude_log_labels: [irrelevant, unsure]
   params_skip_last_round: true      # 块内最后一轮是补齐到负荷上限的零头，不计入参数统计（回稳时间等效果仍计入）
@@ -19,6 +25,7 @@ extract:
   symbol_text: {FEED_UP: 提量, FEED_DOWN: 减量, FUEL_UP: 燃料跟进, FUEL_DOWN: 减燃料, COT_UP: 提COT, DAMPER: 风门微调, DS_ADJ: 调DS}
   pooled_all_note: "（各热值样本都不足，参数不分热值统计）"
   pooled_note: "（热值{hv}的样本不足，参数按全部热值统计）"
+  pooled_cond_note: "（{value}的样本不足，参数按本层全部样本统计）"
   templates:
     recommended: |-
       循环块 {block}（热值{hv}）：推荐做法“{skeleton}”，每轮每炉膛提量 {feed_step} t/h（常见 {feed_step_iqr}），
@@ -33,6 +40,17 @@ extract:
     alternatives_note: "另有 {k} 个批次采用“{skeleton}”做法。"
     risk_trip: "单轮每炉膛提量 {feed_step} t/h（正常做法最多 {limit} t/h）时，历史上触发“{cause}”{scope}停车。"
     risk_abnormal: "单轮每炉膛提量 {feed_step} t/h（正常做法最多 {limit} t/h）时，历史上 COT 最低跌到 {cot_min} ℃ 并返工。"
+    risk_reason: "专家核实原因：{reason}。"
+
+# 批次用途初筛（概要设计 v0.3 §3.2.3）：只给意见，用途由工艺专家确定
+review:
+  group_by: [feed_type, charge_type, hv_level]   # 按工况分组，分组内比较用时
+  time_ratio_flag: 1.3              # 总用时超过同组中位数的 1.3 倍 → 用时偏长
+  cot_low_flag: 772                 # 投料中 COT 最低值低于此值 → COT 波动大
+  round_median_min_flag: 8          # 轮平均用时（中位数）超过此值 → 调整后响应偏慢
+  ops_per_round_flag: 10            # 每轮平均操作条数超过此值 → 调整频繁
+  usage: {reference: 参考批次, abnormal: 异常批次, excluded: 排除, pending: 待确定}
+  default_reviewer: 工艺专家
 
 validate:
   max_mean_dev_s: 60                # 边界平均偏差 < 60 s 才允许发布
