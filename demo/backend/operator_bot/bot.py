@@ -71,11 +71,15 @@ def _slope_per_min(buf: deque, n: int) -> float:
 
 
 class SteadyTracker:
-    """操作员看平稳：COT、进料、燃料气压力在 A、B 两个炉膛都平稳并持续 hold_s 秒。"""
+    """操作员看平稳：COT、进料、燃料气压力在 A、B 两个炉膛都平稳并持续 hold_s 秒。
+    ts：参数组的时间比例（快速参数组 < 1）：时间窗与保持时间按比例缩短，斜率折回标准时间。"""
 
-    def __init__(self, sim: FurnaceSim, cfg: dict):
-        self.sim, self.c = sim, cfg
-        self.buf = {h: {k: deque(maxlen=120) for k in ("cot", "feed", "fg")} for h in sim.cfg["hearths"]}
+    def __init__(self, sim: FurnaceSim, cfg: dict, ts: float = 1.0, window=None):
+        self.sim, self.c, self.ts = sim, cfg, ts
+        win = window or (lambda s: max(5, int(round(s * ts))))
+        self.nw = win(60)                                # 斜率窗 60 s
+        self.ns = win(120)                               # 标准差窗 120 s
+        self.buf = {h: {k: deque(maxlen=self.ns) for k in ("cot", "feed", "fg")} for h in sim.cfg["hearths"]}
         self.since: float | None = None
 
     def update(self) -> None:
@@ -86,11 +90,11 @@ class SteadyTracker:
             b["cot"].append(v[r["cot_avg"]])
             b["feed"].append(v[r["feed_pv"]])
             b["fg"].append(vote([v[t] for t in r["fg_p"]], "low"))
-            c = self.c
-            ok &= (abs(_slope_per_min(b["cot"], 60)) < c["cot_slope"]
-                   and len(b["cot"]) == 120 and float(np.std(b["cot"])) < c["cot_std"]
-                   and abs(_slope_per_min(b["feed"], 60)) < c["feed_slope"]
-                   and abs(_slope_per_min(b["fg"], 60)) < c["fg_slope"])
+            c, n, k = self.c, self.nw, self.ts
+            ok &= (abs(_slope_per_min(b["cot"], n) * k) < c["cot_slope"]
+                   and len(b["cot"]) == self.ns and float(np.std(b["cot"])) < c["cot_std"]
+                   and abs(_slope_per_min(b["feed"], n) * k) < c["feed_slope"]
+                   and abs(_slope_per_min(b["fg"], n) * k) < c["fg_slope"])
         if ok:
             if self.since is None:
                 self.since = self.sim.t
@@ -99,7 +103,7 @@ class SteadyTracker:
 
     @property
     def steady(self) -> bool:
-        return self.since is not None and self.sim.t - self.since >= self.c["hold_s"]
+        return self.since is not None and self.sim.t - self.since >= self.c["hold_s"] * self.ts
 
 
 class CondTracker:
@@ -139,9 +143,11 @@ class OperatorBot:
     SEQUENCE = ["PREP", "13", "A", "17", "18", "B", "19", "C", "D", "21", "DONE"]
 
     def __init__(self, sim: FurnaceSim, style: Style, *, seed: int = 0, ocfg: dict | None = None,
-                 standby_s: float = 1800, post_s: float = 1800):
+                 standby_s: float = 1800, post_s: float = 1800, time_scale: float = 1.0, window=None):
         self.sim, self.style = sim, style
         self.o = ocfg or load_operator_config()
+        self.ts = float(time_scale)          # 参数组时间比例：所有延时、时间窗、保持时间 × ts
+        self.win = window or (lambda s: max(5, int(round(s * self.ts))))
         self.rng = np.random.default_rng(seed + 1000)
         self.tm = sim.tm
         self.H = sim.cfg["hearths"]
@@ -150,7 +156,7 @@ class OperatorBot:
         self.sub = "enter"
         self.queue: list[_Action] = []
         self.segments: list[Segment] = []
-        self.steady = SteadyTracker(sim, self.o["steady"])
+        self.steady = SteadyTracker(sim, self.o["steady"], self.ts, self.win)
         self.round: Segment | None = None
         self.round_no = 0
         self.block_seg: Segment | None = None
@@ -188,6 +194,11 @@ class OperatorBot:
         return float(self.rng.uniform(*self.o["gap_ab_s"]))
 
     def schedule(self, delay: float, fn: Callable[[], None]) -> None:
+        """delay 按标准时间写；快速参数组下 × ts。"""
+        self.queue.append(_Action(self.t + delay * self.ts, fn))
+
+    def schedule_abs(self, delay: float, fn: Callable[[], None]) -> None:
+        """delay 已是当前参数组下的时间（如导航建议的动作时刻），不再换算。"""
         self.queue.append(_Action(self.t + delay, fn))
 
     def per_hearth(self, delay: float, fn: Callable[[str], None]) -> float:
@@ -220,12 +231,12 @@ class OperatorBot:
         ds = [tm.coil[c]["coil_ds"] for c in coils]
         cots = [tm.coil[c]["coil_cot"] for c in coils]
         nox = tm.furnace["nox"]
-        self._hdr = deque(maxlen=60)
+        self._hdr = deque(maxlen=self.win(60))
         d17, d19 = self.o["ds_hold"], self.o["ds_after_19"]
         return {
             "13": CondTracker(lambda: all(v[t] > 0.1 for t in feed)),
             "17": CondTracker(lambda: all(abs(v[t] - d17) < 100 for t in ds)),
-            "17h": CondTracker(lambda: abs(_slope_per_min(self._hdr, 60)) < 0.005),
+            "17h": CondTracker(lambda: abs(_slope_per_min(self._hdr, self._hdr.maxlen) * self.ts) < 0.005),
             "19": CondTracker(lambda: all(abs(v[t] - d19) < 100 for t in ds)),
             "21": CondTracker(lambda: max(v[t] for t in cots) - min(v[t] for t in cots) < 8 and v[nox] <= 30),
         }
@@ -289,7 +300,7 @@ class OperatorBot:
         n = self.o["nox_trim"]
         if self.sim.values[f["nox"]] > n["high"] and self.t >= self._nox_next:
             self.write(f["nh3_sp"], self.sim.cmd[f["nh3_sp"]] + n["step"], "NOx 偏高，加注氨")
-            self._nox_next = self.t + n["cooldown_s"]
+            self._nox_next = self.t + n["cooldown_s"] * self.ts
 
     def _on_trip(self) -> None:
         tr = [x for x in self.sim.trips if x.kind != "cut_nh3"][-1]
@@ -466,7 +477,7 @@ class OperatorBot:
             self.sub = "wait"
             return
         a, b = self.bg["17"], self.bg["17h"]
-        if a.since is not None and b.held(self.t, 60):
+        if a.since is not None and b.held(self.t, 60 * self.ts):
             # done = DS 达标 and hold(总管压力平稳, 60)：边界取两者开始成立时刻的较晚者
             self.close_step(self.step_end(max(a.since, b.since)))
             self.phase, self.sub = "18", "enter"
@@ -485,7 +496,7 @@ class OperatorBot:
         for h in self.H:
             if self.sim.lit(h) >= n or self.v(h, "sec_p") < 40:
                 continue
-            nxt = self.burner_next.setdefault(h, self.t + self.rng.uniform(*self.o["burner_interval_s"]))
+            nxt = self.burner_next.setdefault(h, self.t + self.rng.uniform(*self.o["burner_interval_s"]) * self.ts)
             if self.t >= nxt:
                 if self.sim.field_light_burner(h):
                     self.last_lit_t = self.t
@@ -493,7 +504,7 @@ class OperatorBot:
                         trim = k * self.sim.m["burner_heat"]
                         self.schedule(self.rng.uniform(5, 15), lambda h=h, trim=trim: self.write(
                             self.tm.hearth[h]["qic_op"], self.cmd(h, "qic_op") - trim, "随喷枪投用减小底部燃料"))
-                self.burner_next[h] = self.t + self.rng.uniform(*self.o["burner_interval_s"])
+                self.burner_next[h] = self.t + self.rng.uniform(*self.o["burner_interval_s"]) * self.ts
         if all(self.sim.lit(h) >= n for h in self.H) and not self.queue:
             self.close_step(self.last_lit_t)          # 外操确认 = 最后一支喷枪点燃
             self.phase, self.sub = "B", "enter"
@@ -567,7 +578,7 @@ class OperatorBot:
             nh3 = round((nx["base"] + nx["per_q"] * q - s["nox_target"]) / -nx["per_nh3"], 1)
             self.schedule(30, lambda: self.write(self.tm.furnace["nh3_sp"], nh3, "调注氨控 NOx"))
             self.sub = "wait"
-        elif self.bg["21"].held(self.t, 30) and not self.queue:
+        elif self.bg["21"].held(self.t, 30 * self.ts) and not self.queue:
             self.close_step(self.step_end(self.bg["21"].since))
             self.phase = "DONE"
             self.done_t = self.t

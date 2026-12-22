@@ -641,7 +641,7 @@ export function SummaryPanel({ s }: { s: any }) {
           ))}
           {s.inferred_steps.length > 0 && <div className="muted">系统推断推进：步 {s.inferred_steps.join('、')}</div>}
           {s.rejected > 0 && <div className="muted">未采纳建议 {s.rejected} 条</div>}
-          <div className="muted">本体版本 {s.onto_version}{s.furnace ? ` · ${s.furnace}` : ''}</div>
+          <div className="muted">本体版本 {s.onto_version}{s.furnace ? ` · ${s.furnace}` : ''}{s.profile ? ` · 参数组 ${s.profile}` : ''}</div>
         </div>
       </div>
       {(s.cot || s.nox) && <div className="summary-grid2">
@@ -686,7 +686,8 @@ export function PostPanel({ snap }: { snap: Snapshot }) {
   if (!p) return null
   return (
     <div className="panel">
-      <h3 className="card-title">投后核对 {p.all_ok ? <span className="ok-inline">✓ 全部完成</span> : <span className="muted">（投料完成后 {fmtSim(p.elapsed_s)}）</span>}</h3>
+      <h3 className="card-title">投后核对 {p.all_ok ? <span className="ok-inline">✓ 全部完成</span> : <span className="muted">（投料完成后 {fmtSim(p.elapsed_s)}）</span>}
+        {snap.profile && snap.profile.time_scale !== 1 && <span className="muted">（{snap.profile.name}参数组：等待时间按 ×{snap.profile.time_scale} 压缩）</span>}</h3>
       <div className="permit-grid">
         <div>
           <div className="section-title">自动项（信号判断）</div>

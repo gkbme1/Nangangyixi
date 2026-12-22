@@ -1,0 +1,34 @@
+# 参数组（概要设计 v0.3 §2.1：投料用时参照规程，尽量控制在 20～30 分钟）
+#
+# 标准：与历史数据（模拟器标准参数）一致，一次投料约 1.5～2.5 h。
+# 快速：把模拟装置的动态和导航里所有“时间类”参数按同一比例 time_scale 压缩：
+#   - 线性一阶动态按同一比例压缩后，过程形状不变，只是更快，所以判据、经验、预测仍然适用；
+#   - 判据里的 hold 时间、slope / std 的时间窗按比例缩短，slope（每分钟变化率）按比例换算；
+#   - 经验与规则里的时间类参数（燃料跟进延时、轮间等待）按比例换算，幅度类参数不变；
+#   - SIS 联锁延时、数据断数判定时间不压缩（这些是仪表和安全设定，不随演示节奏变）；
+#   - 参照案例仍来自标准参数的历史批次：当前走势窗口按比例缩短后与历史比较。
+# 快速参数组只用于演示节奏，不代表真实装置的动态【假设】。
+default: 标准
+# slope / std 的时间窗压缩后至少保留的采样点数（1 s 一点）：窗口太短时测量噪声会让“稳态”反复跳变
+min_window_s: 30
+sets:
+  标准: {time_scale: 1.0,  text: 与历史数据一致（模拟器标准参数），一次投料约 1.5～2.5 h}
+  快速: {time_scale: 0.15, text: 过程动态与时间类参数按 0.15 压缩，一次投料约 20～30 min（演示用）}
+
+# 按 time_scale 换算的参数。time：× time_scale；rate：÷ time_scale（每秒 / 每分钟的速率限值）；
+# per_rate：× time_scale（乘在速率上的系数）。路径用点号，* 匹配任一键。
+scale:
+  sim:
+    time: [model.feed_tau, model.ds_tau, model.fg_tau, model.sec_p_tau, model.nh3_tau,
+           "model.*.tau", "model.*.dead_s", model.vhs.damper_window_s]
+    per_rate: [model.drum.per_rate]
+  online:
+    time: [predictor.horizon_s, suggestion.next_round_after_s, suggestion.two_step_gap_s, suggestion.fuel_lead_s,
+           suggestion.stagger_s, suggestion.damper_after_s, suggestion.ds_after_s,
+           suggestion.stay_warn_min, suggestion.stay_repeat_min, monitor.eta_window_s, monitor.eta_horizon_s,
+           autopilot.delay_s, autopilot.standby_s, autopilot.post_auto_after_s, autopilot.post_check_after_s,
+           cases.recheck_s, post.max_s]
+  # 模拟操作员（自动演示中执行普通步与外操工作）：它的所有延时、看平稳的时间窗与保持时间整体按 time_scale 压缩
+  round: {time: [quiet_s, fallback_load_s]}
+  advice: {time: [fuel_delay_s, fuel_lead_s], minutes: [wait_min]}   # 经验 / 规则参数中的时间类
+  post_check: {time: [after_s]}

@@ -282,3 +282,6 @@ table.grid.cases-table td:first-child, table.grid.cases-table td:nth-child(2) { 
 .sfc-node.st-fallback { opacity: 0.8; }
 .dcs-box.inject select { max-width: 100%; }
 .btn.small { padding: 1px 6px; font-size: 12px; margin-left: 6px; }
+
+/* v0.3 步骤 13：快速参数组 */
+.tag.fast { background: #fff3e0; color: #a65f00; border-color: #f3c27a; }

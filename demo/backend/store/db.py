@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS onto_version (
 );
 CREATE TABLE IF NOT EXISTS nav_session (
   id INTEGER PRIMARY KEY AUTOINCREMENT, start_ts TEXT, end_ts TEXT, result TEXT, onto_version TEXT, scenario TEXT,
-  furnace TEXT
+  furnace TEXT, profile TEXT
 );
 CREATE TABLE IF NOT EXISTS suggestion (
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER, ts TEXT, step_code TEXT, round_no INTEGER,
@@ -92,6 +92,8 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
         con.commit()
     if "furnace" not in {r[1] for r in con.execute("PRAGMA table_info(nav_session)")}:
         con.execute("ALTER TABLE nav_session ADD COLUMN furnace TEXT")
+    if "profile" not in {r[1] for r in con.execute("PRAGMA table_info(nav_session)")}:
+        con.execute("ALTER TABLE nav_session ADD COLUMN profile TEXT")
         con.commit()
     return con
 

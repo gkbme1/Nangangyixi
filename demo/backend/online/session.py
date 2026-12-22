@@ -31,6 +31,7 @@ from .monitor import Monitor
 from .pilot import Pilot
 from .quality import DataQuality
 from .cases import CaseLibrary
+from ..profiles import Profile
 from .suggest import Builder, sig_value, trace
 
 SCENARIOS_FILE = "scenarios.yaml"
@@ -60,8 +61,11 @@ def load_scenarios() -> dict:
 
 class NavSession:
     def __init__(self, scenario: str = "S1", *, furnace: str | None = None, db_path=None, seed: int = 7,
-                 autopilot: bool = False, speed: float = 10.0, onto: Ontology | None = None, persist: bool = True):
-        self.cfg = online_config()
+                 autopilot: bool = False, speed: float = 10.0, onto: Ontology | None = None, persist: bool = True,
+                 profile: str | None = None):
+        # 参数组（标准 / 快速，config/profiles.yaml）：快速参数组把过程动态与时间类参数按同一比例压缩
+        self.profile = Profile.get(profile)
+        self.cfg = self.profile.scale("online", online_config())
         scs = load_scenarios()
         if scenario not in scs:
             raise KeyError(f"无场景 {scenario}")
@@ -85,13 +89,14 @@ class NavSession:
         ov = {"pfx": self.onto[self.fid].attrs["pfx"]}
         if self.other and self.other in self.onto.objects and self.onto[self.other].attrs.get("pfx"):
             ov["other_pfx"] = self.onto[self.other].attrs["pfx"]
-        self.sim = FurnaceSim(load_sim_config(overrides=ov), hv=self.sc.get("hv", 1.0),
+        self.sim = FurnaceSim(self.profile.scale("sim", load_sim_config(overrides=ov)), hv=self.sc.get("hv", 1.0),
                               header_base=self.sc.get("header_base"), seed=seed,
                               start_ts=datetime.now().replace(microsecond=0), record=False)
-        self.eng = Engine(self.onto, self.fid)
+        self.eng = Engine(self.onto, self.fid, profile=self.profile)
         self.runner = SFCRunner(self.eng, online=True)
         self.mon = Monitor(self.onto, self.eng, self.cfg["monitor"])
-        self.builder = Builder(self.onto, self.eng, self.mon, self.cfg["suggestion"], full_cfg=self.cfg)
+        self.builder = Builder(self.onto, self.eng, self.mon, self.cfg["suggestion"], full_cfg=self.cfg,
+                               sim_cfg=self.sim.cfg, profile=self.profile)
         self.builder.conditions = dict(self.sc.get("conditions", {}))     # 工况标签（原料、投料类型、另一台炉）
         self.pred_checks: list[dict] = []          # 每轮用实际动作回算的预测误差（置信度依据）
         # 数据质量（概要设计 v0.3 表 3-6）：判据、约束、建议用到的位号
@@ -148,8 +153,9 @@ class NavSession:
     def _db_create(self) -> int:
         con = self._con()
         try:
-            cur = con.execute("INSERT INTO nav_session (start_ts, onto_version, scenario, furnace) VALUES (?,?,?,?)",
-                              (datetime.now().isoformat(timespec="seconds"), self.version, self.scenario, self.fid))
+            cur = con.execute("INSERT INTO nav_session (start_ts, onto_version, scenario, furnace, profile) VALUES (?,?,?,?,?)",
+                              (datetime.now().isoformat(timespec="seconds"), self.version, self.scenario, self.fid,
+                               self.profile.name))
             con.commit()
             return cur.lastrowid
         finally:
@@ -199,7 +205,7 @@ class NavSession:
         with self.lock:
             self.pilot_cfg.update({k: v for k, v in cfg.items() if v is not None})
             if on and self.pilot is None:
-                self.pilot = Pilot(self.sim, self, self.pilot_cfg)
+                self.pilot = Pilot(self.sim, self, self.pilot_cfg, profile=self.profile)
                 self.pilot.phase = self._pilot_phase()
                 self.pilot.sub = "enter"
                 if self.pilot.phase not in ("STANDBY",):
@@ -618,8 +624,9 @@ class NavSession:
             return []
         if not lib.cases:
             return []
-        step = int(c["step_s"])
-        t0 = self.sim.t - c["pre_s"]
+        k = self.profile.time_scale                 # 历史案例是标准参数：当前走势窗口按比例缩短后再比
+        step = max(1.0, c["step_s"] * k)
+        t0 = self.sim.t - c["pre_s"] * k
         pts = [p for p in self.trend if p["t"] >= t0]
         hk = sorted(self.builder.H)
         def ser(name, agg):
@@ -815,6 +822,7 @@ class NavSession:
                 "recent_ops": self.ops[-self.cfg["session"]["recent_ops"]:], "burners": self.sim.m["burners_per_hearth"],
                 "status": self._status(steady, el, need),
                 "furnace": self.fid, "other_furnace": self.other, "conditions": self.conditions,
+                "profile": self.profile.info(),
                 "post": self.post, "post_active": self.post_active, "pred_checks": self.pred_checks[-5:],
                 "data_quality": {"bad": [{"tag": k, "kind": v, "name": self._tag_name(k)} for k, v in sorted(self.data_bad.items())],
                                  "degraded": self.degraded_status(), "paused": self.sug_paused,
@@ -905,7 +913,7 @@ class NavSession:
         for oid in self.runner.seq:
             p = self.onto[oid].attrs.get("post_check")
             if p:
-                return p
+                return {k: [self.profile.scale("post_check", m) for m in v] for k, v in p.items()}
         return {}
 
     def post_status(self) -> dict:
@@ -1010,6 +1018,7 @@ class NavSession:
             "unsteady_ops": sum(1 for e in self.events if e["kind"] == "unsteady_op"),
             "inferred_steps": [e["stage"] for e in self.events if e["kind"] == "inferred"],
             "tightest_margins": tight, "onto_version": self.version, "furnace": self.fid,
+            "profile": self.profile.name,
             "cot": cot, "nox": nox,                                   # 复盘：COT 与 NOx 情况（v0.3 §3.4）
             "prediction_err": {"rounds": len(errs), "mean": round(float(np.mean(errs)), 2) if errs else None,
                                "max": round(max(errs), 2) if errs else None},

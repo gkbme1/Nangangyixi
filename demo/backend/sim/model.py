@@ -89,6 +89,7 @@ class FurnaceSim:
         self.m = self.cfg["model"]
         self.tm: TagMap = build_tagmap(self.cfg)
         self.rng = np.random.default_rng(seed)
+        self.rng_meas = np.random.default_rng(seed + 10007)   # 后加的测量噪声单独取数，不改变原有随机序列（历史数据不变）
         self.dt = float(self.cfg["dt"])
         self.t = 0.0
         self.start_ts = start_ts or datetime(2026, 1, 1, 8, 0, 0)
@@ -162,10 +163,12 @@ class FurnaceSim:
             st.q = q0
             st.q_req = q0
             st.cot_true = m["cot"]["base"]
-            st.cot_buf = deque([st.cot_true] * int(m["cot"]["dead_s"]), maxlen=int(m["cot"]["dead_s"]))
+            nd = max(1, int(round(m["cot"]["dead_s"] / self.dt)))
+            st.cot_buf = deque([st.cot_true] * nd, maxlen=nd)
             st.o2 = m["o2"]["base"]
             st.draft = m["draft"]["base"] + m["draft"]["gain"] * (damper0 - m["draft"]["ref"])
-            st.damper_hist.extend([damper0] * 61)
+            nw = max(2, int(round(m["vhs"].get("damper_window_s", 60) / self.dt)) + 1)
+            st.damper_hist = deque([damper0] * nw, maxlen=nw)
             biases = self.rng.uniform(-m["cot"]["coil_bias_max"], m["cot"]["coil_bias_max"],
                                       len(self.cfg["coils"][h]))
             biases -= biases.mean()
@@ -395,7 +398,8 @@ class FurnaceSim:
             ncoil = len(self.cfg["coils"][h])
             for c in self.cfg["coils"][h]:
                 cr = tm.coil[c]
-                v[cr["coil_feed"]] = max(0.0, st.feed_pv / ncoil * (1 + self.coil_dev[c]))
+                v[cr["coil_feed"]] = max(0.0, st.feed_pv / ncoil * (1 + self.coil_dev[c])
+                                         + (self.rng_meas.normal(0, m.get("coil_feed_noise", 0.0)) if st.feed_pv > 0 else 0.0))
                 v[cr["coil_ds_sp"]] = self.cmd[cr["coil_ds_sp"]]
                 v[cr["coil_ds"]] = self.ds[c] + rng.normal(0, 2.0)
                 v[cr["coil_cot"]] = st.cot_true + self.coil_bias[c] * (1 - tdic) + rng.normal(0, m["cot"]["noise"])

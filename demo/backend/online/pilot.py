@@ -11,8 +11,10 @@ from ..sim.model import FurnaceSim
 
 
 class Pilot(OperatorBot):
-    def __init__(self, sim: FurnaceSim, nav, cfg: dict, seed: int = 0):
-        super().__init__(sim, Style(strategy="feed_first"), seed=seed, standby_s=cfg["standby_s"], post_s=0)
+    def __init__(self, sim: FurnaceSim, nav, cfg: dict, seed: int = 0, profile=None):
+        super().__init__(sim, Style(strategy="feed_first"), seed=seed, standby_s=cfg["standby_s"], post_s=0,
+                         time_scale=profile.time_scale if profile else 1.0,
+                         window=profile.window if profile else None)
         self.nav = nav
         self.cfg = cfg
         self.done_sugs: set[int] = set()
@@ -66,7 +68,7 @@ class Pilot(OperatorBot):
                 for tag in a["tags"]:
                     base = self.sim.cmd.get(tag, a["from"])
                     self.write(tag, round(base + (val - a["from"]), 3), f"按建议 #{sug['id']}")
-            self.schedule(a["t_s"], act)
+            self.schedule_abs(a["t_s"], act)          # 建议的动作时刻已按参数组换算
         self.done_sugs.add(sug["id"])
         self.sub = "acting"
 

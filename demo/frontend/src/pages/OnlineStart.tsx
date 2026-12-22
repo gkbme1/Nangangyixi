@@ -9,12 +9,13 @@ export default function OnlineStartPage() {
   const [sessions, setSessions] = useState<any[]>([])
   const [sc, setSc] = useState('S2')
   const [fur, setFur] = useState('')
+  const [prof, setProf] = useState('')
   const [speed, setSpeed] = useState(10)
   const [auto, setAuto] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const nav = useNavigate()
   useEffect(() => {
-    online.config().then((c) => { setCfg(c); setFur(c.furnaces[0]?.id ?? '') })
+    online.config().then((c) => { setCfg(c); setFur(c.furnaces[0]?.id ?? ''); setProf(c.profiles.find((p) => p.default)?.name ?? '') })
     online.sessions().then(setSessions)
   }, [])
   const desc = (s: OnlineConfig['scenarios'][number]) =>
@@ -23,7 +24,7 @@ export default function OnlineStartPage() {
   const start = async () => {
     setErr(null)
     try {
-      const r = await online.create({ scenario: sc, speed, autopilot: auto, furnace: fur || undefined })
+      const r = await online.create({ scenario: sc, speed, autopilot: auto, furnace: fur || undefined, profile: prof || undefined })
       nav(`/online/${r.id}`)
     } catch (e: any) { setErr(String(e.message)) }
   }
@@ -45,6 +46,9 @@ export default function OnlineStartPage() {
           <label>炉号 <select value={fur} onChange={(e) => setFur(e.target.value)}>
             {cfg?.furnaces.map((f) => <option key={f.id} value={f.id}>{f.id}</option>)}</select></label>
           <span className="muted">另一台炉作为受影响对象（跨炉原料压力约束）</span>
+          <label>参数组 <select value={prof} onChange={(e) => setProf(e.target.value)}>
+            {cfg?.profiles.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}</select></label>
+          <span className="muted">{cfg?.profiles.find((p) => p.name === prof)?.text}</span>
           <label>倍速 <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
             {cfg?.speeds.map((s) => <option key={s} value={s}>{s}×</option>)}</select></label>
           <label><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> 自动演示（模拟操作员按建议执行，可在 DCS 面板随时开关）</label>
@@ -55,9 +59,9 @@ export default function OnlineStartPage() {
       <div className="panel">
         <div className="section-title">导航记录</div>
         <table className="grid">
-          <thead><tr><th>#</th><th>炉号</th><th>场景</th><th>开始</th><th>结束</th><th>结果</th><th>本体版本</th><th /></tr></thead>
+          <thead><tr><th>#</th><th>炉号</th><th>参数组</th><th>场景</th><th>开始</th><th>结束</th><th>结果</th><th>本体版本</th><th /></tr></thead>
           <tbody>{sessions.map((s) => (
-            <tr key={s.id}><td>{s.id}</td><td>{s.furnace ?? 'F-001'}</td><td>{s.scenario}</td><td>{s.start_ts}</td><td>{s.end_ts ?? ''}</td><td>{s.result ?? (s.live ? '进行中' : '')}</td><td>{s.onto_version}</td>
+            <tr key={s.id}><td>{s.id}</td><td>{s.furnace ?? 'F-001'}</td><td>{s.profile ?? '标准'}</td><td>{s.scenario}</td><td>{s.start_ts}</td><td>{s.end_ts ?? ''}</td><td>{s.result ?? (s.live ? '进行中' : '')}</td><td>{s.onto_version}</td>
               <td><Link to={`/online/${s.id}`}>{s.live ? '进入导航' : '查看记录'}</Link>{s.live && <> · <a href={`/dcs/${s.id}`} target={`dcs-${s.id}`}>DCS 面板</a></>}</td></tr>))}</tbody>
         </table>
       </div>

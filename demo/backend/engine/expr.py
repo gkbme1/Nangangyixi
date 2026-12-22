@@ -98,8 +98,12 @@ class Engine:
              "any", "abs", "stage", "round_no", "stage_elapsed", "confirmed", "next_leading_detected", "others",
              "rel", "predict"}
 
-    def __init__(self, onto: Ontology, furnace_id: str | None = None):
+    def __init__(self, onto: Ontology, furnace_id: str | None = None, time_scale: float = 1.0, profile=None):
         self.o = onto
+        # 参数组的时间比例（config/profiles.yaml）：hold 秒数、slope / std 时间窗 × time_scale，
+        # slope（每分钟变化率）× time_scale 折回标准时间，阈值仍按本体原值比较。离线识别恒为 1。
+        self.profile = profile
+        self.time_scale = float(profile.time_scale if profile else time_scale)
         self.fid = furnace_id or onto.meta.get("main_furnace") or onto.furnaces()[0].id
         self.hearths = onto.hearths(self.fid)
         self.t = 0.0
@@ -236,7 +240,7 @@ class Engine:
         best = None
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "hold":
-                need = float(self._val(self._ev(node.args[1], {"binding": {}, "site": cid, "extra": {}})))
+                need = float(self._val(self._ev(node.args[1], {"binding": {}, "site": cid, "extra": {}}))) * self.time_scale
                 sinces = [v for k, v in self.state.items() if k[0] == cid and k[1] == id(node)]
                 n_bind = len(self.hearths) if any(k[0] == cid and k[1] == id(node) and k[2] for k in self.state) else 1
                 el = [self.t - v if v is not None else 0.0 for v in sinces]
@@ -439,7 +443,7 @@ class Engine:
     def _hold(self, n, ctx):
         """hold(cond, s)：条件已连续成立 ≥ s 秒；since = 条件本次开始成立的时刻。"""
         cond = _truth(self._val(self._ev(n.args[0], ctx)))
-        s = float(self._val(self._ev(n.args[1], ctx)))
+        s = float(self._val(self._ev(n.args[1], ctx))) * self.time_scale
         key = self._site(n, ctx)
         if cond:
             since = self.state.get(key)
@@ -457,13 +461,17 @@ class Engine:
         if not isinstance(x, Sig) or not x.scalar:
             raise ExprError("slope/std 需要单个信号或派生量")
         ser = self.series.get(x.keys[0])
-        return ser.last(int(s)) if ser else None
+        if self.profile is not None:
+            n = self.profile.window(float(s))
+        else:
+            n = int(round(float(s) * self.time_scale)) if self.time_scale != 1.0 else int(s)
+        return ser.last(max(n, 5)) if ser else None
 
     def _f_slope(self, x, s):
         y = self._hist(x, s)
         if y is None or np.isnan(y).any():
             return math.nan
-        return _slope_per_min(y)
+        return _slope_per_min(y) * self.time_scale
 
     def _f_std(self, x, s):
         y = self._hist(x, s)

@@ -73,6 +73,7 @@ class NewSession(BaseModel):
     speed: float = 10
     autopilot: bool = False
     seed: int = 7
+    profile: str | None = None          # 参数组：标准 / 快速（config/profiles.yaml）
 
 
 class Control(BaseModel):
@@ -121,7 +122,9 @@ def config():
             con.close()
     except LookupError:
         pass
+    from ..profiles import listing
     return {"scenarios": [{"id": k, **v} for k, v in scs.items()], "speeds": c["session"]["speeds"], "furnaces": furnaces,
+            "profiles": listing(),
             "reject_reasons": c["ui"]["reject_reasons"], "autopilot": c["autopilot"],
             "symbol_text": offline_config()["extract"]["symbol_text"]}
 
@@ -130,7 +133,7 @@ def config():
 def create(req: NewSession):
     try:
         nav = NavSession(req.scenario, furnace=req.furnace, db_path=ctx["db_path"](), seed=req.seed,
-                         autopilot=req.autopilot, speed=req.speed)
+                         autopilot=req.autopilot, speed=req.speed, profile=req.profile)
     except KeyError as e:
         raise HTTPException(400, str(e))
     except LookupError as e:

@@ -232,7 +232,7 @@ class SFCRunner:
         if self.round is not None:
             # 本轮动作打破了稳态 → 新的稳态起点即轮结束；动作小到没打破稳态（如分两步的小步）→
             # 末次动作后稳态又保持了所需时长，也算本轮结束（边界取末次动作时刻）
-            need = self.round_cfg["quiet_s"]
+            need = self.round_cfg["quiet_s"] * self.e.time_scale
             quiet = steady.ok and t - getattr(self, "round_last_op", self.round.start) >= need
             if steady.ok and steady.since is not None and (steady.since > self.round.start or quiet):
                 self.round.end = steady.since if steady.since > self.round.start else self.round_last_op
@@ -264,7 +264,7 @@ class SFCRunner:
             self._fallback_since = None
             return False
         self._fallback_since = self._fallback_since or t
-        if t - self._fallback_since < self.round_cfg.get("fallback_load_s", 60):
+        if t - self._fallback_since < self.round_cfg.get("fallback_load_s", 60) * self.e.time_scale:
             return False
         self._fallback_since = None
         target = None

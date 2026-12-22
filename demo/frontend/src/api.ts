@@ -213,6 +213,7 @@ export type Snapshot = {
   recent_ops: { t: number; ts: string; tag: string; old: number; new: number; symbol: string | null; role: string; round: string | null; note: string }[]
   status: { kind: string; text: string }
   furnace: string; other_furnace: string | null; conditions: CondItem[]
+  profile?: { name: string; time_scale: number; text: string }
   post: PostStatus | null; post_active: boolean; pred_checks: { round: string; cot_err: number; t: number }[]
   data_quality?: DataQuality
   first_out?: { code: number; constraint: string | null; name: string; interlock: string | null; interlock_name: string | null } | null
@@ -226,13 +227,14 @@ export type OnlineConfig = {
   scenarios: { id: string; name: string; hv: number; header_base?: number; disturbance?: any }[]
   speeds: number[]; reject_reasons: string[]; autopilot: { delay_s: number; scale: number; confirm_field: boolean }
   symbol_text: Record<string, string>; furnaces: { id: string; name: string }[]
+  profiles: { name: string; time_scale: number; text: string; default: boolean }[]
 }
 
 const S = (id: number) => `/api/online/sessions/${id}`
 export const online = {
   config: () => get<OnlineConfig>('/api/online/config'),
   sessions: () => get<any[]>('/api/online/sessions'),
-  create: (b: { scenario: string; speed: number; autopilot: boolean; furnace?: string }) => send<{ id: number; onto_version: string }>('POST', '/api/online/sessions', b),
+  create: (b: { scenario: string; speed: number; autopilot: boolean; furnace?: string; profile?: string }) => send<{ id: number; onto_version: string }>('POST', '/api/online/sessions', b),
   state: (id: number) => get<Snapshot>(S(id)),
   record: (id: number) => get<{ session: any; suggestions: any[]; events: any[] }>(`${S(id)}/record`),
   control: (id: number, action: string, speed?: number) => send('POST', `${S(id)}/control`, { action, speed }),

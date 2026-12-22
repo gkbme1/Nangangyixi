@@ -72,6 +72,7 @@ model:
   design_feed_per_hearth: 20.0        # t/h，100% 负荷
   feed_tau: 20.0
   coil_feed_dev: 0.015                # 每组 ±1.5%
+  coil_feed_noise: 0.003              # 各组流量测量噪声 t/h（无噪声时数值稳定后完全不变，会被误判为断数）
   ds_tau: 15.0
   ds_hot_standby: 2880.0              # kg/h 每组
   fg_gain: 2.0                        # FG_P = 2.0 × QIC_OP (kPa)
@@ -84,7 +85,7 @@ model:
   cot: {base: 790.0, gain: 6.0, dead_s: 20, tau: 120.0, noise: 0.5, coil_bias_max: 6.0}
   o2: {base: 2.5, gain: 0.08, req_base: 20.0, req_per_q: 0.5, tau: 30.0}
   draft: {base: -35.0, gain: -0.4, ref: 50.0, tau: 10.0}
-  vhs: {base: 505.0, per_q: 0.25, tau: 90.0, damper_rate_lim: 5.0, bump: 8.0}
+  vhs: {base: 505.0, per_q: 0.25, tau: 90.0, damper_rate_lim: 5.0, damper_window_s: 60, bump: 8.0}   # 风门 60 s 内变化超过 5% → 超高压蒸汽温度冲高
   drum: {base: 50.0, noise: 0.3, per_rate: -0.4, max_dev: 5.0, tau: 30.0}
   scr: {base: 250.0, per_q: 1.2, tau: 300.0}
   nox: {base: 25.0, per_q: 0.15, per_nh3: -0.8, tau: 30.0}

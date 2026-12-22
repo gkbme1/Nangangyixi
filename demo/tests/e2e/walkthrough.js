@@ -338,6 +338,33 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
     `${s10.coverage.text}；参照案例 ${s10.cases.length} 条`)
   await api(`/api/online/sessions/${r10}/control`, { action: 'stop' })
 
+  // 附：快速参数组（概要设计 v0.3 §2.1：投料用时 20～30 min）——从在线首页选参数组启动，自动演示跑完
+  await page.goto(B + '/online')
+  await page.locator('.sc-cards >> text=S1').first().click()
+  await page.locator('label', { hasText: '参数组' }).locator('select').selectOption('快速')
+  const profTxt = await page.locator('.toolbar', { hasText: '参数组' }).innerText()
+  await page.locator('label', { hasText: '自动演示' }).locator('input').check()
+  await page.locator('label', { hasText: '倍速' }).locator('select').selectOption('60')
+  await page.getByRole('button', { name: '开始导航' }).click()
+  await page.waitForURL(/\/online\/\d+/)
+  const r11 = +page.url().split('/').pop()
+  for (;;) {
+    const s = await api(`/api/online/sessions/${r11}`)
+    if (s.permit && s.permit.auto.every((a) => a.ok) && !s.permit.entered) {
+      for (const m of s.permit.manual) await api(`/api/online/sessions/${r11}/permit`, { item: m.id, checked: true })
+      await api(`/api/online/sessions/${r11}/enter_main`, {}); break
+    }
+    await sleep(300)
+  }
+  await page.waitForSelector('.summary', { timeout: 300000 })
+  await sleep(800)
+  await shot('on11_fast_summary')
+  const s11 = await api(`/api/online/sessions/${r11}`)
+  const tag11 = await page.locator('.tag.fast').innerText()
+  check('在线11 快速参数组', s11.result === 'completed' && s11.summary.total_min >= 18 && s11.summary.total_min <= 33 && /快速/.test(tag11),
+    `首页参数组说明“${profTxt.split('\n').find((l) => /压缩/.test(l)) ?? ''}”；S1 自动演示 ${s11.result}，投料用时 ${s11.summary.total_min} min；顶栏“${tag11}”`)
+  await api(`/api/online/sessions/${r11}/control`, { action: 'stop' })
+
   check('浏览器控制台', errs.length === 0, errs.join(' | ') || '无报错')
   fs.writeFileSync(OUT + 'results.json', JSON.stringify(results, null, 1))
   await br.close()

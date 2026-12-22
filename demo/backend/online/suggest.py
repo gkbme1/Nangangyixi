@@ -36,11 +36,13 @@ def sig_value(eng, values, expr, binding=None, how="mean") -> float:
 
 class Builder:
     def __init__(self, onto: Ontology, eng: Engine, monitor: Monitor, cfg: dict, predictor: Predictor | None = None,
-                 full_cfg: dict | None = None):
+                 full_cfg: dict | None = None, sim_cfg: dict | None = None, profile=None):
         from ..predictor.fopdt import online_config
+        from ..profiles import Profile
         self.o, self.e, self.mon, self.cfg = onto, eng, monitor, cfg
         self.full = full_cfg or online_config()
-        self.pred = predictor or Predictor()
+        self.profile = profile or Profile.get()          # 参数组：经验 / 规则的时间类参数按比例换算
+        self.pred = predictor or Predictor(sim_cfg, self.full["predictor"])
         pc = self.full["predictor"]
         ci = pc.get("ci", {})
         self.pred_band = []                        # 置信区间：增益上下浮动各算一遍
@@ -48,7 +50,7 @@ class Builder:
             q = copy.deepcopy(pc)
             for k, f in ci.items():
                 q["perturb"][k] = q["perturb"][k] * (1 + sgn * f)
-            self.pred_band.append(Predictor(cfg=q))
+            self.pred_band.append(Predictor(sim_cfg, cfg=q))
         self.conditions: dict[str, Any] = {}
         self.practice: str | None = None          # 本次投料采用的做法（骨架第一个动作），后续保持一致
         self.H = {onto[h].attrs["hearth"]: h for h in eng.hearths}
@@ -131,22 +133,27 @@ class Builder:
         if ch.kind == "experience" and self.practice is None:
             self.practice = advice.practice(ch.source)
         st = self.state(values)
-        p = dict(ch.params)
+        p_std = dict(ch.params)
         rule = self._rule_of(code)
         rp = dict(rule.attrs.get("params", {})) if rule else {}
         for k, v in rp.items():                        # 经验没有的参数（如 D 的 DS 步长）取默认规则
-            p.setdefault(k, v)
+            p_std.setdefault(k, v)
+        p = self.profile.scale_params(p_std)            # 快速参数组：燃料跟进延时、轮间等待等按比例换算
         acts, feed_step = self._actions(code, ob, ch.skeleton, p, st, values, rule)
         sug = {
             "step": code, "kind": "loop", "round_no": round_no + 1, "context": ctx,
             "generated_by": {"id": ch.source.id, "type": ch.source.type, "kind": ch.kind, "version": self.o.version,
                              "name": ch.source.name, "text": ch.source.attrs.get("text"),
-                             "params": p, "ranges": {k: list(v) for k, v in ch.ranges.items()}},
+                             "params": p_std, "ranges": {k: list(v) for k, v in ch.ranges.items()},
+                             "params_used": p if self.profile.fast else None},
             "skeleton": ch.skeleton, "actions": acts, "feed_step": feed_step,
             "wait_min": p.get("wait_min"), "coverage": {"status": "ok"},
             "feed_groups": self.feed_groups(acts, values),
         }
-        proposed = {"feed_step": feed_step, "fuel_ratio": p.get("fuel_ratio"), "fuel_delay_s": p.get("fuel_delay_s")}
+        # 风险经验来自标准参数的历史批次：时间类按标准时间比较
+        fd = p.get("fuel_delay_s")
+        proposed = {"feed_step": feed_step, "fuel_ratio": p.get("fuel_ratio"),
+                    "fuel_delay_s": fd / self.profile.time_scale if fd is not None else None}
         sug["risk_hits"] = [{"id": r.id, "message": r.attrs.get("message"), "trigger": r.attrs.get("trigger"),
                              "evidence": r.attrs.get("evidence")}
                             for r in advice.risk_hits(self.o, code, ctx, proposed, self.e)]
@@ -394,7 +401,7 @@ class Builder:
             if add >= 0.005:
                 parts.append(f"每炉膛 QIC 多加约 {add:.2f}%（跟进比例约 {ratio:.2f}%/(t/h)），按 ΔQIC = ΔCOT/(6×HV) 折算")
             if sync == "lead":
-                parts.append(f"先加燃料、{c['fuel_lead_s']} s 后再提量")
+                parts.append(f"先加燃料、{c['fuel_lead_s']:.0f} s 后再提量")
             elif sync:
                 parts.append("燃料与提量同步动作（不再延时）")
             note = "提高燃料跟进：" + "；".join(parts or ["按原比例跟进"])

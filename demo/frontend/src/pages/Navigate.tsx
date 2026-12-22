@@ -55,6 +55,7 @@ function TopBar({ snap, cfg, connected }: { snap: Snapshot; cfg: OnlineConfig | 
       <b>导航 #{snap.id}</b>
       <span className="tag">{snap.furnace}</span>
       <span className="tag">{snap.scenario} {snap.scenario_name}</span>
+      {snap.profile && snap.profile.time_scale !== 1 && <span className="tag fast" title={snap.profile.text}>参数组 {snap.profile.name}（时间 ×{snap.profile.time_scale}）</span>}
       <span className="tag">本体 {snap.onto_version}（会话锁定）</span>
       <span className="clock">{snap.ts.slice(11)} · 已运行 {fmtSim(snap.t)}</span>
       <span className="spacer" />

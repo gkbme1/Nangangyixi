@@ -1,4 +1,5 @@
-"""Acceptance run for 开发说明 §12, from scratch, in a temporary data directory.
+"""Acceptance run for 开发说明 §12 (items 1–15) and 概要设计 v0.3 (items 16–24),
+from scratch, in a temporary data directory.
 
     python -m backend.tools.acceptance [--out docs/验收报告.md] [--keep DIR]
 
@@ -38,6 +39,16 @@ ITEMS = [
     "一条建议可追溯到规则 / 经验、证据批次与来源；约束可追溯到联锁与来源",
     "经验经 草稿 → 确认 → 回放验证 → 发布 后才在线可用；在线会话锁定版本",
     "循环轮次切分对“先提量”和“先提燃料”两种策略都正确（对照剧本真值）",
+    # ---- 概要设计 v0.3
+    "批次用途由专家确定（系统初筛、原因、留痕）；只用参考批次提经验，只用原因已核实的异常批次归纳风险（§3.2.3、§3.2.7）",
+    "经验参数为全部参考轮的中位数与常见范围；记录工况覆盖与已确认范围；推荐级别由专家确定（§3.2.7、表 3-2）",
+    "启动时选炉号（F-001 / F-002）并识别工况；投料期间 QIC 默认手动（§3.3.1、表 3-5）",
+    "候选选择：推荐级别优先、同一次投料做法一致、可选做法最多一条；预测带置信区间，置信度低时只给规则建议（§3.3.4）",
+    "参照案例：建议附相似历史片段；规则与经验都不覆盖时只给案例（仅供参考）或提示人工判断；规则冲突不给建议（§3.3.5、表 3-6）",
+    "异常处理：坏值 / 断数使受影响判定转人工确认、相关建议暂停；负荷回退回到对应循环块；联锁停车读首出原因（表 3-6）",
+    "约束更新：常明线（与横跨段温度组合）、锅炉给水（延时 60 s）、E-001M / M-001、原料压力 7 s 延时、按炉号限值；进料按 8 组分配（表 3-4、表 3-5）",
+    "投后核对清单与复盘（COT、NOx 情况，预测误差）（§3.4）",
+    "快速参数组：S1–S4 自动演示投料用时 20～30 min 左右，无联锁动作（§2.1）",
 ]
 
 
@@ -501,8 +512,234 @@ def c14(cx: Ctx):
                 f"会话在 {v0} 开始，中途发布 {v1}；会话仍用 {nav.version}，建议依据版本 {nav.current_suggestion['generated_by']['version']}，提量 {nav.current_suggestion['feed_step']} t/h（新版本为 1.5）"]
 
 
+# =============================================================== 概要设计 v0.3
+@check(16)
+def c16(cx: Ctx):
+    from ..offline import review as RV
+    from ..ontology import versions as V
+    from ..store import db as store
+    con = store.connect(cx.db)
+    try:
+        rv = RV.reviews(con)
+        onto = V.load_version(con)
+    finally:
+        con.close()
+    usage = {b: r["usage"] for b, r in rv.items()}
+    trail = all(r.get("reviewer") and r.get("ts") and r.get("prescreen_json") for r in rv.values())
+    abn = {b for b, u in usage.items() if u in ("abnormal", "excluded")}
+    reasons = all(rv[b].get("reason") for b in abn)
+    ref = {b for b, u in usage.items() if u == "reference"}
+    exps = [o for o in onto.by_type("Experience") if o.status == "published"]
+    risks = [o for o in onto.by_type("RiskPattern") if o.status == "published"]
+    e_b = {e["batch"] for o in exps for e in o.attrs["evidence"]}
+    r_b = {e["batch"] for o in risks for e in o.attrs["evidence"]}
+    ok = trail and reasons and e_b <= ref and r_b <= abn and abn and all("专家核实原因" in o.attrs["message"] for o in risks)
+    return ok, [f"{len(rv)} 个批次都有用途、确定人、时间和当时的系统初筛快照={trail}；参考 {len(ref)}、异常 / 排除 {len(abn)}（{', '.join(sorted(abn))}），原因都已写明={reasons}",
+                f"已发布经验的证据批次 {len(e_b)} 个，全部是参考批次={e_b <= ref}；风险经验证据 {sorted(r_b)} 全部是原因已核实的异常批次={r_b <= abn}",
+                f"风险经验文本带核实原因：{risks[0].attrs['message'][:80] if risks else '—'}…"]
+
+
+@check(17)
+def c17(cx: Ctx):
+    from ..offline import data as D
+    from ..ontology import versions as V
+    from ..store import db as store
+    con = store.connect(cx.db)
+    try:
+        onto = V.load_version(con)
+        rounds = {}
+        for o in onto.by_type("Experience"):
+            if o.status != "published":
+                continue
+            ev = sum(len(e.get("rounds", [])) for e in o.attrs["evidence"])
+            rounds[o.id] = ev
+    finally:
+        con.close()
+    exps = [o for o in onto.by_type("Experience") if o.status == "published"]
+    full = all(all(k in p for k in ("p25", "median", "p75", "n")) for o in exps for p in o.attrs["params"].values() if p)
+    n_ok = all(max((p["n"] for p in o.attrs["params"].values() if p), default=0) >= 1 for o in exps)
+    scope = all(set(o.attrs.get("scope", {})) >= {"feed_type", "charge_type", "other_furnace"} for o in exps)
+    rng = all("hv_value" in (o.attrs.get("range") or {}) for o in exps)
+    lv = {o.id: o.attrs.get("level") for o in exps}
+    by = all(o.attrs.get("confirmed_by") for o in exps)
+    e = next(o for o in exps if o.attrs["bind_to"] == "A" and o.attrs.get("level") == "推荐")
+    fs = e.attrs["params"]["feed_step"]
+    ok = full and n_ok and scope and rng and by and set(lv.values()) <= {"推荐", "可选"} and "可选" in lv.values()
+    return ok, [f"已发布经验 {len(exps)} 条，每个参数都有中位数、p25 / p75 与轮数={full}；例：{e.id} 提量 {fs['median']} t/h（常见 {fs['p25']}～{fs['p75']}，{fs['n']} 轮）",
+                f"每条经验记录工况覆盖（原料、投料类型、另一台炉）={scope}，例 {e.id}：{e.attrs['scope']}",
+                f"已确认范围（证据热值 ± 余量）={rng}，例 {e.id}：热值 {e.attrs['range']['hv_value']}",
+                f"推荐级别由专家在确认时给定：{lv}；确认人留痕={by}"]
+
+
+@check(18)
+def c18(cx: Ctx):
+    from ..online.session import NavSession
+    out, ok = [], True
+    for fid in ("F-001", "F-002"):
+        nav = NavSession("S1", furnace=fid, db_path=cx.db, persist=False)
+        nav.step(2)
+        conds = {c["name"]: c["value"] for c in nav.conditions}
+        qic = {h: nav.sim.cmd[nav.sim.tm.hearth[h]["qic_mode"]] for h in nav.sim.cfg["hearths"]}
+        cross = next((r for r in nav.constraints if r["id"] == "CROSS-01"), None)
+        good = nav.fid == fid and nav.other and nav.other != fid and all(v == 0 for v in qic.values()) and cross and nav.other.split("-")[1] in cross["group"]
+        ok &= bool(good)
+        out.append(f"导航 {fid}：受影响对象 {nav.other}（跨炉约束“{cross['group'] if cross else '—'}”）；QIC 模式 {qic}（0=手动）；工况 "
+                   + "、".join(f"{k} {v}" for k, v in list(conds.items())[:7]))
+    return ok, out
+
+
+@check(19)
+def c19(cx: Ctx):
+    nav, _, _ = _s1(cx)
+    sugs = [s for s in nav.suggestions if s["kind"] == "loop" and s.get("generated_by")]
+    prac = {s["step"]: s.get("practice", {}).get("symbol") for s in sugs if s.get("practice")}
+    first = sugs[0]
+    level_first = first["generated_by"]["kind"] == "experience"
+    opts = [s.get("option") for s in sugs if s.get("option")]
+    one_opt = all(not isinstance(o, list) for o in opts)
+    band = all(s["prediction"] and s["prediction"].get("band") for s in sugs if s.get("confidence", {}).get("level") == "ok")
+    from ..online.session import NavSession
+    # S3 热值扰动：本次投料最近几轮预测误差大 → 置信度低，只给规则建议
+    s3 = run_session(NavSession("S3", db_path=cx.db, persist=False, autopilot=True))
+    low = [s for s in s3.suggestions if s.get("confidence", {}).get("level") == "low"]
+    low_ok = all(s["prediction"] is None for s in low)
+    ok = level_first and one_opt and band and low and low_ok and bool(nav.builder.practice)
+    a = [s for s in sugs if s["step"] == "A"]
+    same = len({s["generated_by"]["id"] for s in a}) == 1
+    ok = ok and same
+    return ok, [f"S1：第 1 条建议依据 {first['generated_by']['type']} {first['generated_by']['id']}（推荐级别经验优先）；本次投料做法 {nav.builder.practice}，块 A {len(a)} 轮都用同一条={same}",
+                f"可选做法每条建议最多一条={one_opt}，例：{opts[0]['id'] + '：' + opts[0]['text'] if opts else '—'}",
+                f"置信度正常的建议都带置信区间={band}",
+                f"S3（热值扰动）置信度低 {len(low)} 次，原因：{low[0]['confidence'].get('reasons') if low else '—'}；这些建议不显示预测={low_ok}"]
+
+
+@check(20)
+def c20(cx: Ctx):
+    import copy
+    from ..engine import advice
+    from ..ontology.model import Obj
+    from ..online.session import NavSession
+    nav, _, _ = _s1(cx)
+    sugs = [s for s in nav.suggestions if s["kind"] == "loop"]
+    with_cases = [s for s in sugs if s.get("cases")]
+    c0 = with_cases[0]["cases"][0] if with_cases else {}
+    s5 = run_session(NavSession("S5", db_path=cx.db, persist=False, autopilot=True),
+                     until=lambda n: (n.current_suggestion or {}).get("kind") == "loop")
+    u = s5.current_suggestion
+    unc = u["coverage"]["status"] == "uncovered" and not u["actions"] and u["prediction"] is None
+    o = copy.deepcopy(nav.onto)
+    for e in advice.bound(o, "A", "Experience"):           # 本例只看规则：块 A 没有可用经验时
+        e.status = "draft"
+    r = o["RULE-A"]
+    o.add(Obj("RULE-A-X", "Rule", "RULE-A-X", dict(r.attrs, params=dict(r.attrs["params"], feed_step=3.0))))
+    o.rel("RULE-A-X", "bound_to", "SFC:A")
+    res = advice.resolve(o, "A", {"hv_value": 1.0, "hv_level": "正常", "load_pct": 20}, nav.eng)
+    ok = len(with_cases) >= len(sugs) * 0.8 and unc and u.get("cases") is not None and res.status == "conflict"
+    return ok, [f"S1：{len(with_cases)}/{len(sugs)} 条循环块建议附参照案例；例 {c0.get('batch')} {c0.get('round')}（相似度 {c0.get('similarity')}）：{c0.get('did', {}).get('skeleton')}，"
+                f"之后 COT 最大跌幅 {c0.get('response', {}).get('cot_drop_max')} ℃",
+                f"S5（热值 0.78）：{u['coverage']['text']}；参照案例 {len(u['cases'])} 条，无数值建议、无预测={unc}",
+                f"块 A 无可用经验时再加一条动作不同的规则 → {res.status}：{res.text}"]
+
+
+@check(21)
+def c21(cx: Ctx):
+    from ..online.session import NavSession
+    nav = run_session(NavSession("S1", db_path=cx.db, persist=False, autopilot=True),
+                      until=lambda n: (n.current_suggestion or {}).get("kind") == "loop")
+    nav.set_autopilot(False)
+    cot = nav.eng.eval("h.cot_avg", {"h": nav.eng.hearths[0]}).keys[0]
+    nav.inject(cot, "bad")
+    nav.step(3)
+    deg = [d["text"] for d in nav.degraded_status() if d["current"]]
+    paused = bool(nav.sug_paused) and nav.current_suggestion is None
+    nav.inject(cot, None)
+    nav.step(400)
+    resumed = any(e["kind"] == "suggestion_resumed" for e in nav.events)
+    fp = nav.eng.eval("h.fg_p", {"h": nav.eng.hearths[0]}).keys[0]
+    nav.inject(fp, "frozen")
+    nav.step(40)
+    row = next(r for r in nav.constraints if r["id"] == "LIMIT-03" and r["scope"].endswith("/A"))
+    red = nav.data_bad.get(fp) == "断数" and row["degraded"] and not nav.sug_paused
+    nav.inject(fp, None)
+    # 负荷回退
+    fb = run_session(NavSession("S1", db_path=cx.db, persist=False, autopilot=True), until=lambda n: n.stage == "B")
+    fb.set_autopilot(False)
+    for h in fb.sim.cfg["hearths"]:
+        fb.dcs_write(fb.sim.tm.hearth[h]["feed_sp"], 10.0)
+    run_session(fb, until=lambda n: n.stage == "A", max_s=fb.sim.t + 600)
+    ev = next((e for e in fb.events if e["kind"] == "fallback"), None)
+    # 联锁首出
+    tr = run_session(NavSession("S1", db_path=cx.db, persist=False, autopilot=True), until=lambda n: n.stage == "A")
+    tr.sim.m["pilot_p"]["base"] = 20.0
+    tr.sim.crossover, tr.sim.m["crossover"]["cot_offset"] = 600.0, -200.0
+    tr.step(10)
+    fo = tr.first_out or {}
+    ok = deg and paused and resumed and red and ev and ev["to"] == "A" and tr.result == "aborted" and fo.get("constraint") == "LIMIT-07"
+    return ok, [f"注入 {cot} 坏值：需人工确认的判定 {deg}；建议暂停={paused}；恢复后“建议恢复”={resumed}",
+                f"三取二 {fp} 断数：识别为断数，约束按 2 路表决（degraded={row['degraded']}），建议不暂停={not nav.sug_paused}",
+                f"块 B 中把负荷降回 50%：{ev['text'] if ev else '无回退事件'}",
+                f"常明线压力低低且横跨段 < 650 ℃ → 停车，首出：{fo.get('name')}（{fo.get('constraint')} → {fo.get('interlock_name')}）"]
+
+
+@check(22)
+def c22(cx: Ctx):
+    from ..online.session import NavSession
+    nav, _, _ = _s1(cx)
+    rows = {r["id"]: r for r in nav.constraints}
+    mm = {}
+    for v in nav.min_margin.values():
+        if v["id"] not in mm or v["margin"] < mm[v["id"]]:
+            mm[v["id"]] = round(v["margin"], 1)
+    f2 = NavSession("S1", furnace="F-002", db_path=cx.db, persist=False)
+    f2.step(1)
+    fg2 = [r for r in f2.constraints if r["id"] == "LIMIT-03"]
+    s = next(x for x in nav.suggestions if x["kind"] == "loop" and x.get("feed_groups"))
+    grp = s["feed_groups"]
+    ilk = {i["id"]: i for i in nav.sim.cfg["interlocks"]}
+    ok = (all(k in rows for k in ("LIMIT-07", "LIMIT-08", "LIMIT-09", "LIMIT-10")) and ilk["LIMIT-08"]["delay_s"] == 60
+          and ilk["LIMIT-02"]["delay_s"] == 7 and ilk["LIMIT-07"].get("requires") and {r["limit"] for r in fg2} == {10}
+          and len(grp) == 8)
+    return ok, [f"约束面板新增：{'、'.join(rows[k]['name'] for k in ('LIMIT-07', 'LIMIT-08', 'LIMIT-09', 'LIMIT-10'))}；S1 全程最小余量 "
+                + "、".join(f"{k} {mm.get(k, '—')}" for k in ('LIMIT-07', 'LIMIT-08', 'LIMIT-09', 'LIMIT-10')) + "（无联锁动作）",
+                f"常明线压力低低的后果：{rows['LIMIT-07']['consequence']}；锅炉给水延时 {ilk['LIMIT-08']['delay_s']} s；原料压力低低延时 {ilk['LIMIT-02']['delay_s']} s",
+                f"F-002 底部燃料气压力低低限值 {fg2[0]['limit']}（{fg2[0]['limit_note']}）",
+                f"进料按 {len(grp)} 组分配，例 {grp[0]['tag']} {grp[0]['now']} → {grp[0]['target']} t/h（份额 {grp[0]['share']}）"]
+
+
+@check(23)
+def c23(cx: Ctx):
+    nav, _, _ = _s1(cx)
+    t_end = nav.sim.t + nav.cfg["post"]["max_s"]
+    while nav.post_active and nav.sim.t < t_end:              # 投后阶段：模拟操作员投自动、到时间勾人工项
+        nav.step(1)
+    ps = nav.post_status() if nav.post is not None else {}
+    sm = nav.summary or {}
+    ok = bool(ps.get("all_ok") and sm.get("cot") and sm.get("nox") and sm.get("prediction_err"))
+    return ok, [f"投后自动项：{'、'.join(a['text'] for a in ps.get('auto', []))}；人工项：{'、'.join(m['text'] for m in ps.get('manual', []))}；全部完成={ps.get('all_ok')}",
+                f"复盘 COT：{json.dumps(sm.get('cot'), ensure_ascii=False)[:200]}",
+                f"复盘 NOx：{sm.get('nox')}；预测误差：{sm.get('prediction_err')}"]
+
+
+@check(24)
+def c24(cx: Ctx):
+    from ..online.session import NavSession
+    out, ok = [], True
+    for sc in ("S1", "S2", "S3", "S4"):
+        nav = run_session(NavSession(sc, db_path=cx.db, persist=False, autopilot=True, profile="快速"))
+        m = nav.summary["total_min"] if nav.summary else nav.sim.t / 60
+        good = nav.result == "completed" and not nav.sim.trips and 18 <= m <= 33
+        ok &= good
+        rounds = {s["code"]: len(s["rounds"]) for s in nav.sfc_view() if s["type"] == "LoopBlock"}
+        out.append(f"{sc} 快速：{nav.result}，用时 **{m:.1f} min**，联锁动作 {len(nav.sim.trips)} 次，轮数 {rounds}，"
+                   f"预测误差平均 {nav.summary['prediction_err']['mean'] if nav.summary else '—'} ℃")
+    std, _, _ = _s1(cx)
+    out.append(f"对照：标准参数组 S1 用时 {std.summary['total_min']:.0f} min。快速参数组把过程动态和时间类参数按 "
+               f"{nav.profile.time_scale} 压缩（config/profiles.yaml），仅用于演示节奏")
+    return ok, out
+
+
 # ==================================================================== report
-ORDER = [1, 2, 3, 15, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+ORDER = [1, 2, 3, 15, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 24, 23]
 
 
 def main(argv=None):
@@ -526,12 +763,14 @@ def main(argv=None):
             print("      ", x[:240])
     total = time.time() - t0
     n_ok = sum(r["ok"] for r in cx.results.values())
-    lines = ["# 验收报告（开发说明 §12）", "",
+    lines = ["# 验收报告（开发说明 §12 + 概要设计 v0.3）", "",
              f"由 `python -m backend.tools.acceptance` 生成：{datetime.now():%Y-%m-%d %H:%M}，从零生成数据到临时目录逐项检查，"
              f"用时 {total / 60:.1f} min。结果：**{n_ok}/{len(ITEMS)} 项通过**。", "",
              "| # | 验收项 | 结果 |", "|---|---|---|"]
     for no in range(1, len(ITEMS) + 1):
         r = cx.results[no]
+        if no == 16:
+            lines.append("| | **概要设计 v0.3** | |")
         lines.append(f"| {no} | {ITEMS[no - 1]} | {'✅ 通过' if r['ok'] else '❌ 未通过'} |")
     lines += ["", "## 逐项证据", ""]
     for no in range(1, len(ITEMS) + 1):
