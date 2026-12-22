@@ -137,6 +137,16 @@ class Builder:
                 "confirm": ob.attrs.get("confirm"), "actions": [], "risk_hits": [], "checked_by": [],
                 "prediction": None, "violations": [], "alternative": None}
 
+    def _cot_mid(self, code: str) -> float | None:
+        """本步适用的 COT 规程范围（本体约束 op=range，input 为 h.cot_avg）的中点。"""
+        for cid in [x.id for x in self.o.by_type("Constraint")]:
+            a = self.o[cid].attrs
+            applies = [self.o[x].attrs["code"] for x in self.o.out(cid, "bound_to")]
+            if a.get("op") == "range" and a.get("input", "").endswith("cot_avg") and (not applies or code in [str(x) for x in applies]):
+                lo, hi = a["limit"]
+                return (float(lo) + float(hi)) / 2
+        return None
+
     def _actions(self, code, ob, skeleton, p, st: State, values, rule, steps: int = 1, gap: float = 0.0):
         c = self.cfg
         acts: list[dict] = []
@@ -148,21 +158,28 @@ class Builder:
         if "FEED_UP" in skeleton:
             lim = rng.get("load_max", 100) / 100 * design
             fl, hl = self.loops("feed"), self.loops("heat")
-            step_total = min(float(p.get("feed_step", 0)), max(0.0, lim - max(s.feed_sp for s in st.hearths.values())))
-            feed_step = round(step_total, 2)
+            # 各炉膛各自补到负荷上限为止（两炉膛设定不一致时，落后的一侧照常提量）
+            totals = {hk: min(float(p.get("feed_step", 0)), max(0.0, lim - s.feed_sp)) for hk, s in st.hearths.items()}
+            feed_step = round(max(totals.values(), default=0.0), 2)
             delay = float(p.get("fuel_delay_s") or 0)
-            per = step_total / steps
+            mid = self._cot_mid(code)
             for k in range(steps):
                 t0 = k * gap
                 t_feed, t_fuel = (t0, t0 + delay) if delay >= 0 else (t0 - delay, t0)
                 for i, hk in enumerate(sorted(st.hearths)):
                     s = st.hearths[hk]
+                    per = totals[hk] / steps
+                    if per <= 0:
+                        continue
                     sp = s.feed_sp + per * (k + 1)
                     lp = fl[hk][0]
                     acts.append({"t_s": t_feed + i * stag, "hearth": hk, "loop": lp.id, "tags": self._tags(lp, "sp"),
                                  "symbol": "FEED_UP", "role": "feed_sp", "from": round(s.feed_sp + per * k, 2),
                                  "to": round(sp, 2), "delta": round(per, 2)})
                     dq = per * float(p.get("fuel_ratio", 0)) + float(p.get("_extra_qic", {}).get(hk, 0)) / steps
+                    dev = (mid - s.cot) if mid is not None else 0.0
+                    if dev < -c["drift_deadband"]:                # COT 偏高修正（经验参数之外，按本体 COT 范围中点；偏低走备选）
+                        dq += c["drift_correct"] * dev / (c["cot_per_qic"] * hv) / steps
                     hlp = hl[hk][0]
                     acts.append({"t_s": t_fuel + i * stag, "hearth": hk, "loop": hlp.id, "tags": self._tags(hlp, "op"),
                                  "symbol": "FUEL_UP", "role": "qic_op", "from": round(s.qic_op + (dq * k), 2),
@@ -175,9 +192,9 @@ class Builder:
                 if "fuel_delta" in p:
                     dq = float(p["fuel_delta"])
                 else:
-                    rise = min(float(p.get("cot_step", 0)), max(0.0, cot_design + 1 - s.cot))
+                    rise = min(float(p.get("cot_step", 0)), max(0.0, cot_design + c["cot_margin"] - s.cot))
                     dq = rise / (c["cot_per_qic"] * hv)
-                dq = max(c["min_qic_step"], dq) if s.cot < cot_design - 1 else 0.0
+                dq = max(c["min_qic_step"], dq) if s.cot < cot_design - c["cot_margin"] else 0.0
                 if dq:
                     lp = hl[hk][0]
                     acts.append({"t_s": i * stag, "hearth": hk, "loop": lp.id, "tags": self._tags(lp, "op"), "symbol": "COT_UP",
@@ -189,10 +206,10 @@ class Builder:
                 tgt_total = float(p.get("ds_ratio_target", 0)) * s.feed_pv * 1000
                 n = len(dl.get(hk, []))
                 drop_total = min(float(p.get("ds_step", 0)) * n, max(0.0, s.ds_total - tgt_total))
-                if drop_total > n * 1.0:
+                if drop_total > n * c["ds_min_step"]:
                     for j, lp in enumerate(dl[hk]):
                         cur = float(values.get(self._tags(lp, "sp")[0], np.nan))
-                        acts.append({"t_s": 20 + i * stag + j, "hearth": hk, "loop": lp.id, "tags": self._tags(lp, "sp"),
+                        acts.append({"t_s": c["ds_after_s"] + i * stag + j, "hearth": hk, "loop": lp.id, "tags": self._tags(lp, "sp"),
                                      "symbol": "DS_ADJ", "role": "ds_sp", "from": round(cur, 1),
                                      "to": round(cur - drop_total / n, 1), "delta": round(-drop_total / n, 1)})
         if "DAMPER" in skeleton or (rule and rule.attrs.get("damper_rule") and "FEED_UP" in skeleton):
@@ -251,7 +268,7 @@ class Builder:
                     ends[hk] = float(v["bound"]) + c["cot_margin"] - end
                 grew = False
                 for hk, dcot in ends.items():
-                    if dcot > 0.05:
+                    if dcot > c["cot_deadband"]:
                         extra[hk] = extra.get(hk, 0.0) + dcot / (c["cot_per_qic"] * st.hv)
                         grew = True
                 if not grew and lows:                        # 稳态够了但过渡段仍下探
@@ -266,11 +283,14 @@ class Builder:
                 pr2, viol2 = self._predict(st, acts, cur_rows, code)
             add = max(extra.values()) if extra else 0
             ratio = (float(p.get("fuel_ratio", 0)) + add / fs) if fs else None
-            note = f"提高燃料跟进：每炉膛 QIC 多加约 {add:.2f}%（跟进比例约 {ratio:.2f}%/(t/h)），按 ΔQIC = ΔCOT/(6×HV) 折算"
+            parts = []
+            if add >= 0.005:
+                parts.append(f"每炉膛 QIC 多加约 {add:.2f}%（跟进比例约 {ratio:.2f}%/(t/h)），按 ΔQIC = ΔCOT/(6×HV) 折算")
             if sync == "lead":
-                note += f"；先加燃料、{c['fuel_lead_s']} s 后再提量"
+                parts.append(f"先加燃料、{c['fuel_lead_s']} s 后再提量")
             elif sync:
-                note += "；燃料与提量同步动作（不再延时）"
+                parts.append("燃料与提量同步动作（不再延时）")
+            note = "提高燃料跟进：" + "；".join(parts or ["按原比例跟进"])
             return {"note": note, "actions": acts, "feed_step": fs, "prediction": pr2.to_dict(), "violations": viol2,
                     "settle_s": pr2.settle_s}
         else:

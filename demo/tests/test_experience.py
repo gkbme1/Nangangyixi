@@ -36,6 +36,24 @@ def test_extract_skeleton_classes_and_layers(lib):
         assert i["status"] == "draft" and i["attrs"]["evidence"]
 
 
+def test_params_skip_remainder_rounds_and_sources(lib):
+    """块内最后一轮是补齐到上限的零头，不计入提量参数；经验的来源 = 操作记录 + 同一步默认规则的来源（§6.6）。"""
+    d, con, _, items = lib
+    from backend.offline.data import offline_config
+    cfg = offline_config()["extract"]
+    rounds = X.all_rounds(con, V.load_version(con))
+    ev = {(e["batch"], n) for i in items.values() if i["attrs"].get("bind_to") == "A" for e in i["attrs"].get("evidence", []) for n in e["rounds"]}
+    tails = [r for r in rounds if r["block"] == "A" and r["last_in_block"] and (r["batch"], r["no"]) in ev]
+    assert tails                                                              # 零头轮仍作为证据
+    a = next(i for i in items.values() if i["attrs"].get("bind_to") == "A" and i["attrs"].get("role") == "recommended")
+    assert a["attrs"]["params"]["feed_step"]["p25"] > min(r["feed_step"] for r in tails)
+    onto = V.load_version(con)
+    rule_src = set(onto.out("RULE-A", "derived_from"))
+    for i in items.values():
+        if i["attrs"].get("bind_to") == "A":
+            assert set(cfg["sources"]) | rule_src <= set(i["attrs"]["sources"])
+
+
 def test_abnormal_rounds_excluded_and_turned_into_risks(lib):
     _, con, _, items = lib
     bad = {r["id"] for r in con.execute("SELECT id FROM batch WHERE result != 'normal'")}

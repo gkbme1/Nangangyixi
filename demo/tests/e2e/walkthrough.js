@@ -1,0 +1,230 @@
+// 开发说明 §11 演示剧本走查（浏览器）。用法：
+//   bash tests/e2e/run_walkthrough.sh   （推荐：临时目录从零准备数据、启动服务并运行本脚本）
+//   或手动：DEMO_DATA_DIR=<目录> python -m backend.tools.gen_history --data <目录> && DEMO_DATA_DIR=<目录> python -m backend.offline.recognize
+//   DEMO_DATA_DIR=<同一目录> uvicorn backend.api.main:app --port 8000      （先 npm run build）
+//   BASE=http://127.0.0.1:8000 OUT=out/walk node tests/e2e/walkthrough.js
+// 每一步截图到 OUT，并把检查结果打印成一行 JSON；有失败时退出码为 1。
+const { chromium } = require('playwright')
+const fs = require('fs')
+const B = process.env.BASE || 'http://127.0.0.1:8000'
+const OUT = (process.env.OUT || 'out/walk') + '/'
+fs.mkdirSync(OUT, { recursive: true })
+const api = (p, b) => fetch(B + p, b === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json())
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const results = []
+const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); console.log(JSON.stringify({ step, ok: !!ok, detail })) }
+
+;(async () => {
+  const br = await chromium.launch()
+  const ctx = await br.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 })
+  const errs = []
+  const page = await ctx.newPage()
+  page.on('pageerror', (e) => errs.push('pageerror: ' + e.message))
+  page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()) })
+  const shot = (name, loc) => (loc ? page.locator(loc).first() : page).screenshot({ path: OUT + name + '.png' })
+
+  // ================================================================ 离线
+  // 1. 总览：12 个批次，1 停车 1 异常
+  await page.goto(B + '/batches')
+  await page.waitForSelector('canvas')
+  const rows = await api('/api/batches')
+  const n = (r) => rows.filter((x) => x.result === r).length
+  await shot('off1_overview')
+  check('离线1 总览', rows.length === 12 && n('trip') === 1 && n('abnormal') === 1, `批次 ${rows.length}，停车 ${n('trip')}，异常 ${n('abnormal')}`)
+
+  // 2. 正常批次：色带与轮次；点 A 第 2 轮 → 前后 10 min 日志，相关置顶、无关可折叠
+  const normal = rows.find((r) => r.result === 'normal')
+  await page.goto(`${B}/batches/${normal.id}`)
+  await page.waitForSelector('.seg-strip .chip')
+  const aCol = page.locator('.seg-col', { has: page.locator('button.chip.loop', { hasText: /^A/ }) })
+  await aCol.locator('.round-row button').nth(1).click()
+  await page.waitForSelector('table.logs tbody tr')
+  const pre = await page.locator('.logs-grid input[type=number]').first().inputValue()
+  const relFirst = await page.$$eval('table.logs tbody tr', (trs) => { const k = trs.map((t) => t.classList.contains('rel')); const i = k.indexOf(false); return i < 0 || k.slice(i).every((x) => !x) })
+  const nAll = await page.locator('table.logs tbody tr').count()
+  await page.locator('.logs-grid label', { hasText: '只看相关' }).locator('input').check()
+  await sleep(200)
+  const nRel = await page.locator('table.logs tbody tr').count()
+  await page.locator('.logs-grid label', { hasText: '只看相关' }).locator('input').uncheck()
+  await shot('off2_batch_round')
+  check('离线2 批次详情 / A 第 2 轮日志', pre === '10' && relFirst && nRel < nAll, `窗口前 ${pre} min；日志 ${nAll} 条，相关 ${nRel} 条置顶，只看相关时折叠其余`)
+
+  // 3. 一键加载预置标注
+  await page.getByRole('button', { name: '加载预置标注' }).click()
+  await page.waitForSelector('p.ok')
+  const msg3 = await page.locator('p.ok').textContent()
+  check('离线3 预置标注', /已加载预置标注 \d+ 条/.test(msg3), msg3)
+
+  // 4. 对比页：A、5 个批次 → 两种骨架、不同提量
+  const five = rows.filter((r) => r.result === 'normal').slice(0, 5).map((r) => r.id)
+  await page.goto(`${B}/compare?block=A&batches=${five.join(',')}`)
+  await page.waitForSelector('canvas')
+  await sleep(800)
+  const body4 = await page.locator('.page').innerText()
+  await shot('off4_compare')
+  const cmp = await api(`/api/compare?block=A&batches=${five.join(',')}`)
+  const heads = new Set(cmp.skeletons.map((s) => s.skeleton.split('→')[0]))
+  const steps = new Set(cmp.rounds.map((r) => r.feed_step))
+  check('离线4 跨批次对比', heads.has('FEED_UP') && heads.has('FUEL_UP') && steps.size > 2 && /骨架/.test(body4), `骨架 ${cmp.skeletons.map((s) => s.skeleton).join(' / ')}；提量幅度 ${[...steps].sort().join(', ')}`)
+
+  // 5. 经验库：一键提取 → 推荐 + 另一种 + 风险；确认两条 → 回放验证并发布
+  await page.goto(B + '/experiences')
+  await page.waitForSelector('.toolbar')
+  const v0 = (await api('/api/ontology/versions')).current
+  await page.getByRole('button', { name: '一键提取' }).click()
+  await page.waitForSelector('.exp-card', { timeout: 120000 })
+  const items = (await api("/api/experiences")).items
+  const rec = items.find((i) => i.attrs.bind_to === 'A' && i.attrs.role === 'recommended' && /低/.test(i.attrs.hv_level))
+    || items.find((i) => i.attrs.bind_to === 'A' && i.attrs.role === 'recommended')
+  const alt = items.find((i) => i.attrs.role === 'alternative')
+  const risk = items.find((i) => i.type === 'RiskPattern')
+  await shot('off5_extracted')
+  for (const it of [rec, risk]) {
+    await page.locator('.exp-card', { hasText: it.id }).first().click()
+    await page.getByRole('button', { name: '确认', exact: true }).click()
+    await sleep(400)
+  }
+  await page.getByRole('button', { name: '回放验证并发布' }).click()
+  await page.waitForFunction(() => /已发布新本体版本|未发布/.test(document.body.innerText), null, { timeout: 300000 })
+  const msg5 = await page.locator('p.ok, p.error').first().textContent()
+  await shot('off5_published')
+  const v1 = (await api('/api/ontology/versions')).current
+  check('离线5 经验提取 / 确认 / 发布', rec && alt && risk && v1 !== v0 && /已发布/.test(msg5),
+    `草稿 ${items.length} 条（推荐 ${rec?.id}，另一种 ${alt?.id}，风险 ${risk?.id}：${risk?.attrs.message?.slice(0, 30)}…）；确认 ${rec?.id}、${risk?.id} → ${msg5}`)
+
+  // 6. 本体浏览：循环块 A；原料总管供给 F-001、F-002
+  await page.goto(B + '/ontology')
+  await page.waitForSelector('.sfc-strip .chip')
+  await page.locator('.sfc-strip .chip', { hasText: /^A/ }).click()
+  await page.waitForSelector('.detail .rel-row')
+  await sleep(500)
+  const dA = await page.locator('.detail').innerText()
+  await shot('off6_onto_A')
+  const okA = dA.includes(rec.id) && dA.includes('RULE-A') && /CRIT|判据/.test(dA)
+  const hdr = await api(`/api/ontology/object/FeedHeader?version=${v1}`).catch(() => null)
+  const sup = hdr ? (hdr.out || []).filter((r) => r.rel === 'supplies').map((r) => r.id) : []
+  // 点“原料总管”（本体浏览支持 ?obj= 直接定位）
+  await page.goto(B + '/ontology?obj=FeedHeader')
+  await page.waitForSelector('.detail .rel-row')
+  await sleep(500)
+  hdrText = await page.locator('.detail').innerText()
+  await shot('off6_onto_header')
+  check('离线6 本体浏览', okA && /F-001/.test(hdrText) && /F-002/.test(hdrText) && /供给|supplies/.test(hdrText),
+    `A 详情含 RULE-A、${rec.id}、判据；原料总管详情：${hdrText.split('\n').slice(0, 2).join(' ')}；supplies ${sup.join(',')}`)
+
+  // ================================================================ 在线（S2）
+  // 1. 选 S2 启动（10×）→ 许可：DCS 面板切运行、开切断阀；导航页勾人工项
+  await page.goto(B + '/online')
+  await page.locator('.sc-cards >> text=S2').first().click()
+  await page.getByRole('button', { name: '开始导航' }).click()
+  await page.waitForURL(/\/online\/\d+/)
+  const sid = +page.url().split('/').pop()
+  const st = () => api(`/api/online/sessions/${sid}`)
+  const dcs = await ctx.newPage()
+  dcs.on('pageerror', (e) => errs.push('dcs pageerror: ' + e.message))
+  await dcs.goto(`${B}/dcs/${sid}`)
+  await dcs.waitForSelector('.ctl')
+  await dcs.locator('.ctl', { hasText: '全炉模式' }).getByRole('button', { name: '运行' }).click()
+  for (const b of await dcs.locator('.ctl', { hasText: '切断阀' }).all()) await b.getByRole('button', { name: '开' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.permit-row.ok').length >= 3 && !document.querySelector('.permit-row.no'), null, { timeout: 60000 })
+  for (const cb of await page.locator('.permit-row input[type=checkbox]').all()) await cb.check()
+  await shot('on1_permit')
+  await page.getByRole('button', { name: '进入主流程' }).click()
+  await page.waitForFunction(() => /13|循环块 A/.test(document.querySelector('.status-line')?.textContent || ''), null, { timeout: 120000 })
+  check('在线1 S2 许可核对', (await st()).stage !== 'PREP', 'DCS 面板切运行、开两只切断阀，导航页勾选人工项后进入主流程')
+
+  // 2. 13 → A：等待稳态 → 建议卡，依据为已发布经验；点开依据到证据批次与轮次
+  // 步 13（通料）由模拟操作员完成；执行延时放大到 600 s，建议出来后留给人看、并手动做“未稳态提量”
+  await api(`/api/online/sessions/${sid}/autopilot`, { on: true, delay_s: 600, confirm_field: false })
+  await api(`/api/online/sessions/${sid}/control`, { action: 'speed', value: 30 })
+  await page.waitForSelector('.s-wait_steady', { timeout: 300000 })
+  await shot('on2_wait_steady', '.nav-center')
+  await page.waitForSelector('.sug-card .actions', { timeout: 600000 })
+  await api(`/api/online/sessions/${sid}/control`, { action: 'pause' })
+  const card = await page.locator('.sug-card').innerText()
+  await page.getByRole('button', { name: '依据' }).click()
+  await page.waitForSelector('.trace a[href*="/batches/"]', { timeout: 10000 })
+  const tr = await page.locator('.trace').innerText()
+  await shot('on2_suggestion_trace', '.nav-center')
+  check('在线2 建议与依据', card.includes(rec.id) && card.includes(v1) && /第 [\d,\s]+ 轮|轮/.test(tr),
+    `建议卡依据 ${rec.id}（${v1}）；依据面板展开到证据批次与轮次、约束 → 联锁 → 来源`)
+
+  await page.getByRole('button', { name: '收起依据' }).click()
+  await api(`/api/online/sessions/${sid}/control`, { action: 'resume' })
+
+  // 3 / 5 / 6. 开自动演示（步 18 不点外操确认），跑完 A…21；途中抓 COT 预测越界与备选、步 18 推断
+  await dcs.locator('.dcs-box.auto label', { hasText: '外操确认' }).locator('input').uncheck()
+  await dcs.locator('.dcs-box.auto .ctl', { hasText: '执行延时' }).locator('input').fill('20')
+  await dcs.locator('.dcs-box.auto').getByRole('button', { name: /开启|更新设置/ }).click()
+  await api(`/api/online/sessions/${sid}/control`, { action: 'speed', value: 60 })
+  let sawViol = false, sawInfer = false, sawUnsteady = false
+  for (let i = 0; i < 2400; i++) {
+    const s = await st()
+    if (!sawViol && s.suggestion?.violations?.some((v) => v.kind === 'cot_low')) {
+      await api(`/api/online/sessions/${sid}/control`, { action: 'pause' })
+      await page.waitForSelector('.viol-box', { timeout: 10000 })
+      await shot('on3_cot_violation', '.sug-card')
+      await page.getByRole('button', { name: '备选建议' }).click()
+      await sleep(300)
+      await shot('on3_alternative', '.sug-card')
+      const altTxt = await page.locator('.sug-card').innerText()
+      const sv = s.suggestion
+      check('在线3 COT 预测越界与备选', /提高燃料跟进/.test(altTxt) && sv.alternative && !sv.alternative.violations.length,
+        `块 ${sv.step} 第 ${sv.round_no} 轮：${sv.violations.map((v) => `${v.group} 预测 ${v.value}（边界 ${v.bound}）`).join('；')}；备选“${sv.alternative.note}”预测不越界`)
+      await page.getByRole('button', { name: '原建议' }).click()
+      sawViol = true
+      await api(`/api/online/sessions/${sid}/control`, { action: 'resume' })
+    }
+    // 4. 越界那一轮执行中（未稳态）在 DCS 面板再提一下量 → 事件流“未稳态操作”
+    if (sawViol && !sawUnsteady && s.status?.kind === 'executing') {
+      const feedA = dcs.locator('.ctl', { hasText: '进料量设定' }).first()
+      await feedA.getByRole('button', { name: '+' }).click()
+      await page.waitForFunction(() => /未稳态操作/.test(document.querySelector('.nav-bottom')?.textContent || ''), null, { timeout: 60000 })
+      await shot('on4_unsteady', '.nav-bottom')
+      check('在线4 未稳态操作', true, `块 ${s.stage} 执行中（未稳态）在 DCS 面板提量，事件流出现“未稳态操作”`)
+      sawUnsteady = true
+    }
+    if (!sawInfer && s.sfc?.find((x) => x.code === '18')?.note?.includes('推断')) {
+      await sleep(300)
+      await shot('on5_step18_inferred', '.nav-sfc')
+      check('在线5 步 18 推断', true, `不点外操确认，外操区点燃喷枪后继续提量 → SFC 标注“${s.sfc.find((x) => x.code === '18').note}”`)
+      sawInfer = true
+    }
+    if (s.finished) break
+    await sleep(500)
+  }
+  await page.waitForSelector('.summary', { timeout: 60000 })
+  await sleep(800)
+  const sum = await page.locator('.summary').innerText()
+  await shot('on6_summary')
+  const fin = await st()
+  check('在线6 自动演示跑完 + 复盘摘要', fin.result === 'completed' && /采纳/.test(sum) && /余量/.test(sum),
+    `结果 ${fin.result}；${sum.split('\n').filter(Boolean).slice(0, 6).join(' · ')}`)
+  if (!sawViol) check('在线3 COT 预测越界与备选', false, '全程未出现 COT 预测越界')
+  if (!sawInfer) check('在线5 步 18 推断', false, '未看到推断标注')
+  if (!sawUnsteady) check('在线4 未稳态操作', false, '未做到未稳态提量')
+
+  // 附：S4 原料压力类越界
+  const r4 = await api('/api/online/sessions', { scenario: 'S4', speed: 60, autopilot: true })
+  for (;;) {
+    const s = await api(`/api/online/sessions/${r4.id}`)
+    if (s.permit && s.permit.auto.every((a) => a.ok)) {
+      for (const m of s.permit.manual) await api(`/api/online/sessions/${r4.id}/permit`, { item: m.id, checked: true })
+      await api(`/api/online/sessions/${r4.id}/enter_main`, {}); break
+    }
+    await sleep(300)
+  }
+  await page.goto(`${B}/online/${r4.id}`)
+  await page.waitForSelector('.viol-box', { timeout: 300000 })
+  await api(`/api/online/sessions/${r4.id}/control`, { action: 'pause' })
+  await sleep(800)
+  await shot('on3b_s4_pressure', '.nav-main')
+  const s4 = (await api(`/api/online/sessions/${r4.id}`)).suggestion
+  check('在线3（附）S4 原料压力越界', s4.violations.some((v) => v.kind === 'pressure'), s4.violations.map((v) => `${v.name} ${v.group} ${v.value}`).join('；'))
+  await api(`/api/online/sessions/${r4.id}/control`, { action: 'stop' })
+
+  check('浏览器控制台', errs.length === 0, errs.join(' | ') || '无报错')
+  fs.writeFileSync(OUT + 'results.json', JSON.stringify(results, null, 1))
+  await br.close()
+  process.exit(results.every((r) => r.ok) ? 0 : 1)
+})().catch((e) => { console.error(e); process.exit(2) })

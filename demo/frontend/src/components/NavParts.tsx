@@ -403,7 +403,7 @@ export function TrendPanel({ snap }: { snap: Snapshot }) {
     const top = 24, gap = 30, h = 70
     const grids = TREND_PANELS.map((_, i) => ({ left: 56, right: 16, top: top + i * (h + gap), height: h }))
     const bands = snap.sfc.filter((s) => s.start !== null).map((s, i) => [
-      { xAxis: s.start! / 60, name: s.code, itemStyle: { color: s.type === 'LoopBlock' ? 'rgba(0,184,148,0.10)' : (i % 2 ? 'rgba(93,100,112,0.06)' : 'rgba(93,100,112,0.12)') } },
+      { xAxis: s.start! / 60, name: ((s.end ?? last) - s.start!) / Math.max(last, 1) > 0.025 ? s.code : '', itemStyle: { color: s.type === 'LoopBlock' ? 'rgba(0,184,148,0.10)' : (i % 2 ? 'rgba(93,100,112,0.06)' : 'rgba(93,100,112,0.12)') } },
       { xAxis: (s.end ?? last) / 60 },
     ])
     const series: any[] = []

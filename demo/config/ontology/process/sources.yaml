@@ -5,4 +5,5 @@ sources:
   - {id: SRC-PROC-ENV,       kind: 规程,     ref: "环保操作规程（NOx 排放）"}
   - {id: SRC-SIS-PARTIAL,    kind: SIS画面,  ref: "F-001部分停车联锁"}
   - {id: SRC-SIS-FULL,       kind: SIS画面,  ref: "F-001全部停车联锁一"}
+  - {id: SRC-OPLOG,         kind: 操作记录, ref: "历史投料批次的 DCS 操作日志与时序数据（经验证据批次见各经验）"}
   - {id: SRC-INTERVIEW-01,   kind: 访谈,     ref: "内操班长访谈（Demo 假设）"}

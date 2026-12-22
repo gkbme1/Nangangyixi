@@ -3,10 +3,11 @@ later steps (recognition, ontology, online) fill the ones still empty."""
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+DATA_DIR = Path(os.environ.get("DEMO_DATA_DIR") or Path(__file__).resolve().parents[2] / "data")   # 可用环境变量换数据目录
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS batch (

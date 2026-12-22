@@ -102,7 +102,7 @@ export default function ComparePage() {
                   <td>{r.no}</td><td className="muted">{r.skeleton_text}</td>
                   <td className="num">{r.feed_step.toFixed(2)}</td><td className="num">{r.fuel_delta.toFixed(2)}</td>
                   <td className="num">{r.fuel_ratio?.toFixed(2) ?? '—'}</td><td className="num">{r.fuel_delay_s?.toFixed(0) ?? '—'}</td>
-                  <td className="num">{r.settle_min.toFixed(1)}</td><td className="num">{r.wait_min.toFixed(1)}</td>
+                  <td className="num">{r.settle_min.toFixed(1)}</td><td className="num">{r.wait_min?.toFixed(1) ?? '—'}</td>
                   <td className="num">{r.cot_drop_max?.toFixed(1) ?? '—'}</td><td className="num">{r.fg_margin_min?.toFixed(1) ?? '—'}</td>
                   <td>{r.hv_level}</td><td>{r.label ? { normal: '正常', over: '过量', under: '不足' }[r.label] : ''}</td>
                 </tr>))}</tbody>

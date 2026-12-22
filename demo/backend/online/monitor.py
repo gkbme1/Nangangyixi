@@ -187,6 +187,8 @@ class Monitor:
                 if worst_m is None or m < worst_m:
                     worst_t, worst_m, worst_v = t, m, v
             lvl = self.level(a, worst_m, 0)
+            if worst_t == 0:
+                continue                 # 现在已经最差、建议不会让它更差：属于当前状态（约束面板显示），不算建议的预测越界
             if lvl in ("red", "violated"):
                 bound = a["limit"]
                 if a["op"] == "range":

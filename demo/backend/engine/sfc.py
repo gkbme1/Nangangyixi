@@ -226,18 +226,13 @@ class SFCRunner:
         self._enter(self.idx + 1, self.cur.end)
         return True
 
-    def _steady_hold(self) -> float:
-        if not hasattr(self, "_hold_s"):
-            self._hold_s = self.e.hold_progress("CRIT:steady")[1] or 90.0
-        return self._hold_s
-
     def _step_loop(self) -> bool:
         t = self.e.t
         steady = self._res("CRIT:steady")
         if self.round is not None:
             # 本轮动作打破了稳态 → 新的稳态起点即轮结束；动作小到没打破稳态（如分两步的小步）→
             # 末次动作后稳态又保持了所需时长，也算本轮结束（边界取末次动作时刻）
-            need = self.round_cfg.get("quiet_s") or self._steady_hold()
+            need = self.round_cfg["quiet_s"]
             quiet = steady.ok and t - getattr(self, "round_last_op", self.round.start) >= need
             if steady.ok and steady.since is not None and (steady.since > self.round.start or quiet):
                 self.round.end = steady.since if steady.since > self.round.start else self.round_last_op

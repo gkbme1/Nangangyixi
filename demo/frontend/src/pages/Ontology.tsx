@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api, type Brief, type ObjectDetail, type TypeInfo, type VersionInfo } from '../api'
 import { EChart } from '../components/EChart'
 
@@ -28,7 +29,8 @@ export default function OntologyPage() {
   const [graph, setGraph] = useState<{ nodes: Brief[]; edges: { source: string; target: string; rel: string }[] }>()
   const [relLabels, setRelLabels] = useState<Record<string, { label: string }>>({})
   const [sfc, setSfc] = useState<(Brief & { attrs: any })[]>([])
-  const [sel, setSel] = useState<string>('SFC:A')
+  const [sp] = useSearchParams()
+  const [sel, setSel] = useState<string>(sp.get('obj') ?? 'SFC:A')     // ?obj= 可直接定位对象
   const [detail, setDetail] = useState<ObjectDetail>()
   const [err, setErr] = useState<string>()
 

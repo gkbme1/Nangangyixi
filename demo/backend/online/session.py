@@ -291,7 +291,7 @@ class NavSession:
                 self.min_margin[k] = {"id": r["id"], "name": r["name"], "group": r["group"], "margin": r["margin"], "t": t}
         self._alarms_trips()
         self._suggestion_cycle(prev_stage, prev_round)
-        if int(t) % 2 == 0:
+        if int(t) % self.cfg["session"]["trend_every_s"] == 0:
             self._trend_point()
         if self.runner.finished and not self.finished:
             self._finish("aborted" if self.runner.aborted else "completed")
@@ -486,7 +486,7 @@ class NavSession:
                 "lit": {hk: self.sim.lit(hk) for hk in self.builder.H},
                 "finished": self.finished, "result": self.result, "summary": self.summary,
                 "last_done": self._last_done(), "confirm_pending": self._confirm_pending(),
-                "recent_ops": self.ops[-15:], "burners": self.sim.m["burners_per_hearth"],
+                "recent_ops": self.ops[-self.cfg["session"]["recent_ops"]:], "burners": self.sim.m["burners_per_hearth"],
                 "status": self._status(steady, el, need),
             }
 

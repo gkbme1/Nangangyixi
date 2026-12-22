@@ -203,7 +203,7 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
             "fg_margin_min": round(float(min(fg[h].loc[win].min() for h in fg)) - lim_fg, 1) if fg else None,
             "load_start": round(float(load.loc[:st].iloc[-1]), 1) if load is not None else None,
             "hv": b["hv"], "hv_level": b["hv_level"], "result": b["result"], "label": r.get("label"),
-            "n_ops": int(len(o)),
+            "n_ops": int(len(o)), "last_in_block": nxt is None,
         })
     return out
 

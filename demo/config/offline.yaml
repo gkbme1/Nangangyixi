@@ -8,6 +8,8 @@ extract:
   rank_by: [cot_drop_max, settle_min]   # 效果排序（越小越好）
   exclude_round_labels: [over, under]
   exclude_log_labels: [irrelevant, unsure]
+  params_skip_last_round: true      # 块内最后一轮是补齐到负荷上限的零头，不计入参数统计（回稳时间等效果仍计入）
+  sources: [SRC-OPLOG]              # 经验的来源：操作记录 + 同一步默认规则的来源
   params:                           # 参数名 → 显示单位
     feed_step: "t/h/炉膛"
     fuel_ratio: "%/(t/h)"

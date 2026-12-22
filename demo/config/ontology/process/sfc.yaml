@@ -102,3 +102,4 @@ round:                                     # “轮”的口径（§7.2）
   merge_window_s: 60
   first_round_requires_steady: true         # 循环块第 1 轮也须在稳态成立后开始（通料后的跟燃料不算第 1 轮）
   fallback_load_s: 60                      # 负荷低于下限持续 60 s → 回退
+  quiet_s: 90                              # 本轮动作没打破稳态时：末次动作后稳态再保持 90 s 即算本轮结束

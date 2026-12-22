@@ -11,6 +11,12 @@ suggestion:
   fuel_lead_s: 30           # COT 备选第三级：先补燃料、再提量（燃料提前秒数）
   stagger_s: 5             # 同一动作 A、B 炉膛间隔
   damper_after_s: 15       # 风门在燃料动作后多久
+  ds_after_s: 20           # 调 DS 在本轮开始后多久
+  ds_min_step: 1.0         # 每组 DS 调整量小于此值（kg/h）不出动作
+  cot_deadband: 0.05       # 备选迭代：COT 欠量小于此值（℃）不再加燃料
+  drift_correct: 0.8       # 提量轮的燃料里顺带纠正 COT 偏高：高于本步 COT 规程范围中点的部分 ×0.8 折算成 QIC 减量
+                           # 只纠正偏高；偏低由预测越界 + 备选“提高燃料跟进”处理（§9.3）
+  drift_deadband: 5.0      # 偏离中点小于此值（℃）不纠正
   stay_warn_min: 8         # 建议显示后超过 8 分钟未执行 → 事件“已停留 xx 分钟”，之后每 5 分钟一次
   stay_repeat_min: 5
 monitor:
@@ -21,6 +27,8 @@ session:
   push_wall_s: 0.5         # 推送间隔（墙钟）
   speeds: [1, 5, 10, 30, 60]
   max_sim_s: 21600
+  trend_every_s: 2          # 趋势点间隔（模拟秒）
+  recent_ops: 15            # 快照里带最近几条操作
   trend_signals: [h.cot_avg, h.feed_pv, h.qic_op, h.fg_p_vote, h.feed_p_vote]
 autopilot:                 # §9.7 自动演示：模拟操作员按建议执行
   delay_s: 20              # 建议出现后多久开始执行（模拟时间）

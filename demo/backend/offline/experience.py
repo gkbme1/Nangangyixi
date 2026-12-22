@@ -93,11 +93,22 @@ def _bad_rounds(con: sqlite3.Connection, rounds: list[dict], skip_labels: set[st
     return out
 
 
+def _sources(onto, cfg, blk) -> list[str]:
+    """经验的来源：操作记录 + 同一步默认规则的来源（本体 derived_from）。"""
+    rules = [r for r in onto.inn(f"SFC:{blk}", "bound_to") if onto[r].type == "Rule"] if f"SFC:{blk}" in onto.objects else []
+    out = list(cfg.get("sources", []))
+    for r in rules:
+        out += [s for s in onto.out(r, "derived_from") if s not in out]
+    return out
+
+
 def _experience(onto, cfg, blk, hv, code, ci, role, core, rs, cond, pooled, others, optional, say) -> dict:
     tpl = cfg["templates"]
     nb = len({r["batch"] for r in rs})
-    ranked = sorted(rs, key=lambda r: tuple((r[k] if r[k] is not None else 1e9) for k in cfg["rank_by"]))
-    top = ranked[:max(min(3, len(rs)), math.ceil(len(rs) * cfg["top_frac"]))]
+    base = [r for r in rs if not r.get("last_in_block")] if cfg.get("params_skip_last_round") else rs
+    base = base if len(base) >= min(3, len(rs)) else rs
+    ranked = sorted(base, key=lambda r: tuple((r[k] if r[k] is not None else 1e9) for k in cfg["rank_by"]))
+    top = ranked[:max(min(3, len(base)), math.ceil(len(base) * cfg["top_frac"]))]
     no_feed = all(abs(r.get("feed_step") or 0) < 1e-6 for r in top)          # 本循环块不提量（如 D）
     params = {}
     for p, unit in cfg["params"].items():
@@ -140,7 +151,7 @@ def _experience(onto, cfg, blk, hv, code, ci, role, core, rs, cond, pooled, othe
         "attrs": {"bind_to": blk, "role": role, "acts_on": _loop_kinds(onto, skeleton), "conditions": cond,
                   "hv_level": hv, "pooled": pooled, "skeleton": skeleton, "params": params, "effect": effect,
                   "evidence": [{"batch": b, "rounds": n} for b, n in ev.items()],
-                  "text": text, "extracted_from": onto.version}}
+                  "text": text, "sources": _sources(onto, cfg, blk), "extracted_from": onto.version}}
 
 
 def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
@@ -213,7 +224,8 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
             "attrs": {"bind_to": blk, "acts_on": ["feed"], "trigger": trig, "message": msg,
                       "observed": {"feed_step": fs, "cot_drop_max": r["cot_drop_max"], "fg_margin_min": r["fg_margin_min"],
                                    "result": r["result"]},
-                      "evidence": [{"batch": r["batch"], "rounds": [r["no"]]}], "extracted_from": onto.version}})
+                      "evidence": [{"batch": r["batch"], "rounds": [r["no"]]}], "sources": _sources(onto, cfg, blk),
+                      "extracted_from": onto.version}})
     return save_drafts(con, items)
 
 

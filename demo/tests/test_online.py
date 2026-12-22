@@ -109,7 +109,7 @@ def test_permit_gates_prep(db):
 
 
 def test_s2_low_hv_predicts_cot_violation_with_alternative(db):
-    nav = run(NavSession("S2", db_path=db, autopilot=True, persist=False), until=lambda n: n.stage == "17")
+    nav = run(NavSession("S2", db_path=db, autopilot=True, persist=False), until=lambda n: str(n.stage) == "17")   # 块 A 内
     viol = [s for s in nav.suggestions if s.get("violations")]
     assert viol
     v = viol[0]["violations"][0]
@@ -129,13 +129,14 @@ def test_s4_low_header_predicts_pressure_red_and_two_steps(db):
     feeds = [a for a in alt["actions"] if a["symbol"] == "FEED_UP" and a["hearth"] == "A"]
     assert len(feeds) == 2 and feeds[1]["t_s"] - feeds[0]["t_s"] == online_config()["suggestion"]["two_step_gap_s"]
     assert not nav.sim.trips
+    assert not [v for s in nav.suggestions for v in s.get("violations") or [] if v["kind"] == "cot_high"]   # 提量轮带 COT 漂移修正
     assert nav.result == "completed"            # 小步没打破稳态时，轮也能按“末次动作后稳态保持”结束
 
 
 def test_step18_inferred_without_field_confirm(db):
     nav = NavSession("S1", db_path=db, autopilot=False, persist=False)
     nav.set_autopilot(True, confirm_field=False)
-    run(nav, until=lambda n: n.stage == "B")
+    run(nav, until=lambda n: str(n.stage) == "B")
     assert any(e["kind"] == "inferred" and e["stage"] == "18" for e in nav.events)
     assert not any(e["kind"] == "field_confirm" for e in nav.events)
 

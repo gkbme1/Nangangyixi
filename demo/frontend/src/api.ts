@@ -76,7 +76,7 @@ export type Alarm = { id: number; ts_on: string; ts_off: string | null; tag: str
 export type RoundFeat = {
   batch: string; round: string; block: string; no: number; segment_id: number; start_ts: string; end_ts: string
   skeleton: string[]; skeleton_text: string; feed_step: number; fuel_delta: number; fuel_ratio: number | null
-  fuel_delay_s: number | null; wait_min: number; settle_min: number; cot_drop_max: number | null
+  fuel_delay_s: number | null; wait_min: number | null; settle_min: number; cot_drop_max: number | null
   fg_margin_min: number | null; hv: number; hv_level: string; result: string; label: string | null; n_ops: number
 }
 
