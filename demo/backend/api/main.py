@@ -139,7 +139,7 @@ def version_diff(a: str | None = None, b: str = Query(...)):
 
 from . import offline as _offline  # noqa: E402
 
-_offline.ctx.update(con=lambda: con(), onto=lambda v: onto(v))
+_offline.ctx.update(con=lambda: con(), onto=lambda v: onto(v), db_path=lambda: DB_PATH)
 app.include_router(_offline.router)
 
 

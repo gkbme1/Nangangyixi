@@ -1,0 +1,304 @@
+"""Experience extraction (开发说明 §8.5): “先比骨架、再看参数”.
+
+Rounds of every loop block are grouped by heating-value level and action
+skeleton; each class with enough support becomes an Experience (the most
+common one “recommended”, others “alternative”), parameters taken from the
+best half of its rounds. Rounds from abnormal / tripped batches or labelled
+over/under are kept out of the statistics and turned into RiskPatterns.
+
+Results are stored as ontology objects in version ``working`` with status
+``draft``; confirmed ones are published with the next ontology version.
+
+    python -m backend.offline.experience extract
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sqlite3
+from collections import defaultdict
+
+import numpy as np
+
+from ..ontology import versions as V
+from ..ontology.model import Ontology
+from . import data as D
+
+HV_CODE = {"低": "L", "正常": "N", "高": "H"}
+
+
+def _stats(vals: list[float]) -> dict | None:
+    v = [x for x in vals if x is not None and not (isinstance(x, float) and math.isnan(x))]
+    if not v:
+        return None
+    a = np.array(v, dtype=float)
+    r = lambda x: round(float(x), 2)
+    return {"median": r(np.median(a)), "p25": r(np.percentile(a, 25)), "p75": r(np.percentile(a, 75)), "n": len(v)}
+
+
+def _core(skel: list[str], optional: set[str]) -> tuple[str, ...]:
+    out: list[str] = []
+    for s in skel:
+        if s in optional:
+            continue
+        if not out or out[-1] != s:
+            out.append(s)
+    return tuple(out)
+
+
+def all_rounds(con: sqlite3.Connection, onto: Ontology) -> list[dict]:
+    rows = []
+    for b in con.execute("SELECT id FROM batch ORDER BY start_ts"):
+        rows.extend(D.round_features(con, b["id"], onto))
+    return rows
+
+
+def _loop_kinds(onto: Ontology, skeleton: list[str]) -> list[str]:
+    kinds = []
+    for s in skeleton:
+        for r in onto.meta.get("symbols", []):
+            if r["symbol"] == s and r["loop_kind"] not in kinds:
+                kinds.append(r["loop_kind"])
+    return kinds
+
+
+def _fmt(st: dict | None, nd=1) -> str:
+    return "—" if not st else f"{st['median']:.{nd}f}"
+
+
+def _iqr(st: dict | None, nd=1) -> str:
+    return "—" if not st else f"{st['p25']:.{nd}f}～{st['p75']:.{nd}f}"
+
+
+def _bad_rounds(con: sqlite3.Connection, rounds: list[dict], skip_labels: set[str]) -> list[tuple[dict, dict]]:
+    """问题轮：标为过量/不足的轮；异常批次中 COT 最低点所在的一轮；停车批次中停车所在（最后）一轮。"""
+    out = []
+    by_batch: dict[str, list[dict]] = defaultdict(list)
+    for r in rounds:
+        by_batch[r["batch"]].append(r)
+        if r["label"] in skip_labels:
+            out.append((r, {"kind": "label"}))
+    for bid, rs in by_batch.items():
+        res = rs[0]["result"]
+        if res == "normal" or any(r["label"] in skip_labels for r in rs):
+            continue
+        b = dict(con.execute("SELECT * FROM batch WHERE id=?", (bid,)).fetchone())
+        if res == "trip":
+            trip = con.execute("SELECT * FROM trip_event WHERE batch_id=? AND first_out=1", (bid,)).fetchone()
+            out.append((max(rs, key=lambda r: r["start_ts"]), {"kind": "trip", "trip": dict(trip) if trip else {}, "batch": b}))
+        else:
+            out.append((min(rs, key=lambda r: r["cot_min"] if r["cot_min"] is not None else 1e9),
+                        {"kind": "abnormal", "batch": b}))         # COT 最低点所在的一轮
+    return out
+
+
+def _experience(onto, cfg, blk, hv, code, ci, role, core, rs, cond, pooled, others, optional, say) -> dict:
+    tpl = cfg["templates"]
+    nb = len({r["batch"] for r in rs})
+    ranked = sorted(rs, key=lambda r: tuple((r[k] if r[k] is not None else 1e9) for k in cfg["rank_by"]))
+    top = ranked[:max(min(3, len(rs)), math.ceil(len(rs) * cfg["top_frac"]))]
+    no_feed = all(abs(r.get("feed_step") or 0) < 1e-6 for r in top)          # 本循环块不提量（如 D）
+    params = {}
+    for p, unit in cfg["params"].items():
+        if no_feed and p in ("feed_step", "fuel_ratio", "fuel_delay_s"):
+            continue
+        if not no_feed and p == "fuel_delta":
+            continue
+        st = _stats([r.get(p) for r in top])
+        if st:
+            params[p] = {**st, "unit": unit}
+    share = {o: sum(o in r["skeleton"] for r in rs) / len(rs) for o in sorted(optional)}
+    skeleton = list(core) + [o for o, v in share.items() if v >= cfg["optional_share"]]
+    effect = {"cot_drop_max": _stats([r["cot_drop_max"] for r in rs])["median"],
+              "settle_min": _stats([r["settle_min"] for r in rs])["median"],
+              "fg_margin_min": (_stats([r["fg_margin_min"] for r in rs]) or {}).get("median"),
+              "rounds": len(rs), "batches": nb}
+    ev: dict[str, list[int]] = defaultdict(list)
+    for r in sorted(rs, key=lambda r: (r["batch"], r["no"])):
+        ev[r["batch"]].append(r["no"])
+    fd = params.get("fuel_delay_s")
+    alts = "".join(tpl["alternatives_note"].format(k=len({r["batch"] for r in c[1]}), skeleton=say(c[0])) for c in others)
+    vals = dict(block=blk, hv=hv, skeleton=say(skeleton), n_batches=nb, n_rounds=len(rs), alternatives=alts,
+                pooled=(cfg["pooled_all_note"] if hv == "不分" else cfg["pooled_note"].format(hv=hv)) if pooled else "",
+                feed_step=_fmt(params.get("feed_step")), feed_step_iqr=_iqr(params.get("feed_step")),
+                fuel_ratio=_fmt(params.get("fuel_ratio")), fuel_delay_s=_fmt(fd, 0),
+                fuel_lead_s=f"{-fd['median']:.0f}" if fd else "—",
+                fuel_delta=_fmt(params.get("fuel_delta")), fuel_delta_iqr=_iqr(params.get("fuel_delta")),
+                wait_min=_fmt(params.get("wait_min")), settle_min=f"{effect['settle_min']:.1f}")
+    if no_feed:
+        t = tpl["recommended_heat_only"]
+    elif fd and fd["median"] < 0:
+        t = tpl["alternative"]                      # 先提燃料：文本按“先于提量”描述
+    else:
+        t = tpl["recommended"]
+    text = "".join(line.strip() for line in t.format(**vals).splitlines())
+    if role == "alternative":
+        text = text.replace("推荐做法", "另一种做法")
+    return {
+        "id": f"EXP-{blk}-{code}-{ci + 1}", "type": "Experience", "name": f"{blk} 热值{hv}：{say(skeleton)}",
+        "attrs": {"bind_to": blk, "role": role, "acts_on": _loop_kinds(onto, skeleton), "conditions": cond,
+                  "hv_level": hv, "pooled": pooled, "skeleton": skeleton, "params": params, "effect": effect,
+                  "evidence": [{"batch": b, "rounds": n} for b, n in ev.items()],
+                  "text": text, "extracted_from": onto.version}}
+
+
+def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
+    cfg = D.offline_config()["extract"]
+    onto = onto or V.load_version(con)
+    rounds = all_rounds(con, onto)
+    optional = set(cfg["optional_symbols"])
+    skip_labels = set(cfg["exclude_round_labels"])
+    sym_text = cfg["symbol_text"]
+    tpl = cfg["templates"]
+    say = lambda sk: "→".join(sym_text.get(s, s) for s in sk)
+    good = [r for r in rounds if r["result"] == "normal" and r["label"] not in skip_labels and _core(r["skeleton"], optional)]
+
+    items: list[dict] = []
+    HV_ALL = ["低", "正常", "高"]
+    # 1) 骨架聚类：同一循环块内骨架完全相同为一类（不分热值）
+    classes: dict[tuple, list[dict]] = defaultdict(list)
+    for r in good:
+        classes[(r["block"], _core(r["skeleton"], optional))].append(r)
+    nbat = lambda rs: len({r["batch"] for r in rs})
+    ok = lambda rs: nbat(rs) >= cfg["min_batches"] and len(rs) >= cfg["min_rounds"]
+    blocks = sorted({b for b, _ in classes})
+    for blk in blocks:
+        cls = sorted([(core, rs) for (b, core), rs in classes.items() if b == blk and ok(rs)],
+                     key=lambda c: (-nbat(c[1]), -len(c[1])))
+        ob = onto.get(f"SFC:{blk}")
+        rng = (ob.attrs.get("range") if ob else None) or {}
+        load_cond = f" and {rng.get('load_min', 0)} <= load_pct < {rng['load_max']}" if rng.get("load_max") else ""
+        for ci, (core, rs) in enumerate(cls):
+            role = "recommended" if ci == 0 else "alternative"
+            # 2) 参数按热值分层：样本够的层单独成经验；其余热值合并统计
+            layers = [(hv, [r for r in rs if r["hv_level"] == hv]) for hv in HV_ALL]
+            layers = [(hv, lr) for hv, lr in layers if lr and ok(lr)]
+            rest = [hv for hv in HV_ALL if hv not in {h for h, _ in layers}]
+            groups = [(hv, HV_CODE[hv], f"hv_level == '{hv}'", lr, False) for hv, lr in layers]
+            if rest == HV_ALL:
+                groups.append(("不分", "P", "", rs, True))             # 各热值都不够：不分热值
+            elif rest:
+                cond = " or ".join(f"hv_level == '{h}'" for h in rest)
+                groups.append(("/".join(rest), "P", f"({cond})" if len(rest) > 1 else cond, rs, True))
+            for hv, code, cond, grs, pooled in groups:
+                full = (cond + load_cond) if cond else load_cond.removeprefix(" and ")
+                items.append(_experience(onto, cfg, blk, hv, code, ci, role, core, grs, full, pooled,
+                                         cls[1:] if role == "recommended" else [], optional, say))
+    # ---- 风险经验
+    limits: dict[str, float] = {}
+    for r in good:
+        if r["feed_up"]:
+            limits[r["block"]] = max(limits.get(r["block"], 0.0), r["feed_up"])
+    n_risk: dict[str, int] = defaultdict(int)
+    for r, info in _bad_rounds(con, rounds, skip_labels):
+        blk, fs = r["block"], r["feed_up"]
+        lim = limits.get(blk)
+        if lim is None or fs is None or fs <= lim:
+            continue                                         # 问题不是提量过大引起的，不生成提量类风险
+        thr = round(math.floor(lim * 10) / 10 + 0.05, 2) if lim else lim
+        trig = f"proposed.feed_step > {thr:g}"
+        if r["hv_level"] != "正常":
+            trig = f"hv_level == '{r['hv_level']}' and " + trig
+        if info["kind"] == "trip":
+            t = info["trip"]
+            msg = tpl["risk_trip"].format(feed_step=f"{fs:.1f}", limit=f"{lim:.1f}", cause=t.get("name", "联锁"),
+                                          scope={"full": "全炉", "partial": "部分"}.get(t.get("kind"), ""))
+        else:
+            st = json.loads((info.get("batch") or {}).get("stats_json") or "{}")
+            msg = tpl["risk_abnormal"].format(feed_step=f"{fs:.1f}", limit=f"{lim:.1f}", cot_min=st.get("cot_min", "—"))
+        n_risk[blk] += 1
+        items.append({
+            "id": f"RISK-{blk}-{n_risk[blk]:03d}", "type": "RiskPattern", "name": f"{blk} 单轮提量过大",
+            "attrs": {"bind_to": blk, "acts_on": ["feed"], "trigger": trig, "message": msg,
+                      "observed": {"feed_step": fs, "cot_drop_max": r["cot_drop_max"], "fg_margin_min": r["fg_margin_min"],
+                                   "result": r["result"]},
+                      "evidence": [{"batch": r["batch"], "rounds": [r["no"]]}], "extracted_from": onto.version}})
+    return save_drafts(con, items)
+
+
+# ------------------------------------------------------------------ storage
+def _row(con, oid):
+    return con.execute("SELECT * FROM onto_object WHERE id=? AND version=?", (oid, V.WORKING)).fetchone()
+
+
+def save_drafts(con: sqlite3.Connection, items: list[dict]) -> dict:
+    """新提取结果替换旧草稿；已确认 / 已发布 / 驳回的同编号条目保留不动。"""
+    con.execute("DELETE FROM onto_object WHERE version=? AND status='draft'", (V.WORKING,))
+    created, kept = [], []
+    for it in items:
+        if _row(con, it["id"]):
+            kept.append(it["id"])
+            continue
+        con.execute("INSERT INTO onto_object (id, version, type, data_json, status) VALUES (?,?,?,?,'draft')",
+                    (it["id"], V.WORKING, it["type"], json.dumps(it, ensure_ascii=False)))
+        created.append(it["id"])
+    con.commit()
+    return {"created": created, "kept": kept}
+
+
+def list_items(con: sqlite3.Connection) -> list[dict]:
+    out = []
+    for r in con.execute("SELECT data_json, status FROM onto_object WHERE version=? ORDER BY type, id", (V.WORKING,)):
+        d = json.loads(r["data_json"])
+        d["status"] = r["status"]
+        out.append(d)
+    return out
+
+
+EDITABLE = {"params", "text", "conditions", "trigger", "message", "skeleton", "name"}
+STATUSES = {"draft", "confirmed", "rejected"}
+
+
+def update(con: sqlite3.Connection, oid: str, changes: dict) -> dict:
+    r = _row(con, oid)
+    if not r:
+        raise KeyError(oid)
+    if r["status"] == "published":
+        raise ValueError("已发布的经验不能直接修改：请先驳回，再重新提取或新建")
+    d = json.loads(r["data_json"])
+    bad = set(changes) - EDITABLE
+    if bad:
+        raise ValueError(f"不可编辑的字段 {sorted(bad)}")
+    for k, v in changes.items():
+        if k == "name":
+            d["name"] = v
+        else:
+            d["attrs"][k] = v
+    d["attrs"]["edited"] = True
+    con.execute("UPDATE onto_object SET data_json=? WHERE id=? AND version=?", (json.dumps(d, ensure_ascii=False), oid, V.WORKING))
+    con.commit()
+    return d
+
+
+def set_status(con: sqlite3.Connection, oid: str, status: str, user: str = "工艺工程师") -> None:
+    if status not in STATUSES:
+        raise ValueError(f"状态只能是 {sorted(STATUSES)}（发布请用“回放验证并发布”）")
+    r = _row(con, oid)
+    if not r:
+        raise KeyError(oid)
+    if r["status"] == "published" and status != "rejected":
+        raise ValueError("已发布的经验只能驳回（下一版本不再携带）")
+    d = json.loads(r["data_json"])
+    d["attrs"]["confirmed_by" if status == "confirmed" else "status_by"] = user
+    con.execute("UPDATE onto_object SET status=?, data_json=? WHERE id=? AND version=?",
+                (status, json.dumps(d, ensure_ascii=False), oid, V.WORKING))
+    con.commit()
+
+
+def main(argv=None):
+    from ..store import db as store
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["extract", "list"])
+    ap.add_argument("--db")
+    a = ap.parse_args(argv)
+    con = store.connect(a.db)
+    if a.cmd == "extract":
+        print(extract(con))
+    for it in list_items(con):
+        at = it["attrs"]
+        print(f"[{it['status']:9s}] {it['id']:14s} {at.get('text') or at.get('message')}")
+
+
+if __name__ == "__main__":
+    main()

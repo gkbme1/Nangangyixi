@@ -241,6 +241,10 @@ class Engine:
     def _ev_Attribute(self, n, ctx):
         base = self._ev(n.value, ctx)
         attr = n.attr
+        if isinstance(base, dict):                 # 上下文记录（如 proposed.feed_step），只读字典
+            if attr not in base:
+                raise ExprError(f"上下文中没有 {attr}")
+            return base[attr]
         if not isinstance(base, Nav):
             raise ExprError(f"不能对 {type(base).__name__} 取属性 {attr}")
         o = self.o

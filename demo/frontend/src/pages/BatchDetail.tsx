@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { offline, type Alarm, type LogRow, type Segment, type Trend } from '../api'
 import { EChart } from '../components/EChart'
 import { bandColor, fmtTime, GRID, HEARTH_COLOR, RESULT_LABEL, TEXT2 } from '../lib/viz'
@@ -27,6 +27,7 @@ export default function BatchDetailPage() {
   const [editing, setEditing] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+  const selKey = useRef<string | null>(null)
 
   const reload = useCallback(() => offline.batch(id).then((d) => {
     setInfo(d)
@@ -36,8 +37,15 @@ export default function BatchDetailPage() {
 
   const segs = info?.segments ?? []
   const sel = segs.find((s) => s.id === selId) ?? null
+  // ?seg=A#3：从经验证据跳转过来时直接定位到该轮
+  const [sp] = useSearchParams()
+  useEffect(() => {
+    const code = sp.get('seg')
+    if (!code || selId !== null) return
+    const s = segs.find((x) => x.code === code)
+    if (s) { setSelId(s.id); selKey.current = `${s.kind}:${s.code}` }
+  }, [segs]) // eslint-disable-line react-hooks/exhaustive-deps
   // 选中段被人工修正后 id 会变：按 (kind, code) 找回
-  const selKey = useRef<string | null>(null)
   useEffect(() => {
     if (selKey.current && !sel) {
       const s = segs.find((x) => `${x.kind}:${x.code}` === selKey.current)

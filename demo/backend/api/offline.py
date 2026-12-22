@@ -326,3 +326,83 @@ def compare(block: str, batches: str):
                                          sorted(skel.items(), key=lambda kv: -len(kv[1]))]})
     finally:
         con.close()
+
+
+# --------------------------------------------------------------- experiences
+from ..offline import experience as X          # noqa: E402
+from ..offline import validate as VAL          # noqa: E402
+from ..ontology import versions as _V          # noqa: E402
+
+_last_report: dict = {}
+
+
+@router.get("/experiences")
+def experiences():
+    con = _con()
+    try:
+        return {"items": X.list_items(con), "current_version": _V.current_version(con),
+                "last_report": _last_report.get("report")}
+    finally:
+        con.close()
+
+
+@router.post("/experiences/extract")
+def extract_experiences():
+    con = _con()
+    try:
+        return X.extract(con, _onto())
+    finally:
+        con.close()
+
+
+@router.put("/experiences/{oid}")
+def edit_experience(oid: str, changes: dict):
+    con = _con()
+    try:
+        return X.update(con, oid, changes)
+    except KeyError:
+        raise HTTPException(404, f"无此经验 {oid}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        con.close()
+
+
+class StatusIn(BaseModel):
+    status: str
+
+
+@router.post("/experiences/{oid}/status")
+def experience_status(oid: str, s: StatusIn):
+    con = _con()
+    try:
+        X.set_status(con, oid, s.status)
+        return {"ok": True}
+    except KeyError:
+        raise HTTPException(404, f"无此经验 {oid}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        con.close()
+
+
+@router.post("/experiences/validate")
+def validate_experiences():
+    con = _con()
+    try:
+        rep = VAL.validate(con, ctx["db_path"]())
+        _last_report["report"] = rep
+        return rep
+    finally:
+        con.close()
+
+
+@router.post("/experiences/publish")
+def publish_experiences():
+    con = _con()
+    try:
+        rep = VAL.publish(con, ctx["db_path"]())
+        _last_report["report"] = rep
+        return rep
+    finally:
+        con.close()

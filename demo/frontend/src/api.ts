@@ -105,3 +105,34 @@ export const offline = {
       rounds: RoundFeat[]; skeletons: { skeleton: string; count: number; rounds: string[] }[] }>(
       `/api/compare?block=${block}&batches=${batches.join(',')}`),
 }
+
+// -------------------------------------------------------------- experiences
+export type Stat = { median: number; p25: number; p75: number; n?: number; unit?: string }
+export type ExpItem = {
+  id: string; type: 'Experience' | 'RiskPattern'; name: string; status: string
+  attrs: {
+    bind_to: string; role?: string; acts_on?: string[]; conditions?: string; hv_level?: string; pooled?: boolean
+    skeleton?: string[]; params?: Record<string, Stat>; effect?: Record<string, number | null>
+    evidence: { batch: string; rounds: number[] }[]; text?: string; trigger?: string; message?: string
+    observed?: Record<string, any>; extracted_from?: string; edited?: boolean; confirmed_by?: string
+  }
+}
+export type BlockAdvice = { param: string; candidate: Stat & { mae: number } | null; current: Stat & { mae: number } | null
+  sources_candidate: Record<string, number>; sources_current: Record<string, number> }
+export type Report = {
+  ts: string; base_version: string | null; to_publish: string[]; to_withdraw: string[]; experiences_in_candidate: string[]
+  boundary: { mean_dev_s: number; limit_s: number; rounds_match: boolean
+    batches: { batch: string; mean_dev_s: number; max_dev_s: number; worst: string; manual: number; changed_vs_stored: number; aborted: boolean
+      rounds_rec: number; rounds_truth: number }[] }
+  advice: { blocks: Record<string, BlockAdvice>; risk_hits: { batch: string; round: string; kind: string; feed_up: number; hit: string[] }[] }
+  elapsed_s: number; passed: boolean; can_publish: boolean; published?: string | null; reason?: string
+}
+
+export const exp = {
+  list: () => get<{ items: ExpItem[]; current_version: string | null; last_report: Report | null }>('/api/experiences'),
+  extract: () => send<{ created: string[]; kept: string[] }>('POST', '/api/experiences/extract'),
+  edit: (id: string, changes: Record<string, any>) => send<ExpItem>('PUT', `/api/experiences/${id}`, changes),
+  status: (id: string, status: string) => send('POST', `/api/experiences/${id}/status`, { status }),
+  validate: () => send<Report>('POST', '/api/experiences/validate'),
+  publish: () => send<Report>('POST', '/api/experiences/publish'),
+}

@@ -17,11 +17,18 @@ from ..ontology.model import Ontology
 from ..store.timeseries import read_wide
 
 UI_CFG = Path(__file__).resolve().parents[2] / "config" / "ui.yaml"
+OFFLINE_CFG = UI_CFG.parent / "offline.yaml"
 
 
 @lru_cache(maxsize=1)
 def ui_config() -> dict:
     with open(UI_CFG, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+@lru_cache(maxsize=1)
+def offline_config() -> dict:
+    with open(OFFLINE_CFG, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -141,9 +148,11 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
     ops["hearth"] = [_hearth_of_loop(onto, l) for l in ops["loop_ref"]]
     res = Resolver(onto)
     if wide is None:
-        tags = sorted({k for e in ("h.cot_avg", "h.fg_p", "h.feed_p") for ks in res.per_hearth(e).values() for k in ks})
+        tags = sorted({k for e in ("h.cot_avg", "h.fg_p", "h.feed_p", "h.feed_pv") for ks in res.per_hearth(e).values() for k in ks})
         wide = read_wide(batch_id, tags, ts_dir=ts_dir)
     cot = series_for(res, wide, "h.cot_avg")
+    feed_cols = [k for ks in res.per_hearth("h.feed_pv").values() for k in ks]
+    load = wide[feed_cols].sum(axis=1) / res.eng.eval("furnace.design_feed") * 100 if set(feed_cols) <= set(wide) else None
     fg = series_for(res, wide, "h.fg_p_vote")
     fg_tags = {k for ks in res.per_hearth("h.fg_p").values() for k in ks}
     lim_fg = constraint_limit(onto, fg_tags)
@@ -154,7 +163,8 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
     for i, r in enumerate(rounds):
         st, en = pd.Timestamp(r["start_ts"]), pd.Timestamp(r["end_ts"])
         o = ops[(ops["ts"] >= st) & (ops["ts"] <= en) & ops["symbol"].notna()]
-        o = o[[anns.get(x) != "irrelevant" for x in o["id"]]]
+        skip = set(offline_config()["extract"]["exclude_log_labels"])
+        o = o[[anns.get(x) not in skip for x in o["id"]]]
         syms = []
         for s in o["symbol"]:
             if not syms or syms[-1] != s:
@@ -169,6 +179,7 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
             return float(np.mean(vals)) if vals else 0.0
 
         feed = net("FEED_UP", "FEED_DOWN")
+        feed_up = net("FEED_UP", "__")                    # 只计提量（返工减量不抵消）
         fuel = net("FUEL_UP", "FUEL_DOWN") + net("COT_UP", "__")
         t_feed = o.loc[o["symbol"] == "FEED_UP", "ts"].min()
         t_fuel = o.loc[o["symbol"].isin(["FUEL_UP", "COT_UP"]), "ts"].min()
@@ -182,12 +193,15 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
             "batch": batch_id, "round": r["code"], "block": r["parent"], "no": int(r["code"].split("#")[1]),
             "segment_id": r["id"], "start_ts": str(st), "end_ts": str(en),
             "skeleton": syms, "skeleton_text": "→".join(syms),
-            "feed_step": round(feed, 2), "fuel_delta": round(fuel, 2),
+            "feed_step": round(feed, 2), "feed_up": round(feed_up, 2), "fuel_delta": round(fuel, 2),
             "fuel_ratio": round(fuel / feed, 2) if feed > 0.1 else None,
-            "fuel_delay_s": delay, "wait_min": round(max(0.0, (wait_end - en).total_seconds()) / 60, 2),
+            "fuel_delay_s": delay,
+            "wait_min": round(max(0.0, (wait_end - en).total_seconds()) / 60, 2) if nxt else None,   # 块内最后一轮无“下一轮”
             "settle_min": round((en - st).total_seconds() / 60, 2),
             "cot_drop_max": round(max(drops), 1) if drops else None,
+            "cot_min": round(float(min(cot[h].loc[win].min() for h in cot)), 1) if cot else None,
             "fg_margin_min": round(float(min(fg[h].loc[win].min() for h in fg)) - lim_fg, 1) if fg else None,
+            "load_start": round(float(load.loc[:st].iloc[-1]), 1) if load is not None else None,
             "hv": b["hv"], "hv_level": b["hv_level"], "result": b["result"], "label": r.get("label"),
             "n_ops": int(len(o)),
         })

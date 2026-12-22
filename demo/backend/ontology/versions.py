@@ -89,26 +89,33 @@ def working_items(con: sqlite3.Connection) -> list[Obj]:
     return out
 
 
+def build_candidate(con: sqlite3.Connection, onto: Ontology | None = None) -> Ontology:
+    """待发布版本 = 当前定义文件 + 上一版本已发布的经验 + 已确认的经验（§6.7）。"""
+    onto = onto or load_definitions()
+    prev = current_version(con)
+    if prev:
+        # 沿用上一版本中已发布的经验（被驳回的除外）
+        rejected = {w.id for w in working_items(con) if w.status == "rejected"}
+        for r in con.execute("SELECT data_json, status FROM onto_object WHERE version=? AND status='published'", (prev,)):
+            d = json.loads(r["data_json"])
+            if d["id"] not in onto.objects and d["id"] not in rejected:
+                _add_experience(onto, d, "published")
+    for w in working_items(con):
+        if w.status == "confirmed":
+            d = w.to_dict()
+            onto.objects.pop(w.id, None)
+            if w.id in onto.g:
+                onto.g.remove_node(w.id)
+            _add_experience(onto, d, "published")
+    return onto
+
+
 def publish(con: sqlite3.Connection, onto: Ontology | None = None, note: str = "",
             include_working: bool = True) -> tuple[str, bool]:
     """Publish definitions (+ confirmed experiences) as a new version if anything changed.
     Returns (version, created)."""
-    onto = onto or load_definitions()
+    onto = build_candidate(con, onto) if include_working else (onto or load_definitions())
     prev = current_version(con)
-    if include_working and prev:
-        # 沿用上一版本中已发布的经验
-        for r in con.execute("SELECT data_json, status FROM onto_object WHERE version=? AND status='published'", (prev,)):
-            d = json.loads(r["data_json"])
-            if d["id"] not in onto.objects:
-                _add_experience(onto, d, "published")
-    if include_working:
-        for w in working_items(con):
-            if w.status == "confirmed":
-                d = w.to_dict()
-                onto.objects.pop(w.id, None)
-                if w.id in onto.g:
-                    onto.g.remove_node(w.id)
-                _add_experience(onto, d, "published")
     fp = fingerprint(onto)
     if prev:
         prev_fp = con.execute("SELECT data_json FROM onto_object WHERE version=? AND id='__meta__'", (prev,)).fetchone()

@@ -1,0 +1,201 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { exp, type ExpItem, type Report, type Stat } from '../api'
+
+const STATUS: Record<string, string> = { draft: '草稿', confirmed: '已确认', published: '已发布', rejected: '驳回', withdrawn: '已撤回' }
+const PARAM: Record<string, string> = { feed_step: '每轮提量', fuel_ratio: '燃料跟进比例', fuel_delay_s: '燃料跟进延时', fuel_delta: 'QIC 调整量', wait_min: '轮后等待' }
+const EFFECT: Record<string, string> = { cot_drop_max: 'COT 最大跌幅 ℃', settle_min: '回稳 min', fg_margin_min: '燃料气压力余量 kPa', rounds: '轮数', batches: '批次数' }
+
+/** 经验库（§8.5 第 7 条、§10）：提取 → 编辑 / 确认 / 驳回 → 回放验证并发布。 */
+export default function ExperiencesPage() {
+  const [items, setItems] = useState<ExpItem[]>([])
+  const [ver, setVer] = useState<string | null>(null)
+  const [report, setReport] = useState<Report | null>(null)
+  const [tab, setTab] = useState('all')
+  const [selId, setSelId] = useState<string | null>(null)
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+
+  const load = () => exp.list().then((d) => { setItems(d.items); setVer(d.current_version); if (d.last_report) setReport(d.last_report) })
+    .catch((e) => setErr(String(e)))
+  useEffect(() => { load() }, [])
+
+  const run = async (label: string, f: () => Promise<any>, after?: (r: any) => string) => {
+    setBusy(label); setErr(''); setMsg('')
+    try { const r = await f(); if (after) setMsg(after(r)); await load() } catch (e) { setErr(String(e)) } finally { setBusy('') }
+  }
+
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: items.length }
+    items.forEach((i) => { c[i.status] = (c[i.status] ?? 0) + 1 })
+    return c
+  }, [items])
+  const shown = items.filter((i) => tab === 'all' || i.status === tab)
+  const blocks = [...new Set(shown.map((i) => i.attrs.bind_to))].sort()
+  const sel = items.find((i) => i.id === selId) ?? null
+  const nConfirmed = counts.confirmed ?? 0
+
+  return (
+    <div className="page">
+      <div className="toolbar">
+        <h2>经验库</h2>
+        <span className="muted">当前发布版本 <b>{ver ?? '—'}</b></span>
+        <span className="spacer" />
+        <button className="btn" disabled={!!busy} onClick={() => run('提取中…', exp.extract,
+          (r) => `提取完成：新草稿 ${r.created.length} 条${r.kept.length ? `，保留已处理的 ${r.kept.length} 条` : ''}`)}>一键提取</button>
+        <button className="btn" disabled={!!busy} onClick={() => run('回放验证中（全部批次重新识别，约 20–30 s）…', async () => setReport(await exp.validate()))}>回放验证</button>
+        <button className="btn primary" disabled={!!busy || nConfirmed === 0} title={nConfirmed ? '' : '先确认至少一条经验'}
+          onClick={() => run('回放验证并发布中…', async () => { const r = await exp.publish(); setReport(r); return r },
+            (r) => (r.published ? `已发布新本体版本 ${r.published}` : `未发布：${r.reason}`))}>回放验证并发布</button>
+      </div>
+      {busy && <p className="muted">{busy}</p>}
+      {msg && <p className="ok">{msg}</p>}
+      {err && <p className="error">{err}</p>}
+
+      <div className="tabs">
+        {['all', 'draft', 'confirmed', 'published', 'rejected'].map((t) => (
+          <button key={t} className={`chip ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>
+            {t === 'all' ? '全部' : STATUS[t]} <small className="muted">{counts[t] ?? 0}</small></button>))}
+      </div>
+
+      <div className="exp-main">
+        <div className="panel exp-list">
+          {!items.length && <p className="muted">还没有经验。先在批次页面识别、标注，然后点“一键提取”。</p>}
+          {blocks.map((b) => (
+            <div key={b}>
+              <div className="section-title">循环块 {b}</div>
+              {shown.filter((i) => i.attrs.bind_to === b).map((i) => (
+                <div key={i.id} className={`exp-card ${selId === i.id ? 'on' : ''} ${i.type === 'RiskPattern' ? 'risk' : ''}`} onClick={() => setSelId(i.id)}>
+                  <div className="exp-head">
+                    <b>{i.id}</b>
+                    <span className={`st st-${i.status}`}>{STATUS[i.status] ?? i.status}</span>
+                    {i.type === 'RiskPattern' ? <span className="tag">风险经验</span> :
+                      <span className="tag">{i.attrs.role === 'recommended' ? '推荐做法' : '另一种做法'}</span>}
+                    {i.attrs.hv_level && <span className="muted">热值 {i.attrs.hv_level}</span>}
+                    {i.attrs.edited && <span className="muted">已编辑</span>}
+                  </div>
+                  <div className="exp-text">{i.attrs.text ?? i.attrs.message}</div>
+                </div>))}
+            </div>))}
+        </div>
+        <div className="panel exp-detail">
+          {sel ? <Detail key={sel.id + sel.status} item={sel} onChanged={load} setErr={setErr} /> : <p className="muted">选择左侧一条经验查看详情</p>}
+        </div>
+      </div>
+      {report && <ReportView r={report} />}
+    </div>
+  )
+}
+
+function Detail({ item, onChanged, setErr }: { item: ExpItem; onChanged: () => void; setErr: (s: string) => void }) {
+  const a = item.attrs
+  const [text, setText] = useState(a.text ?? a.message ?? '')
+  const [cond, setCond] = useState(a.conditions ?? a.trigger ?? '')
+  const [params, setParams] = useState<Record<string, Stat>>(a.params ?? {})
+  const editable = item.status === 'draft' || item.status === 'confirmed'
+  const isRisk = item.type === 'RiskPattern'
+  const dirty = text !== (a.text ?? a.message ?? '') || cond !== (a.conditions ?? a.trigger ?? '') || JSON.stringify(params) !== JSON.stringify(a.params ?? {})
+
+  const save = async () => {
+    try {
+      await exp.edit(item.id, isRisk ? { message: text, trigger: cond } : { text, conditions: cond, params })
+      onChanged()
+    } catch (e) { setErr(String(e)) }
+  }
+  const status = async (s: string) => { try { await exp.status(item.id, s); onChanged() } catch (e) { setErr(String(e)) } }
+  const setP = (k: string, f: keyof Stat, v: string) => setParams({ ...params, [k]: { ...params[k], [f]: v === '' ? (null as any) : +v } })
+
+  return (
+    <div>
+      <div className="exp-head">
+        <h3>{item.id}</h3><span className={`st st-${item.status}`}>{STATUS[item.status]}</span>
+        <span className="muted">{item.name} · 提取自本体 {a.extracted_from}{a.confirmed_by && ` · 确认人 ${a.confirmed_by}`}</span>
+      </div>
+      <div className="section">
+        <div className="section-title">{isRisk ? '1 触发条件（代入建议幅度 proposed.*）' : '1 适用条件'}</div>
+        <input className="code-input" value={cond} disabled={!editable} onChange={(e) => setCond(e.target.value)} />
+        {a.pooled && <p className="muted">该热值层样本不足，参数按更大范围统计。</p>}
+      </div>
+      {!isRisk && <div className="section">
+        <div className="section-title">2 做法骨架</div>
+        {(a.skeleton ?? []).map((s, i) => <span key={i}>{i > 0 && <span className="arrow"> → </span>}<span className="tag">{s}</span></span>)}
+        <span className="muted"> 作用回路类型：{(a.acts_on ?? []).join('、')}</span>
+      </div>}
+      {!isRisk && <div className="section">
+        <div className="section-title">3 参数（效果前 50% 的轮次；推荐值取中位数）</div>
+        <table className="grid">
+          <thead><tr><th>参数</th><th className="num">中位数</th><th className="num">P25</th><th className="num">P75</th><th>单位</th><th className="num">样本</th></tr></thead>
+          <tbody>{Object.entries(params).map(([k, s]) => (
+            <tr key={k}><td>{PARAM[k] ?? k}</td>
+              {(['median', 'p25', 'p75'] as const).map((f) => (
+                <td key={f} className="num"><input type="number" step="0.1" value={s[f] ?? ''} disabled={!editable} onChange={(e) => setP(k, f, e.target.value)} /></td>))}
+              <td className="muted">{s.unit}</td><td className="num">{s.n}</td></tr>))}</tbody>
+        </table>
+      </div>}
+      <div className="section">
+        <div className="section-title">{isRisk ? '3 历史观测' : '4 效果'}</div>
+        <table className="attrs"><tbody>{Object.entries(isRisk ? a.observed ?? {} : a.effect ?? {}).map(([k, v]) => (
+          <tr key={k}><td>{EFFECT[k] ?? k}</td><td>{v == null ? '—' : String(v)}</td></tr>))}</tbody></table>
+      </div>
+      <div className="section">
+        <div className="section-title">{isRisk ? '4' : '5'} 证据（点击打开批次并定位到该轮）</div>
+        {a.evidence.map((e) => (
+          <div key={e.batch} className="rel-row"><b>{e.batch}</b>{' '}
+            {e.rounds.map((n) => <Link key={n} className="chip small" to={`/batches/${e.batch}?seg=${a.bind_to}%23${n}`}>第 {n} 轮</Link>)}</div>))}
+      </div>
+      <div className="section">
+        <div className="section-title">文本（模板生成，可修改）</div>
+        <textarea rows={4} value={text} disabled={!editable} onChange={(e) => setText(e.target.value)} />
+      </div>
+      <div className="toolbar">
+        {editable && <button className="btn" disabled={!dirty} onClick={save}>保存修改</button>}
+        {item.status !== 'confirmed' && item.status !== 'published' && <button className="btn primary" disabled={dirty} onClick={() => status('confirmed')}>确认</button>}
+        {item.status === 'confirmed' && <button className="btn" onClick={() => status('draft')}>退回草稿</button>}
+        {item.status !== 'rejected' && <button className="btn" onClick={() => status('rejected')}>{item.status === 'published' ? '驳回（下一版本撤回）' : '驳回'}</button>}
+        {item.status === 'rejected' && <button className="btn" onClick={() => status('draft')}>恢复为草稿</button>}
+        {dirty && <span className="muted">有未保存的修改</span>}
+      </div>
+    </div>
+  )
+}
+
+function ReportView({ r }: { r: Report }) {
+  const fmt = (s: any) => (s ? `${s.mae.toFixed(2)}（${s.p25}～${s.p75}）` : '—')
+  return (
+    <div className="panel">
+      <div className="toolbar">
+        <b>回放验证报告</b>
+        <span className={r.passed ? 'ok' : 'error'}>{r.passed ? '✓ 通过' : '✕ 未通过'}</span>
+        <span className="muted">{r.ts} · 基准版本 {r.base_version ?? '—'} · 用时 {r.elapsed_s} s</span>
+        {r.published && <span className="ok">已发布 {r.published}</span>}
+        {r.published === null && r.reason && <span className="muted">未发布：{r.reason}</span>}
+      </div>
+      <p>待发布：{r.to_publish.join('、') || '—'}{r.to_withdraw.length > 0 && `；撤回：${r.to_withdraw.join('、')}`}</p>
+      <div className="report-grid">
+        <div>
+          <div className="section-title">1 边界：自动识别 vs 人工边界（无则剧本真值）</div>
+          <p>平均偏差 <b>{r.boundary.mean_dev_s} s</b>（限值 {r.boundary.limit_s} s）· 轮数全部一致：{r.boundary.rounds_match ? '是' : '否'}</p>
+          <table className="grid"><thead><tr><th>批次</th><th className="num">平均 s</th><th className="num">最大 s</th><th className="num">轮</th><th className="num">人工边界</th><th className="num">与已存结果不同</th></tr></thead>
+            <tbody>{r.boundary.batches.map((b) => (
+              <tr key={b.batch}><td>{b.batch}{b.aborted && <span className="muted"> 中止</span>}</td><td className="num">{b.mean_dev_s}</td>
+                <td className="num">{b.max_dev_s}</td><td className="num">{b.rounds_rec}/{b.rounds_truth}</td><td className="num">{b.manual}</td>
+                <td className="num">{b.changed_vs_stored}</td></tr>))}</tbody></table>
+        </div>
+        <div>
+          <div className="section-title">2 建议幅度 vs 历史实际（实际 − 建议；MAE 与 P25～P75）</div>
+          <table className="grid"><thead><tr><th>循环块</th><th>参数</th><th className="num">候选版本</th><th className="num">当前版本</th><th>候选版本依据</th></tr></thead>
+            <tbody>{Object.entries(r.advice.blocks).map(([b, x]) => (
+              <tr key={b}><td>{b}</td><td>{PARAM[x.param] ?? x.param}</td><td className="num">{fmt(x.candidate)}</td><td className="num">{fmt(x.current)}</td>
+                <td className="muted">{Object.entries(x.sources_candidate).map(([k, n]) => `${k}×${n}`).join('，') || '无可比'}</td></tr>))}</tbody></table>
+          <div className="section-title" style={{ marginTop: 10 }}>3 风险经验对历史问题轮的命中</div>
+          <table className="grid"><thead><tr><th>问题轮</th><th>类型</th><th className="num">实际提量</th><th>命中</th></tr></thead>
+            <tbody>{r.advice.risk_hits.map((h) => (
+              <tr key={h.batch + h.round}><td><Link to={`/batches/${h.batch}?seg=${h.round.replace('#', '%23')}`}>{h.batch} {h.round}</Link></td>
+                <td>{{ trip: '停车', abnormal: '异常', label: '标注过量/不足' }[h.kind] ?? h.kind}</td><td className="num">{h.feed_up}</td>
+                <td>{h.hit.length ? h.hit.join('、') : <span className="error">未命中</span>}</td></tr>))}</tbody></table>
+        </div>
+      </div>
+    </div>
+  )
+}

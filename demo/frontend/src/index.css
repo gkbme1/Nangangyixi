@@ -107,3 +107,24 @@ table.logs tr.rel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .cmp-charts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .cmp-bottom { display: grid; grid-template-columns: 360px 1fr; gap: 10px; align-items: start; }
 .cmp-bottom > .panel { overflow: auto; max-height: 520px; }
+/* ---- experiences ---- */
+.tabs { display: flex; gap: 6px; }
+.exp-main { display: grid; grid-template-columns: 1fr 520px; gap: 10px; align-items: start; }
+.exp-list { max-height: 640px; overflow: auto; }
+.exp-detail { max-height: 640px; overflow: auto; }
+.exp-detail h3 { margin: 0; font-size: 16px; }
+.exp-card { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 6px; cursor: pointer; }
+.exp-card:hover { border-color: var(--accent); }
+.exp-card.on { border-color: var(--accent); background: var(--accent-soft); }
+.exp-card.risk { border-left: 3px solid #c62828; }
+.exp-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.exp-text { margin-top: 4px; font-size: 13px; line-height: 1.5; }
+.st { font-size: 11px; padding: 0 6px; border-radius: 8px; background: #eef0f3; color: var(--text-2); }
+.st-confirmed { background: #e3f4ec; color: #00794d; }
+.st-published { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.st-rejected, .st-withdrawn { background: #fbe9e9; color: #c62828; }
+.code-input { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; padding: 4px 6px; box-sizing: border-box; }
+.exp-detail textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.exp-detail table.grid input { width: 64px; text-align: right; }
+a.chip { text-decoration: none; display: inline-block; }
+.report-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

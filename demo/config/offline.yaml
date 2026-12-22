@@ -1,0 +1,37 @@
+# 经验提取与回放验证（开发说明 §8.5、§8.6）。阈值都在这里，代码里不写。
+extract:
+  optional_symbols: [DAMPER, DS_ADJ]   # 骨架聚类时视为“伴随动作”，不分出新策略；出现比例 ≥ 50% 时写进骨架末尾
+  optional_share: 0.5
+  min_batches: 2                    # 一类做法至少来自几个批次才生成经验
+  min_rounds: 4
+  top_frac: 0.5                     # 同类中效果前 50% 的轮次参数作为推荐值
+  rank_by: [cot_drop_max, settle_min]   # 效果排序（越小越好）
+  exclude_round_labels: [over, under]
+  exclude_log_labels: [irrelevant, unsure]
+  params:                           # 参数名 → 显示单位
+    feed_step: "t/h/炉膛"
+    fuel_ratio: "%/(t/h)"
+    fuel_delay_s: "s"
+    fuel_delta: "%"
+    wait_min: "min"
+  symbol_text: {FEED_UP: 提量, FEED_DOWN: 减量, FUEL_UP: 燃料跟进, FUEL_DOWN: 减燃料, COT_UP: 提COT, DAMPER: 风门微调, DS_ADJ: 调DS}
+  pooled_all_note: "（各热值样本都不足，参数不分热值统计）"
+  pooled_note: "（热值{hv}的样本不足，参数按全部热值统计）"
+  templates:
+    recommended: |-
+      循环块 {block}（热值{hv}）：推荐做法“{skeleton}”，每轮每炉膛提量 {feed_step} t/h（常见 {feed_step_iqr}），
+      提量后 {fuel_delay_s} s 内 QIC 跟进 {fuel_ratio}%/(t/h)，约 {settle_min} 分钟回稳，稳态后约 {wait_min} 分钟进行下一轮；
+      依据 {n_batches} 个批次 {n_rounds} 轮。{pooled}{alternatives}
+    recommended_heat_only: |-
+      循环块 {block}（热值{hv}）：推荐做法“{skeleton}”，每轮 QIC 调整 {fuel_delta}%（常见 {fuel_delta_iqr}），
+      约 {settle_min} 分钟回稳，稳态后约 {wait_min} 分钟进行下一轮；依据 {n_batches} 个批次 {n_rounds} 轮。{pooled}{alternatives}
+    alternative: |-
+      循环块 {block}（热值{hv}）：另一种做法“{skeleton}”，每轮每炉膛提量 {feed_step} t/h（常见 {feed_step_iqr}），
+      先于提量约 {fuel_lead_s} s 把 QIC 提高 {fuel_ratio}%/(t/h)，约 {settle_min} 分钟回稳；依据 {n_batches} 个批次 {n_rounds} 轮。{pooled}
+    alternatives_note: "另有 {k} 个批次采用“{skeleton}”做法。"
+    risk_trip: "单轮每炉膛提量 {feed_step} t/h（正常做法最多 {limit} t/h）时，历史上触发“{cause}”{scope}停车。"
+    risk_abnormal: "单轮每炉膛提量 {feed_step} t/h（正常做法最多 {limit} t/h）时，历史上 COT 最低跌到 {cot_min} ℃ 并返工。"
+
+validate:
+  max_mean_dev_s: 60                # 边界平均偏差 < 60 s 才允许发布
+  workers: 4
