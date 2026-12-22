@@ -139,6 +139,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   // 1. 选 S2 启动（10×）→ 许可：DCS 面板切运行、开切断阀；导航页勾人工项
   await page.goto(B + '/online')
   await page.locator('.sc-cards >> text=S2').first().click()
+  const furOpts = await page.locator('label', { hasText: '炉号' }).locator('option').allInnerTexts()
   await page.getByRole('button', { name: '开始导航' }).click()
   await page.waitForURL(/\/online\/\d+/)
   const sid = +page.url().split('/').pop()
@@ -152,6 +153,9 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.waitForFunction(() => document.querySelectorAll('.permit-row.ok').length >= 3 && !document.querySelector('.permit-row.no'), null, { timeout: 60000 })
   for (const cb of await page.locator('.permit-row input[type=checkbox]').all()) await cb.check()
   await shot('on1_permit')
+  const condTxt = await page.locator('.panel', { hasText: '工况识别' }).first().innerText()
+  check('在线1a 选炉与工况识别', furOpts.join(',') === 'F-001,F-002' && /原料模式/.test(condTxt) && /热值等级/.test(condTxt) && /另一台炉 F-002/.test(condTxt),
+    `炉号可选 ${furOpts.join('/')}；工况：${condTxt.split('\n').filter((l) => /原料模式|投料类型|热值等级|另一台炉/.test(l)).join(' · ')}`)
   await page.getByRole('button', { name: '进入主流程' }).click()
   await page.waitForFunction(() => /13|循环块 A/.test(document.querySelector('.status-line')?.textContent || ''), null, { timeout: 120000 })
   check('在线1 S2 许可核对', (await st()).stage !== 'PREP', 'DCS 面板切运行、开两只切断阀，导航页勾选人工项后进入主流程')
@@ -159,7 +163,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   // 2. 13 → A：等待稳态 → 建议卡，依据为已发布经验；点开依据到证据批次与轮次
   // 步 13（通料）由模拟操作员完成；执行延时放大到 600 s，建议出来后留给人看、并手动做“未稳态提量”
   await api(`/api/online/sessions/${sid}/autopilot`, { on: true, delay_s: 600, confirm_field: false })
-  await api(`/api/online/sessions/${sid}/control`, { action: 'speed', value: 30 })
+  await api(`/api/online/sessions/${sid}/control`, { action: 'speed', speed: 30 })
   await page.waitForSelector('.s-wait_steady', { timeout: 300000 })
   await shot('on2_wait_steady', '.nav-center')
   await page.waitForSelector('.sug-card .actions', { timeout: 600000 })
@@ -171,6 +175,10 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('on2_suggestion_trace', '.nav-center')
   check('在线2 建议与依据', card.includes(rec.id) && card.includes(v1) && /第 [\d,\s]+ 轮|轮/.test(tr),
     `建议卡依据 ${rec.id}（${v1}）；依据面板展开到证据批次与轮次、约束 → 联锁 → 来源`)
+  const sug2 = (await st()).suggestion
+  check('在线2a 置信区间与可选做法', !!sug2.prediction?.band && sug2.confidence?.level === 'ok' && /置信区间/.test(card) &&
+    (!sug2.option || /可选做法/.test(card)),
+    `预测带置信区间（COT ±${(sug2.confidence?.ci?.cot_gain ?? 0) * 100}% 增益）；${sug2.option ? `可选做法 ${sug2.option.id}：${sug2.option.text}` : '无可选做法（同块只有一条经验）'}`)
 
   await page.getByRole('button', { name: '收起依据' }).click()
   await api(`/api/online/sessions/${sid}/control`, { action: 'resume' })
@@ -179,7 +187,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await dcs.locator('.dcs-box.auto label', { hasText: '外操确认' }).locator('input').uncheck()
   await dcs.locator('.dcs-box.auto .ctl', { hasText: '执行延时' }).locator('input').fill('20')
   await dcs.locator('.dcs-box.auto').getByRole('button', { name: /开启|更新设置/ }).click()
-  await api(`/api/online/sessions/${sid}/control`, { action: 'speed', value: 60 })
+  await api(`/api/online/sessions/${sid}/control`, { action: 'speed', speed: 60 })
   let sawViol = false, sawInfer = false, sawUnsteady = false
   for (let i = 0; i < 2400; i++) {
     const s = await st()
@@ -223,6 +231,17 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const fin = await st()
   check('在线6 自动演示跑完 + 复盘摘要', fin.result === 'completed' && /采纳/.test(sum) && /余量/.test(sum),
     `结果 ${fin.result}；${sum.split('\n').filter(Boolean).slice(0, 6).join(' · ')}`)
+  // 7. 投后核对：模拟操作员把 QIC 投自动，人工项到时间后勾选；COT / NOx 复盘
+  await page.waitForSelector('.panel:has-text("投后核对")', { timeout: 60000 })
+  await shot('on7_post_start', '.nav-center')
+  await page.waitForFunction(() => /全部完成/.test(document.querySelector('.nav-center')?.textContent || ''), null, { timeout: 400000 })
+  await sleep(800)
+  await shot('on7_post_done', '.nav-center')
+  const fin2 = await st()
+  const sum2 = await page.locator('.summary').innerText()
+  check('在线7 投后核对与 COT/NOx 复盘', fin2.post?.all_ok && !fin2.post_active && /COT 情况/.test(sum2) && /NOx/.test(sum2),
+    `投后：${fin2.post.auto.map((a) => a.text).join('、')}（信号）+ ${fin2.post.manual.map((m) => m.text).join('、')}（人工）；` +
+    `NOx 最高 ${fin.summary.nox?.max}；预测误差平均 ${fin.summary.prediction_err?.mean} ℃`)
   if (!sawViol) check('在线3 COT 预测越界与备选', false, '全程未出现 COT 预测越界')
   if (!sawInfer) check('在线5 步 18 推断', false, '未看到推断标注')
   if (!sawUnsteady) check('在线4 未稳态操作', false, '未做到未稳态提量')
@@ -245,6 +264,17 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const s4 = (await api(`/api/online/sessions/${r4.id}`)).suggestion
   check('在线3（附）S4 原料压力越界', s4.violations.some((v) => v.kind === 'pressure'), s4.violations.map((v) => `${v.name} ${v.group} ${v.value}`).join('；'))
   await api(`/api/online/sessions/${r4.id}/control`, { action: 'stop' })
+
+  // 附：导航 F-002（F-001 为受影响对象）
+  const r2 = await api('/api/online/sessions', { scenario: 'S1', speed: 10, autopilot: false, furnace: 'F-002' })
+  await page.goto(`${B}/online/${r2.id}`)
+  await page.waitForSelector('.panel:has-text("工况识别")', { timeout: 30000 })
+  const s2 = await api(`/api/online/sessions/${r2.id}`)
+  const cr = s2.constraints.find((r) => r.id === 'CROSS-01')
+  await shot('on8_f002', '.nav-main')
+  check('在线8 导航 F-002', s2.furnace === 'F-002' && s2.other_furnace === 'F-001' && cr && /F-001/.test(cr.group),
+    `会话炉号 ${s2.furnace}；跨炉约束对象“${cr?.group}”`)
+  await api(`/api/online/sessions/${r2.id}/control`, { action: 'stop' })
 
   check('浏览器控制台', errs.length === 0, errs.join(' | ') || '无报错')
   fs.writeFileSync(OUT + 'results.json', JSON.stringify(results, null, 1))

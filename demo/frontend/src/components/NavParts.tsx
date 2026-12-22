@@ -116,6 +116,15 @@ export function PredChart({ pred, rows, violations }: { pred: Prediction; rows: 
           lines.push({ yAxis: +y.toFixed(4), label: { formatter: `红区 ${+y.toFixed(3)}`, color: '#b26a00', fontSize: 10 }, lineStyle: { color: '#b26a00', type: 'dotted', width: 1 } })
         }
       }
+      hs.forEach((hk) => {
+        const b = pred.band?.hearths?.[hk]?.[p.key]
+        if (!b) return
+        b.forEach((ys, bi) => series.push({          // 置信区间：增益上下浮动的包络（细虚线）
+          name: `置信区间`, type: 'line', xAxisIndex: i, yAxisIndex: i, showSymbol: false, silent: true,
+          lineStyle: { width: 1, type: 'dashed', opacity: 0.55 }, color: HEARTH_COLOR[hk], z: 1,
+          data: pred.t.map((t, k) => [t, ys[k]]), tooltip: { show: false }, legendHoverLink: false, id: `band-${p.key}-${hk}-${bi}`,
+        }))
+      })
       hs.forEach((hk, j) => {
         const v = violations.filter((x) => x.group.endsWith(hk) && rows.find((r) => r.id === x.id)?.input === p.input)
         series.push({
@@ -129,7 +138,7 @@ export function PredChart({ pred, rows, violations }: { pred: Prediction; rows: 
     })
     return {
       animation: false,
-      legend: { top: 0, right: 0, itemWidth: 14, textStyle: { color: TEXT2 } },
+      legend: { top: 0, right: 0, itemWidth: 14, textStyle: { color: TEXT2 }, data: Object.keys(pred.hearths).sort().map((hk) => `炉膛 ${hk}`).concat(pred.band ? ['置信区间'] : []) },
       tooltip: { trigger: 'axis', axisPointer: { type: 'line' }, valueFormatter: (v: number) => (typeof v === 'number' ? v.toFixed(3) : v) },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: grids,
@@ -259,6 +268,13 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
         <span className="muted">{sug.ts.slice(11)} 给出</span>
       </div>
       {g?.text && <div className="sug-text">{g.text}</div>}
+      {sug.practice?.kept && <div className="muted">本次投料保持同一做法（{sym(sug.practice.symbol ?? '')}在先）</div>}
+      {sug.option && (
+        <div className="option-line" title={sug.option.full_text}>可选做法 <b>{sug.option.id}</b>（{sug.option.level}{sug.option.batches ? `，${sug.option.batches} 个批次` : ''}）：{sug.option.text}</div>
+      )}
+      {sug.confidence?.level === 'low' && (
+        <div className="lowconf-box"><b>{sug.confidence.text}</b>：{sug.confidence.reasons?.join('；')}。本轮不显示预测、不做预测校验，约束面板仍实时监控。</div>
+      )}
       {sug.violations.length > 0 && (
         <div className="viol-box">
           <div className="viol-title">✕ 该建议预测越界</div>
@@ -281,7 +297,8 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
       <ActionsTable actions={cur.actions} />
       <div className="muted">
         本轮提量 {num(cur.feed_step ?? 0)} t/h{sug.wait_min ? ` · 稳定 ${sug.wait_min} min 后下一轮` : ''}
-        {cur.settle_s != null ? ` · 预计 ${cur.settle_s.toFixed(0)} s 回稳` : ' · 5 分钟内未回稳'}
+        {sug.confidence?.level === 'low' ? '' : cur.settle_s != null ? ` · 预计 ${cur.settle_s.toFixed(0)} s 回稳` : ' · 5 分钟内未回稳'}
+        {cur.prediction?.band && ' · 虚线为置信区间'}
         {g?.params && Object.keys(g.ranges ?? {}).length > 0 && ` · 参数取经验中位数`}
       </div>
       {cur.prediction && <PredChart pred={cur.prediction} rows={snap.constraints} violations={cur.violations} />}
@@ -439,7 +456,6 @@ const EV_CLASS: Record<string, string> = { predicted_violation: 'bad', trip: 'ba
 
 export function evText(e: NavEvent): string {
   switch (e.kind) {
-    case 'session_start': return `开始导航：${e.scenario} ${e.scenario_name}，锁定本体 ${e.onto_version}`
     case 'stage_change': return `进入 ${e.stage} ${e.name ?? ''}`
     case 'suggestion': return `第 ${e.round_no ?? '-'} 轮建议（${e.step}）${e.generated_by ? ' · ' + e.generated_by : ''}${e.violations ? ` · 预测越界 ${e.violations} 项` : ''}${e.risk_hits?.length ? ' · 命中风险 ' + e.risk_hits.join(',') : ''}`
     case 'predicted_violation': return `建议 #${e.suggestion} 预测越界：${e.items.map((i: any) => `${i.group} ${i.name} ${(+i.value).toFixed(i.value > 50 ? 1 : 3)}`).join('；')}${e.alternative ? ` → 备选：${e.alternative}` : ''}`
@@ -459,6 +475,11 @@ export function evText(e: NavEvent): string {
     case 'suggestion_reject': return `建议 #${e.suggestion} 不采纳：${e.reason}`
     case 'autopilot': return `自动演示${e.on ? `开启（延时 ${e.delay_s} s，幅度 ×${e.scale}）` : '关闭'}`
     case 'finished': return `导航结束：${e.result}`
+    case 'session_start': return `开始导航：${e.furnace ?? ''} ${e.scenario} ${e.scenario_name}，锁定本体 ${e.onto_version}${e.other ? `；${e.other} 作为受影响对象` : ''}`
+    case 'conditions': return `工况识别：${e.items.map((i: any) => `${i.name} ${i.value}`).join('，')}`
+    case 'post_start': return e.text
+    case 'post_check': return `投后核对：${e.text} ${e.checked ? '✓' : '✕'}${e.auto ? '（信号）' : ''}`
+    case 'post_end': return e.text
     default: return e.text ?? e.kind
   }
 }
@@ -505,9 +526,68 @@ export function SummaryPanel({ s }: { s: any }) {
           ))}
           {s.inferred_steps.length > 0 && <div className="muted">系统推断推进：步 {s.inferred_steps.join('、')}</div>}
           {s.rejected > 0 && <div className="muted">未采纳建议 {s.rejected} 条</div>}
-          <div className="muted">本体版本 {s.onto_version}</div>
+          <div className="muted">本体版本 {s.onto_version}{s.furnace ? ` · ${s.furnace}` : ''}</div>
         </div>
       </div>
+      {(s.cot || s.nox) && <div className="summary-grid2">
+        <div>
+          <div className="section-title">COT 情况（{s.cot && Object.values(s.cot)[0] ? `步 ${(Object.values(s.cot)[0] as any).stages.join('/')}，规程 ${(Object.values(s.cot)[0] as any).range.join('～')} ℃` : ''}）</div>
+          <table className="grid"><thead><tr><th>炉膛</th><th className="num">最低</th><th className="num">最高</th><th className="num">低于下限 min</th><th className="num">高于上限 min</th></tr></thead>
+            <tbody>{Object.entries(s.cot ?? {}).map(([hk, c]: [string, any]) => (
+              <tr key={hk}><td>{hk}</td><td className="num">{c.min}</td><td className="num">{c.max}</td><td className="num">{c.below_min || ''}</td><td className="num">{c.above_min || ''}</td></tr>))}</tbody></table>
+        </div>
+        <div>
+          <div className="section-title">NOx 与预测</div>
+          {s.nox && <div className="muted">NOx 最高 {s.nox.max}、平均 {s.nox.mean} mg/Nm³（限 {s.nox.limit}），超限 {s.nox.over_min} min</div>}
+          {s.prediction_err && s.prediction_err.rounds > 0 && <div className="muted">预测误差（按实际动作回算 COT）：平均 {s.prediction_err.mean} ℃、最大 {s.prediction_err.max} ℃（{s.prediction_err.rounds} 轮）</div>}
+          {s.low_confidence > 0 && <div className="muted">预测置信度低、仅给规则建议的轮次 {s.low_confidence}</div>}
+          {s.post && <div className="muted">投后核对：{s.post.all_ok ? '全部完成' : '未完成'}</div>}
+        </div>
+      </div>}
+    </div>
+  )
+}
+
+/** 工况识别（v0.3 §3.3.1）：启动时识别并显示。 */
+export function ConditionsPanel({ snap, compact }: { snap: Snapshot; compact?: boolean }) {
+  if (!snap.conditions?.length) return null
+  if (compact) return (
+    <div className="cond-line muted">工况：{snap.conditions.filter((c) => c.key).map((c) => `${c.name} ${c.value}`).join(' · ')}</div>
+  )
+  return (
+    <div className="panel">
+      <h3 className="card-title">工况识别 · {snap.furnace}{snap.other_furnace ? `（${snap.other_furnace} 作为受影响对象）` : ''}</h3>
+      <table className="attrs"><tbody>{snap.conditions.map((c) => (
+        <tr key={c.name}><td>{c.name}</td><td><b>{typeof c.value === 'number' ? num(c.value, Math.abs(c.value) < 5 ? 3 : 1) : String(c.value ?? '—')}</b>
+          {c.tag && c.tag !== c.value && <span className="muted"> → 经验工况标签“{c.tag}”</span>}</td><td className="muted">{c.source}</td></tr>))}</tbody></table>
+      <p className="muted">原料模式、投料类型等标签参与经验匹配（适用条件与匹配程度）。</p>
+    </div>
+  )
+}
+
+/** 投后核对（v0.3 §3.4）：自动项由信号判断，人工项由内操勾选；完成后才结束会话。 */
+export function PostPanel({ snap }: { snap: Snapshot }) {
+  const p = snap.post
+  if (!p) return null
+  return (
+    <div className="panel">
+      <h3 className="card-title">投后核对 {p.all_ok ? <span className="ok-inline">✓ 全部完成</span> : <span className="muted">（投料完成后 {fmtSim(p.elapsed_s)}）</span>}</h3>
+      <div className="permit-grid">
+        <div>
+          <div className="section-title">自动项（信号判断）</div>
+          {p.auto.map((a) => <div key={a.id} className={`permit-row ${a.ok ? 'ok' : 'no'}`}><span className="pi">{a.ok ? '✓' : '✕'}</span>{a.text}</div>)}
+        </div>
+        <div>
+          <div className="section-title">人工项</div>
+          {p.manual.map((m) => (
+            <label key={m.id} className="permit-row">
+              <input type="checkbox" checked={m.ok} disabled={!p.active || (!m.ready && !m.ok)}
+                     onChange={(e) => online.postCheck(snap.id, m.id, e.target.checked)} />
+              {m.text}{!m.ready && <span className="muted">（还需 {fmtSim(m.wait_s ?? 0)}）</span>}
+            </label>))}
+        </div>
+      </div>
+      {!p.auto.find((a) => a.id === 'Q-AUTO')?.ok && p.active && <p className="muted">投料期间 QIC 按手动对待；请在模拟 DCS 面板把 QIC 投自动。</p>}
     </div>
   )
 }

@@ -5,7 +5,7 @@ interlocks:
   - {id: ILK-VHS-HH,   name: 超高压蒸汽温度高高联锁, action: 全炉停车, protects: furnace, source: SRC-SIS-FULL}
   - {id: ILK-DRUM-LL,  name: 汽包液位低低联锁,       action: 全炉停车, protects: furnace, source: SRC-SIS-FULL}
   - {id: ILK-SCR-L,    name: SCR床层温度低联锁,      action: 切断注氨, protects: furnace, source: SRC-SIS-FULL}
-  - {id: ILK-F002-FEED-LL, name: F-002原料压力低低联锁, action: F-002 停车, protects: F-002, source: SRC-PROC-5.1.3.8.1}
+  - {id: ILK-OTHER-FEED-LL, name: 其他炉原料压力低低联锁, action: 该炉停车, protects: others(FeedHeader), source: SRC-PROC-5.1.3.8.1}
 
 constraints:
   - id: LIMIT-02
@@ -65,8 +65,8 @@ constraints:
     source: SRC-SIS-FULL
   - id: CROSS-01
     name: 其他炉原料压力余量（跨炉）
-    interlock: ILK-F002-FEED-LL
-    for_each: others(FeedHeader)          # 由 supplies 关系推出 F-002
+    interlock: ILK-OTHER-FEED-LL
+    for_each: others(FeedHeader)          # 由 supplies 关系推出：导航 F-001 时为 F-002，反之亦然
     input: k.feed_p
     vote: low
     op: le

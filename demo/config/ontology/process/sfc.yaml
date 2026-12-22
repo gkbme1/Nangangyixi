@@ -81,6 +81,16 @@ steps:
     name: 调偏差·控NOx
     std_min: 2
     done: hold(max(v(furnace.hearths.coils.coil_cot)) - min(v(furnace.hearths.coils.coil_cot)) < 8 and v(furnace.nox) <= 30, 30)   # 防噪声：持续 30 s，边界取开始成立时刻
+    # 投后核对（概要设计 v0.3 §3.4）：投料完成后逐项核对；auto 由信号判断，manual 由内操勾选，after_s 表示完成后多久才可做
+    post_check:
+      auto:
+        - {id: Q-AUTO,  text: 各回路投自动（QIC 投自动）,         expr: both(v(h.qic_mode) == 1)}
+        - {id: Q-DRAFT, text: 炉膛负压正常（-60～-20 Pa）,        expr: v(furnace.draft) >= -60 and v(furnace.draft) <= -20}
+        - {id: Q-O2,    text: 氧含量正常（1%～3%）,               expr: v(furnace.o2) >= 1 and v(furnace.o2) <= 3}
+      manual:
+        - {id: Q-BYPASS,  text: 投料期间投用的联锁旁路已解除}
+        - {id: Q-ANALYZE, text: 在线分析仪已投用}
+        - {id: Q-SAMPLE,  text: 稳定 2 h 后采样分析, after_s: 7200}
     source: SRC-PROC-5.1.3.8.2
 # 中止：全炉停车或两个炉膛进料切断阀都关（部分停车）
 abort:

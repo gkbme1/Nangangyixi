@@ -232,7 +232,7 @@ def test_api_has_no_execute_and_websocket_pushes(db):
 def test_snapshot_fields_for_pages(s1):
     nav, _ = s1
     sn = nav.snapshot()
-    assert sn["status"]["kind"] == "finished" and sn["last_done"]["deviation"]["rows"]
+    assert sn["status"]["kind"] in ("finished", "post") and sn["last_done"]["deviation"]["rows"]
     assert sn["burners"] > 0 and all(r["bar_scale"] > 0 and r["input"] for r in sn["constraints"])
     n2 = NavSession("S1", persist=False)
     n2.step(2)
@@ -260,3 +260,76 @@ def test_navigation_page_has_no_execute_button():
     labels = [l.strip() for l in re.findall(r">([^<>]*)</button>", text)]
     assert labels and not [l for l in labels if "执行" in l]
     assert "外操确认" in labels and "已阅" in labels and "不采纳（原因）" in labels
+
+
+# ---------------------------------------------------------------- 步骤 11（概要设计 v0.3 §3.3–3.4）
+def test_navigate_f002_with_f001_as_affected(db):
+    nav = NavSession("S1", furnace="F-002", db_path=db, persist=False, autopilot=True)
+    assert nav.fid == "F-002" and nav.other == "F-001"
+    devs = {d for t in nav.eng.needed_tags for d in nav.onto.out(t, "measures")}
+    assert not [d for d in devs if d.startswith("F-001")], "F-002 会话不应读 F-001 的炉内信号"
+    run(nav, until=lambda n: n.stage == "B")
+    assert nav.stage == "B" and not nav.sim.trips
+    cross = [r for r in nav.constraints if r["id"] == "CROSS-01"]
+    assert cross and cross[0]["group"].startswith("裂解炉 F-001")
+    with pytest.raises(KeyError):
+        NavSession("S1", furnace="F-009", db_path=db, persist=False)
+
+
+def test_qic_default_manual_and_conditions_identified(db):
+    nav = NavSession("S1", db_path=db, persist=False)
+    assert all(nav.sim.cmd[nav.sim.tm.hearth[h]["qic_mode"]] == 0 for h in nav.sim.cfg["hearths"])
+    names = {c["name"]: c for c in nav.conditions}
+    assert names["原料模式"]["value"] == "C2" and names["投料类型"]["value"] == "热备后"
+    assert names["热值等级"]["value"] == "正常" and names["另一台炉 F-002"]["value"] == "运行"
+    assert nav.builder.conditions["other_furnace"] == "运行"
+    assert any(e["kind"] == "conditions" for e in nav.events)
+
+
+def test_confidence_band_and_low_confidence(db):
+    nav = run(NavSession("S1", db_path=db, persist=False, autopilot=True), until=lambda n: (n.current_suggestion or {}).get("kind") == "loop")
+    s = nav.current_suggestion
+    assert s["confidence"]["level"] == "ok"
+    band = s["prediction"]["band"]["hearths"]["A"]["cot"]
+    cot = s["prediction"]["hearths"]["A"]["cot"]
+    assert all(lo <= c + 1e-6 and c <= hi + 1e-6 for lo, c, hi in zip(band[0], cot, band[1]))
+    assert max(hi - lo for lo, hi in zip(*band)) > 0.1          # 区间有宽度（具体宽度随随机扰动）
+    # 人为制造“模型误差大” → 下一轮只给规则建议、不显示预测
+    nav.pred_checks += [{"round": "x", "cot_err": 9.0, "t": 0}] * 2
+    reasons = nav.low_confidence()
+    assert reasons and "预测误差" in reasons[0]
+    sug = nav.builder.build(nav.runner.code, nav.sim.values, nav.constraints, 9, low_confidence=reasons)
+    assert sug["prediction"] is None and sug["violations"] == [] and sug["confidence"]["level"] == "low"
+    assert sug["actions"]
+
+
+def test_prediction_check_on_actual_actions(db):
+    nav = run(NavSession("S1", db_path=db, persist=False, autopilot=True), until=lambda n: len(n.pred_checks) >= 3)
+    assert len(nav.pred_checks) >= 3 and all(0 <= x["cot_err"] < 5 for x in nav.pred_checks)
+
+
+def test_post_check_phase(s1):
+    nav, _ = s1
+    assert nav.result == "completed" and nav.post
+    while nav.post_active and nav.sim.t < 40000:
+        nav.step(1)
+    assert not nav.post_active and nav.post["all_ok"]
+    ids = {a["id"]: a for a in nav.post["auto"]}
+    assert ids["Q-AUTO"]["ok"]                                  # 自动演示在投后把 QIC 投自动
+    kinds = [e["kind"] for e in nav.events]
+    assert "post_start" in kinds and kinds[-1] == "post_end"
+    sm = nav.summary
+    assert set(sm["cot"]) == {"A", "B"} and sm["cot"]["A"]["range"] == [780, 800]
+    assert sm["nox"]["max"] <= sm["nox"]["limit"] and sm["prediction_err"]["rounds"] >= 5
+
+
+def test_post_manual_item_waits(db):
+    nav = NavSession("S1", db_path=db, persist=False)
+    nav._finish("completed")
+    assert nav.post_active
+    with pytest.raises(ValueError):
+        nav.check_post("Q-SAMPLE")                               # 2 h 后才能勾选
+    nav.check_post("Q-BYPASS")
+    assert {m["id"]: m["ok"] for m in nav.post["manual"]}["Q-BYPASS"]
+    with pytest.raises(KeyError):
+        nav.check_post("NOPE")

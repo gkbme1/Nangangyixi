@@ -46,6 +46,7 @@ class _Builder:
         self.derived: dict[str, dict] = {}
         self.params: dict[str, Any] = {}
         self.main_furnace: str | None = None
+        self.all_furnaces: list[str] = []
 
     # ------------------------------------------------------------ equipment
     def signal(self, tag: str, role: str, device: str, redundancy: list[str] | None = None) -> None:
@@ -69,8 +70,10 @@ class _Builder:
         f = t["furnace"]
         fid = _fmt(f["id"], pfx=pfx)
         froles = {k: _fmt(v, pfx=pfx) for k, v in {**f["roles"], **t["furnace_roles"]}.items()}
+        refs = {k: _fmt(v, pfx=pfx) for k, v in f.get("ref_roles", {}).items()}
         self.o.add(Obj(fid, "Furnace", f"裂解炉 {fid}", {"pfx": pfx, "template": spec["template"],
-                                                          "design_feed": f["design_feed"], "roles": froles}))
+                                                          "design_feed": f["design_feed"], "roles": {**froles, **refs},
+                                                          "ref_roles": sorted(refs)}))
         self.signals(froles, fid)
         for h, hs in f["hearths"].items():
             hid = f"{fid}/{h}"
@@ -128,6 +131,7 @@ class _Builder:
         for spec in self.inst["furnaces"]:
             fid = self.furnace(spec)
             self.main_furnace = self.main_furnace or fid
+            self.all_furnaces.append(fid)
         for a in self.inst.get("affected_furnaces", []):
             self.o.add(Obj(a["id"], "Furnace", f"裂解炉 {a['id']}（受影响对象）", {"affected": True, "roles": a["roles"]}))
             self.signals(a["roles"], a["id"])
@@ -168,7 +172,7 @@ class _Builder:
             sid = f"SFC:{s['id']}"
             is_loop = s.get("type") == "loop"
             attrs = {"code": s["id"], "name": s["name"], "actor": s.get("actor", "board")}
-            for k in ("leading", "range", "std_min", "confirm", "permit"):
+            for k in ("leading", "range", "std_min", "confirm", "permit", "post_check"):
                 if k in s:
                     attrs[k] = s[k]
             self.o.add(Obj(sid, "LoopBlock" if is_loop else "Step", f"{s['id']} {s['name']}", attrs))
@@ -189,14 +193,19 @@ class _Builder:
         cons = _y(proc / "constraints.yaml")
         fid = self.main_furnace
         for i in cons["interlocks"]:
-            self.o.add(Obj(i["id"], "Interlock", i["name"], {"action": i["action"]}))
-            self.o.rel(i["id"], "protects", fid if i["protects"] == "furnace" else i["protects"])
+            self.o.add(Obj(i["id"], "Interlock", i["name"], {"action": i["action"], "protects": i["protects"]}))
+            p = i["protects"]
+            targets = (self.all_furnaces if p == "furnace" else
+                       self.o.out(p[len("others("):-1], "supplies") if p.startswith("others(") else [p])
+            for f in targets:
+                self.o.rel(i["id"], "protects", f)
             self.o.rel(i["id"], "derived_from", i["source"])
         for c in cons["constraints"]:
             attrs = {k: v for k, v in c.items() if k not in ("id", "name", "source", "applies_to")}
             self.o.add(Obj(c["id"], "Constraint", c["name"], attrs))
-            for tag in self.resolve(c["input"].split("."), c.get("for_each")):
-                self.o.rel(c["id"], "input", tag)
+            for f in self.all_furnaces:                       # 每台炉都可能被导航
+                for tag in self.resolve(c["input"].split("."), c.get("for_each"), f):
+                    self.o.rel(c["id"], "input", tag)
             if "consequence_expr" in c:
                 self.uses(c["id"], c["consequence_expr"])
             if "interlock" in c:
@@ -211,18 +220,19 @@ class _Builder:
             self.o.add(Obj(r["id"], "Rule", r["id"], attrs))
             self.o.rel(r["id"], "bound_to", f"SFC:{r['bind_to']}")
             for kind in r.get("acts_on", []):
-                loops = self.o.loops_of_kind(fid, kind)
-                if not loops:
-                    raise ValueError(f"{r['id']} acts_on 类型 {kind} 找不到回路")
-                for lp in loops:
-                    self.o.rel(r["id"], "acts_on", lp)
+                for f in self.all_furnaces:
+                    loops = self.o.loops_of_kind(f, kind)
+                    if not loops:
+                        raise ValueError(f"{r['id']} acts_on 类型 {kind} 在 {f} 找不到回路")
+                    for lp in loops:
+                        self.o.rel(r["id"], "acts_on", lp)
             for src in r.get("source", []):
                 self.o.rel(r["id"], "derived_from", src)
 
     # -------------------------------------------------- expression → uses
-    def resolve(self, chain: list[str], for_each: str | None = None) -> list[str]:
+    def resolve(self, chain: list[str], for_each: str | None = None, furnace: str | None = None) -> list[str]:
         """导航路径 → 信号 / 派生量 对象 id。"""
-        o, fid = self.o, self.main_furnace
+        o, fid = self.o, furnace or self.main_furnace
         base, *path = chain
         if base == "k":
             if not for_each or not for_each.startswith("others("):

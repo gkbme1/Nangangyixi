@@ -441,10 +441,17 @@ def c12(cx: Ctx):
     nav = NavSession("S1", db_path=cx.db, persist=False)
     nav.step(1)
     cross = {r["scope"] for r in nav.constraints if r["id"] == "CROSS-01"}
-    ok = not lit and len(f1) > 50 and derived and rel_loops and cross == sup
+    # 同一套本体导航 F-002：F-001 成为受影响对象，判据只读 F-002 的信号
+    nav2 = NavSession("S1", furnace="F-002", db_path=cx.db, persist=False)
+    nav2.step(1)
+    cross2 = {r["scope"] for r in nav2.constraints if r["id"] == "CROSS-01"}
+    devs2 = {d for t in nav2.eng.needed_tags for d in onto.out(t, "measures")}
+    own2 = not [d for d in devs2 if d.startswith("F-001")]
+    ok = not lit and len(f1) > 50 and derived and rel_loops and cross == sup and cross2 == {"F-001"} and own2
     return ok, [f"instances.yaml 只写实例参数（{', '.join(inst.keys())}），F-001 的 {len(f1)} 个信号由模板 gas_furnace.yaml 的命名规则展开，实例文件中位号字面量 {len(lit)} 个",
                 f"日志相关回路 {sorted(rel_loops)} 全部来自本体关系（A 的规则 / 经验 acts_on，或判据引用信号所属回路）={derived}",
-                f"跨炉约束 CROSS-01 的对象 {sorted(cross)} = {hdr} supplies 关系中除本炉外的炉 {sorted(sup)}"]
+                f"跨炉约束 CROSS-01 的对象 {sorted(cross)} = {hdr} supplies 关系中除本炉外的炉 {sorted(sup)}",
+                f"同一本体导航 F-002：CROSS-01 对象变为 {sorted(cross2)}，判据 / 派生量只读 F-002 的信号={own2}（v0.3：启动时选炉，另一台为受影响对象）"]
 
 
 @check(13)

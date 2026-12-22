@@ -63,7 +63,7 @@ def build_tagmap(cfg: dict) -> TagMap:
         tm.shared[role] = _fmt(tpl, pfx=pfx)
         reg("shared", None, role, tm.shared[role])
     for role, tpl in t["affected"].items():
-        tm.affected[role] = _fmt(tpl, pfx=pfx)
+        tm.affected[role] = _fmt(tpl, pfx=pfx, opfx=cfg.get("other_pfx", ""))
         reg("affected", None, role, tm.affected[role])
     return tm
 

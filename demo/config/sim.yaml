@@ -1,7 +1,9 @@
 # 裂解炉模拟器参数（开发说明 §3）。全部数值为【假设】，只为让演示合理。
 # 模拟器代码只认“角色名”，位号全部由此文件按模板展开，代码中不写死位号。
 
-pfx: "01"
+pfx: "01"                 # 被导航炉的炉号前缀（在线启动时可选 F-001 / F-002，见 online.yaml furnaces）
+other_pfx: "02"           # 同一原料总管上的另一台炉（只模拟其原料压力与运行状态）
+qic_mode_default: 0       # 投料期间 QIC 按手动对待（概要设计 v0.3 表 3-5）：原料压力低低后果为全炉停车
 dt: 1.0
 hearths: [A, B]
 coils: {A: [1, 2, 3, 4], B: [5, 6, 7, 8]}
@@ -42,9 +44,9 @@ tags:
   shared:
     header_p: "PIC00010.PV"
     hv: "AI93001"
-  affected:                           # F-002 只作为受影响对象
-    f002_feed_p: ["PZT02010A", "PZT02010B", "PZT02010C"]
-    f002_mode: "HZS02001"             # F-002 运行中（=1）
+  affected:                           # 另一台炉只作为受影响对象（{opfx} = other_pfx）
+    feed_p: ["PZT{opfx}010A", "PZT{opfx}010B", "PZT{opfx}010C"]
+    mode: "HZS{opfx}001"              # 运行中（=1）
 
 # 可写位号（角色）及其操作日志动作类型
 writable:
@@ -87,7 +89,7 @@ model:
   # gain 已标定：基准 0.55 每炉膛提 2 t/h → 约 0.50；基准 0.45 提 6 t/h → < 0.35（见 tests）。
   header: {base: 0.55, gain: 0.02, tau: 60.0, noise: 0.001}
   feed_p_drop: 0.01                   # 炉膛原料压力 = HEADER_P − 0.01 × FEED_PV/20
-  f002_drop: 0.02
+  other_drop: 0.02                    # 另一台炉原料压力 = HEADER_P − 0.02
   meas_noise: 0.002                   # 三取二变送器的小噪声（相对量程）
 
 # ---------------- 联锁（三取二） ----------------

@@ -115,13 +115,18 @@ class Ontology:
                 stack.extend(self.out(x, rel))
         return out
 
-    def related(self, sfc_id: str) -> dict[str, list[str]]:
-        """步 / 循环块 的相关回路与信号：由判据、绑定的规则 / 经验、绑定的约束自动推出（§7.3）。"""
+    def related(self, sfc_id: str, furnace: str | None = None) -> dict[str, list[str]]:
+        """步 / 循环块 的相关回路与信号：由判据、绑定的规则 / 经验、绑定的约束自动推出（§7.3）。
+        给出 furnace 时只保留该炉（及公用设备）的回路，例如批次日志只看该批次所在的炉。"""
         crit = self.out(sfc_id, "has_criterion")
         bound = self.inn(sfc_id, "bound_to")
         sig = self.signals_closure(crit + bound)
         loops = {l for b in bound for l in self.out(b, "acts_on", "ControlLoop")}
         loops |= {l for s in sig for l in self.inn(s, "has_signal", "ControlLoop")}
+        if furnace:
+            others = {f.id for f in self.furnaces()} - {furnace}
+            on_other = lambda d: any(d == f or d.startswith(f + "/") for f in others)
+            loops = {l for l in loops if not any(on_other(d) for d in self.out(l, "controls"))}
         return {"loops": sorted(loops), "signals": sorted(sig)}
 
     def used_by(self, signal_id: str) -> list[str]:

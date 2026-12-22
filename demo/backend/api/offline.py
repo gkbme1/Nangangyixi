@@ -185,7 +185,7 @@ def logs(bid: str, start: str | None = None, end: str | None = None, pre_min: fl
             lo = hi = None
         related = {"loops": [], "signals": []}
         if seg and seg["instance_of"] in onto.objects:
-            related = onto.related(seg["instance_of"])
+            related = onto.related(seg["instance_of"], onto.meta.get("main_furnace"))   # 历史批次来自主炉
         rl, rs = set(related["loops"]), set(related["signals"])
         anns = {}
         for a in con.execute("SELECT * FROM annotation WHERE op_log_id IS NOT NULL ORDER BY id"):

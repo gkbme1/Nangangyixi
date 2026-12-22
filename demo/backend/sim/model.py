@@ -84,7 +84,7 @@ class _Hearth:
 
 class FurnaceSim:
     def __init__(self, cfg: dict | None = None, *, hv: float = 1.0, header_base: float | None = None,
-                 qic_mode: int = 1, seed: int = 0, start_ts: datetime | None = None, record: bool = True):
+                 qic_mode: int | None = None, seed: int = 0, start_ts: datetime | None = None, record: bool = True):
         self.cfg = cfg or load_sim_config()
         self.m = self.cfg["model"]
         self.tm: TagMap = build_tagmap(self.cfg)
@@ -130,7 +130,7 @@ class FurnaceSim:
         self.scr = 0.0
         self.nox = 0.0
         self.nh3 = 0.0
-        self._init_hot_standby(qic_mode)
+        self._init_hot_standby(int(self.cfg.get("qic_mode_default", 1)) if qic_mode is None else qic_mode)
         self._publish()
 
     # ------------------------------------------------------------------ setup
@@ -329,9 +329,9 @@ class FurnaceSim:
         header = self.header_base + self.header_dev
         v[tm.shared["header_p"]] = header + rng.normal(0, m["header"]["noise"])
         v[tm.shared["hv"]] = self.hv
-        for t in tm.affected["f002_feed_p"]:
-            v[t] = header - m["f002_drop"] + rng.normal(0, n)
-        v[tm.affected["f002_mode"]] = MODE_RUN
+        for t in tm.affected["feed_p"]:
+            v[t] = header - m["other_drop"] + rng.normal(0, n)
+        v[tm.affected["mode"]] = MODE_RUN
         for h, st in self.H.items():
             r = tm.hearth[h]
             for role in ("feed_sp", "qic_op", "qic_mode", "sec_valve", "feed_valve", "tdic"):

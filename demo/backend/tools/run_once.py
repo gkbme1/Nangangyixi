@@ -82,7 +82,7 @@ def plot(sim: FurnaceSim, bot: OperatorBot, path: Path, title: str) -> None:
     ax.plot(t, df[tm.shared["header_p"]], label="原料总管压力")
     for h in hs:
         ax.plot(t, df[tm.hearth[h]["feed_p"]].median(axis=1), lw=0.8, label=f"原料压力表决 {h}")
-    ax.plot(t, df[tm.affected["f002_feed_p"]].median(axis=1), lw=0.8, label="F-002 原料压力")
+    ax.plot(t, df[tm.affected["feed_p"]].median(axis=1), lw=0.8, label="另一台炉原料压力")
     ax.axhline(0.35, color="r", lw=0.8, ls="--", label="LL 0.35")
     ax.axhline(0.42, color="orange", lw=0.8, ls="--", label="L 0.42")
     ax.set_ylabel("MPa")

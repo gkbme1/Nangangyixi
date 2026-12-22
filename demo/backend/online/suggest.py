@@ -35,9 +35,22 @@ def sig_value(eng, values, expr, binding=None, how="mean") -> float:
 
 
 class Builder:
-    def __init__(self, onto: Ontology, eng: Engine, monitor: Monitor, cfg: dict, predictor: Predictor | None = None):
+    def __init__(self, onto: Ontology, eng: Engine, monitor: Monitor, cfg: dict, predictor: Predictor | None = None,
+                 full_cfg: dict | None = None):
+        from ..predictor.fopdt import online_config
         self.o, self.e, self.mon, self.cfg = onto, eng, monitor, cfg
+        self.full = full_cfg or online_config()
         self.pred = predictor or Predictor()
+        pc = self.full["predictor"]
+        ci = pc.get("ci", {})
+        self.pred_band = []                        # 置信区间：增益上下浮动各算一遍
+        for sgn in (-1, 1):
+            q = copy.deepcopy(pc)
+            for k, f in ci.items():
+                q["perturb"][k] = q["perturb"][k] * (1 + sgn * f)
+            self.pred_band.append(Predictor(cfg=q))
+        self.conditions: dict[str, Any] = {}
+        self.practice: str | None = None          # 本次投料采用的做法（骨架第一个动作），后续保持一致
         self.H = {onto[h].attrs["hearth"]: h for h in eng.hearths}
 
     # --------------------------------------------------------------- state
@@ -93,14 +106,19 @@ class Builder:
         r = advice.bound(self.o, code, "Rule")
         return r[0] if r else None
 
-    def build(self, code: str, values: dict, cur_rows: list[dict], round_no: int) -> dict:
+    def build(self, code: str, values: dict, cur_rows: list[dict], round_no: int,
+              low_confidence: list[str] | None = None) -> dict:
         ob = self.o[f"SFC:{code}"]
         ctx = self.context(values)
         if ob.type != "LoopBlock":
             return self._step_card(code, ob)
-        ch = advice.select(self.o, code, ctx, self.e)
+        cands = advice.candidates(self.o, code, ctx, self.e, self.practice)
+        ch = advice.select(self.o, code, ctx, self.e, self.practice)
         if ch is None:
             return self._step_card(code, ob)
+        kept = bool(self.practice) and ch.kind == "experience" and advice.practice(ch.source) == self.practice
+        if ch.kind == "experience" and self.practice is None:
+            self.practice = advice.practice(ch.source)
         st = self.state(values)
         p = dict(ch.params)
         rule = self._rule_of(code)
@@ -122,10 +140,58 @@ class Builder:
                             for r in advice.risk_hits(self.o, code, ctx, proposed, self.e)]
         sug["checked_by"] = sorted({g.cid for g in self.mon.groups
                                     if not self.o.out(g.cid, "bound_to") or f"SFC:{code}" in self.o.out(g.cid, "bound_to")})
+        sug["practice"] = {"symbol": advice.practice(ch.source) if ch.kind == "experience" else None, "kept": kept}
+        sug["option"] = self._option(ch, cands, p, feed_step)
+        if low_confidence:                         # 预测置信度低：不显示预测、不做预测校验，只给规则 / 经验建议
+            sug.update(prediction=None, violations=[], settle_s=None, alternative=None,
+                       confidence={"level": "low", "reasons": low_confidence, "text": "预测置信度低，仅给规则建议"})
+            return sug
         pr, viol = self._predict(st, acts, cur_rows, code)
-        sug["prediction"], sug["violations"], sug["settle_s"] = pr.to_dict(), viol, pr.settle_s
+        sug["prediction"], sug["violations"], sug["settle_s"] = self._with_band(pr, st, acts), viol, pr.settle_s
+        sug["confidence"] = {"level": "ok", "ci": self.full["predictor"].get("ci", {})}
         sug["alternative"] = self._alternative(code, ob, ch.skeleton, p, st, values, rule, cur_rows, viol, pr) if viol else None
+        if sug["alternative"]:
+            sug["alternative"]["prediction"] = self._with_band(None, st, sug["alternative"]["actions"],
+                                                               sug["alternative"]["prediction"])
         return sug
+
+    def _with_band(self, pr: Prediction | None, st: State, acts: list[dict], d: dict | None = None) -> dict:
+        """预测曲线 + 置信区间（增益上下浮动的包络）。"""
+        d = d if d is not None else pr.to_dict()
+        pa = self._to_pred_actions(acts, st)
+        runs = [p.run(st, pa).to_dict() for p in self.pred_band]
+        if not runs:
+            return d
+        band = {}
+        for hk in d["hearths"]:
+            band[hk] = {}
+            for k in ("cot", "feed_p"):
+                xs = [d["hearths"][hk][k]] + [r["hearths"][hk][k] for r in runs]
+                band[hk][k] = [[round(min(v), 3) for v in zip(*xs)], [round(max(v), 3) for v in zip(*xs)]]
+        hs = [d["header"]] + [r["header"] for r in runs]
+        d["band"] = {"hearths": band, "header": [[round(min(v), 3) for v in zip(*hs)], [round(max(v), 3) for v in zip(*hs)]]}
+        return d
+
+    def _option(self, ch, cands: list, p: dict, feed_step: float | None) -> dict | None:
+        """可选做法：与本建议做法（骨架）不同的下一条候选经验，最多一条，一句话说明差异。"""
+        if self.full.get("option", {}).get("max", 1) < 1:
+            return None
+        from ..offline.data import offline_config
+        say = offline_config()["extract"]["symbol_text"]
+        sk = lambda s: "→".join(say.get(x, x) for x in s)
+        for e in cands:
+            if e.id == ch.source.id or list(e.attrs.get("skeleton", [])) == list(ch.skeleton):
+                continue
+            ep = {k: v.get("median") for k, v in e.attrs.get("params", {}).items()}
+            diff = [f"做法“{sk(e.attrs.get('skeleton', []))}”（本建议“{sk(ch.skeleton)}”）"]
+            if ep.get("feed_step") is not None and feed_step is not None and abs(ep["feed_step"] - float(p.get("feed_step", feed_step))) >= 0.05:
+                diff.append(f"每轮提量 {ep['feed_step']:g} t/h（本建议 {float(p.get('feed_step', feed_step)):g}）")
+            if ep.get("fuel_delay_s") is not None and ep["fuel_delay_s"] < 0:
+                diff.append(f"先于提量约 {-ep['fuel_delay_s']:.0f} s 加燃料")
+            lv = e.attrs.get("level") or e.attrs.get("level_suggested")
+            return {"id": e.id, "level": lv, "batches": e.attrs.get("effect", {}).get("batches"),
+                    "text": "；".join(diff), "full_text": e.attrs.get("text")}
+        return None
 
     def _step_card(self, code: str, ob) -> dict:
         rule = self._rule_of(code)

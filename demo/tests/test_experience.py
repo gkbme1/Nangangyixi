@@ -161,3 +161,17 @@ def test_level_set_by_expert_and_rank(lib):
     e = mk("e", "推荐", 8, {"charge_type": {"热备后": 8}}, 0.1)
     order = [o.id for o in sorted([a, b, c, e], key=lambda o: advice.rank_key(o, ctx))]
     assert order == ["c", "e", "b", "a"]
+
+
+def test_practice_kept_and_option_line(lib):
+    """概要设计 v0.3 §3.3.3：一次投料内保持同一做法；最多给一条可选做法并说明差异。"""
+    from backend.ontology.model import Obj
+    mk = lambda i, sk, lv, nb, fs: Obj(i, "Experience", i, {"level": lv, "scope": {}, "skeleton": sk,
+                                                              "params": {"feed_step": {"median": fs}},
+                                                              "effect": {"batches": nb}})
+    a = mk("a", ["FEED_UP", "FUEL_UP"], "推荐", 6, 3.0)
+    b = mk("b", ["FUEL_UP", "FEED_UP"], "推荐", 8, 2.0)
+    ctx = {}
+    assert sorted([a, b], key=lambda o: advice.rank_key(o, ctx))[0].id == "b"
+    assert sorted([a, b], key=lambda o: advice.rank_key(o, ctx, prefer="FEED_UP"))[0].id == "a"   # 已用做法优先
+    assert advice.practice(a) == "FEED_UP" and advice.practice(b) == "FUEL_UP"

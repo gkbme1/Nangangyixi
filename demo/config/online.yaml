@@ -2,6 +2,11 @@
 predictor:                 # §9.4：与模拟器同结构的 FOPDT，参数故意偏差
   horizon_s: 300
   perturb: {cot_gain: 0.9, cot_tau: 1.2, cot_dead: 1.0, header_gain: 1.1, header_tau: 0.8, feed_tau: 1.2, fg_tau: 0.8}
+  # 预测置信度（概要设计 v0.3 §3.3.4）【假设】
+  ci: {cot_gain: 0.15, header_gain: 0.2}        # 置信区间：增益 ±15% / ±20% 各算一遍，取上下包络
+  valid: {hv: [0.80, 1.10], load_pct: [0, 101]} # 模型适用范围（热值、负荷段）；超出 → 置信度低
+  check_rounds: 2                               # 本次投料最近 2 轮的预测误差
+  max_cot_err: 3.0                              # 用实际动作回算的 COT 平均误差超过 3 ℃ → 置信度低
 suggestion:
   next_round_after_s: 15   # 轮结束（稳态）后再等 15 s 才给下一轮建议：COT 余波可能让步完成判据随即成立
   two_step_gap_s: 90       # 压力余量不足时“提量 ×0.5 分两步”，两步间隔
@@ -23,6 +28,17 @@ suggestion:
 monitor:
   eta_window_s: 60         # 按 60 s 斜率外推预计触发时间
   eta_horizon_s: 1800
+# 启动时的工况识别（概要设计 v0.3 §3.3.1）
+conditions:
+  signals:                                      # 名称 → 本体表达式（读当前值）
+    燃料气热值: FuelGas.hv
+    燃料气压力: h.fg_p
+    原料总管压力: FeedHeader.pressure
+  mode_text: {0: 热备, 1: 运行, 2: 停车}
+  other_furnace_tag: {0: 退料, 1: 运行, 2: 退料}  # 另一台炉状态 → 经验工况标签
+  from_scenario: {feed_type: 原料模式, charge_type: 投料类型}   # Demo 没有原料组成 / 检修记录信号，取场景设定
+post:
+  max_s: 9000                                   # 投后阶段最长模拟时间（超过后会话结束）
 session:
   tick_wall_s: 0.1         # 后台循环步长（墙钟）
   push_wall_s: 0.5         # 推送间隔（墙钟）
@@ -30,11 +46,20 @@ session:
   max_sim_s: 21600
   trend_every_s: 2          # 趋势点间隔（模拟秒）
   recent_ops: 15            # 快照里带最近几条操作
+  trend_max: 6000           # 保留的趋势点数（×2 s ≈ 3.3 h）
   trend_signals: [h.cot_avg, h.feed_pv, h.qic_op, h.fg_p_vote, h.feed_p_vote]
+  trend_furnace: [furnace.nox, furnace.o2]
+review:                    # 复盘（v0.3 §3.4）：COT 与 NOx 情况，范围取本体约束
+  cot_constraint: PROC-COT
+  nox_constraint: PROC-NOX
+option:                    # 可选做法（概要设计 v0.3 §3.3.4）：最多列一条，一句话说明差异
+  max: 1
 autopilot:                 # §9.7 自动演示：模拟操作员按建议执行
   delay_s: 20              # 建议出现后多久开始执行（模拟时间）
   scale: 1.0               # 实际幅度 = 建议幅度 × scale（可设偏差）
   standby_s: 30
   confirm_field: true      # 步 18 自动点“外操确认”；false 用于演示系统推断
+  post_auto_after_s: 60    # 投后：完成后 60 s 把 QIC 投自动
+  post_check_after_s: 120  # 投后：完成后 120 s 起逐项勾选人工核对项（到时间的）
 ui:
   reject_reasons: [COT 偏低先稳住, 压力余量不足, 现场条件不具备, 与班长意见不一致, 其他]

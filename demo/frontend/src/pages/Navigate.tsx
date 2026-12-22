@@ -4,7 +4,7 @@ import { online } from '../api'
 import type { OnlineConfig, Snapshot } from '../api'
 import { SYMBOL_TEXT, fmtSim, useNav } from '../lib/useNav'
 import {
-  ConstraintPanel, EventFeed, LastDone, PermitPanel, SfcPanel, SuggestionCard, SummaryPanel, TrendPanel,
+  ConditionsPanel, ConstraintPanel, EventFeed, LastDone, PermitPanel, PostPanel, SfcPanel, SuggestionCard, SummaryPanel, TrendPanel,
 } from '../components/NavParts'
 
 /** 在线导航（§10）：左 SFC；中 状态 + 建议卡 + 预测；右 约束面板；下 趋势与事件流。无执行按钮。 */
@@ -22,8 +22,11 @@ export default function NavigatePage() {
         <SfcPanel snap={snap} />
         <div className="nav-center">
           <StatusLine snap={snap} />
+          {snap.post && <PostPanel snap={snap} />}
           {snap.finished && <SummaryPanel s={snap.summary} />}
+          {snap.permit && !snap.permit.entered && <ConditionsPanel snap={snap} />}
           {snap.permit && !snap.permit.entered && <PermitPanel snap={snap} />}
+          {!(snap.permit && !snap.permit.entered) && !snap.finished && <ConditionsPanel snap={snap} compact />}
           {snap.suggestion && <SuggestionCard key={snap.suggestion.id} snap={snap} reasons={cfg?.reject_reasons ?? []} />}
           {!snap.suggestion && snap.confirm_pending && (
             <div className="panel confirm-box">
@@ -47,19 +50,20 @@ function TopBar({ snap, cfg, connected }: { snap: Snapshot; cfg: OnlineConfig | 
   return (
     <div className="nav-top">
       <b>导航 #{snap.id}</b>
+      <span className="tag">{snap.furnace}</span>
       <span className="tag">{snap.scenario} {snap.scenario_name}</span>
       <span className="tag">本体 {snap.onto_version}（会话锁定）</span>
       <span className="clock">{snap.ts.slice(11)} · 已运行 {fmtSim(snap.t)}</span>
       <span className="spacer" />
       {snap.autopilot.on && <span className="st st-published">自动演示中</span>}
-      {!snap.finished && <>
+      {(!snap.finished || snap.post_active) && <>
         <label className="muted">倍速
           <select value={snap.speed} onChange={(e) => online.control(snap.id, 'speed', Number(e.target.value))}>
             {(cfg?.speeds ?? [1, 5, 10, 30, 60]).map((s) => <option key={s} value={s}>{s}×</option>)}
           </select>
         </label>
         <button className="btn" onClick={() => online.control(snap.id, snap.paused ? 'resume' : 'pause')}>{snap.paused ? '继续' : '暂停'}</button>
-        <button className="btn" onClick={() => confirm('结束本次导航？') && online.control(snap.id, 'stop')}>结束导航</button>
+        <button className="btn" onClick={() => confirm(snap.finished ? '结束投后阶段？' : '结束本次导航？') && online.control(snap.id, 'stop')}>{snap.finished ? '结束投后' : '结束导航'}</button>
       </>}
       <button className="btn primary" onClick={() => window.open(`/dcs/${snap.id}`, `dcs-${snap.id}`, 'width=1280,height=900')}>模拟 DCS 面板 ↗</button>
       <span className={`dot ${connected ? 'on' : ''}`} title={connected ? '已连接' : '连接中断，正在重连'} />

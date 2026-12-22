@@ -1,8 +1,7 @@
 # 实例（开发说明 §6.5）
-furnaces:
-  - {template: GasFurnace, pfx: "01"}             # F-001，全量建模
-affected_furnaces:                                 # 只作为受影响对象
-  - {id: F-002, roles: {feed_p: ["PZT02010A", "PZT02010B", "PZT02010C"], mode: "HZS02001"}}
+furnaces:                                          # 两台炉都由模板实例化；在线导航时选一台，另一台作为受影响对象
+  - {template: GasFurnace, pfx: "01"}             # F-001（历史批次来自此炉）
+  - {template: GasFurnace, pfx: "02"}             # F-002
 shared:
   - {id: FeedHeader, name: 原料总管,   roles: {pressure: "PIC00010.PV"}, supplies: [F-001, F-002]}
   - {id: FuelGas,    name: 燃料气系统, roles: {hv: "AI93001"},           supplies: [F-001, F-002]}

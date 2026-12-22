@@ -30,20 +30,26 @@ def test_f001_instantiated_from_template(onto):
 
 
 def test_ontology_signals_match_simulator_tags(onto):
-    """本体与模拟器各自由模板生成位号，两边必须一致（F-001 + 公用 + F-002）。"""
-    sim_tags = set(build_tagmap(load_sim_config()).all_tags())
+    """本体与模拟器各自由模板生成位号，两边必须一致（两台炉都由模板展开 + 公用）。"""
+    sim_tags = set(build_tagmap(load_sim_config()).all_tags()) | \
+        set(build_tagmap(load_sim_config(overrides={"pfx": "02", "other_pfx": "01"})).all_tags())
     onto_tags = {o.id for o in onto.by_type("Signal")}
     assert sim_tags == onto_tags
 
 
 def test_cross_furnace_from_supplies_relation(onto):
     assert onto.others("FeedHeader", "F-001") == ["F-002"]
-    assert onto.out("CROSS-01", "input") == ["PZT02010A", "PZT02010B", "PZT02010C"]
+    assert onto.others("FeedHeader", "F-002") == ["F-001"]
+    ins = onto.out("CROSS-01", "input")                  # 每台炉都可能是“另一台”：两台炉的原料压力都是输入
+    assert {"PZT02010A", "PZT02010B", "PZT02010C", "PZT01010A"} <= set(ins)
+    assert set(onto.out("ILK-OTHER-FEED-LL", "protects")) == {"F-001", "F-002"}
 
 
 def test_related_loops_inferred_from_relations(onto):
     a = onto.related("SFC:A")
-    assert set(a["loops"]) == {"FIC01000A", "FIC01000B", "QIC01081A", "QIC01081B", "HV01-A", "HV01-B"}
+    assert {l for l in a["loops"] if "01" in l[:6]} == {"FIC01000A", "FIC01000B", "QIC01081A", "QIC01081B", "HV01-A", "HV01-B"}
+    assert {"FIC02000A", "QIC02081B", "HV02-A"} <= set(a["loops"])        # 规则作用于两台炉的同名回路
+    assert set(onto.related("SFC:A", "F-001")["loops"]) == {"FIC01000A", "FIC01000B", "QIC01081A", "QIC01081B", "HV01-A", "HV01-B"}
     assert "TIC01000A.PV" in a["signals"]                 # 经 exit → steady 判据推出
     s17 = onto.related("SFC:17")
     assert "PIC00010.PV" in s17["signals"] and len([l for l in s17["loops"] if l.startswith("FIC0104")]) == 8

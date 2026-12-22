@@ -151,7 +151,8 @@ export type NavAction = {
   from: number; to: number; delta: number; note?: string
 }
 export type Violation = { id: string; name: string; group: string; value: number; bound: number; margin: number; t_s: number; level: string; kind: string; interlock?: string | null }
-export type Prediction = { t: number[]; header: number[]; settle_s: number | null; hearths: Record<string, { cot: number[]; fg_p: number[]; feed_p: number[]; feed_pv: number[] }> }
+export type Prediction = { t: number[]; header: number[]; settle_s: number | null; hearths: Record<string, { cot: number[]; fg_p: number[]; feed_p: number[]; feed_pv: number[] }>
+  band?: { hearths: Record<string, Record<string, [number[], number[]]>>; header: [number[], number[]] } }
 export type Suggestion = {
   id: number; step: string; kind: 'loop' | 'step'; round_no: number | null; status: string; t: number; ts: string
   generated_by: { id: string; type: string; kind: string; version: string; name: string; text?: string; params?: Record<string, any>; ranges?: Record<string, number[]> } | null
@@ -160,7 +161,15 @@ export type Suggestion = {
   prediction: Prediction | null; violations: Violation[]; settle_s?: number | null
   alternative: { note: string; actions: NavAction[]; feed_step: number; prediction: Prediction; violations: Violation[]; settle_s: number | null } | null
   context?: Record<string, any>; reject_reason?: string
+  /** 预测置信度（v0.3 §3.3.4）：low 时不显示预测 */
+  confidence?: { level: 'ok' | 'low'; reasons?: string[]; text?: string; ci?: Record<string, number> }
+  /** 可选做法：最多一条，一句话说明差异 */
+  option?: { id: string; level: string; batches: number | null; text: string; full_text?: string } | null
+  practice?: { symbol: string | null; kept: boolean }
 }
+export type CondItem = { name: string; value: any; key?: string; tag?: string; source: string }
+export type CheckItem = { id: string; text: string; ok: boolean; ready?: boolean; wait_s?: number; expr?: string }
+export type PostStatus = { auto: CheckItem[]; manual: CheckItem[]; elapsed_s: number; active: boolean; all_ok: boolean }
 export type ConstraintRow = {
   id: string; name: string; group: string; scope: string; value: number; limit: number | number[]; op: string
   margin: number | null; level: string; n_beyond: number; n_inputs: number; eta_s: number | null; consequence: string | null
@@ -185,6 +194,8 @@ export type Snapshot = {
   confirm_pending: { id: string; text: string } | null
   recent_ops: { t: number; ts: string; tag: string; old: number; new: number; symbol: string | null; role: string; round: string | null; note: string }[]
   status: { kind: string; text: string }
+  furnace: string; other_furnace: string | null; conditions: CondItem[]
+  post: PostStatus | null; post_active: boolean; pred_checks: { round: string; cot_err: number; t: number }[]
   full?: boolean; error?: string
 }
 export type DcsTag = {
@@ -194,18 +205,19 @@ export type DcsTag = {
 export type OnlineConfig = {
   scenarios: { id: string; name: string; hv: number; header_base?: number; disturbance?: any }[]
   speeds: number[]; reject_reasons: string[]; autopilot: { delay_s: number; scale: number; confirm_field: boolean }
-  symbol_text: Record<string, string>
+  symbol_text: Record<string, string>; furnaces: { id: string; name: string }[]
 }
 
 const S = (id: number) => `/api/online/sessions/${id}`
 export const online = {
   config: () => get<OnlineConfig>('/api/online/config'),
   sessions: () => get<any[]>('/api/online/sessions'),
-  create: (b: { scenario: string; speed: number; autopilot: boolean }) => send<{ id: number; onto_version: string }>('POST', '/api/online/sessions', b),
+  create: (b: { scenario: string; speed: number; autopilot: boolean; furnace?: string }) => send<{ id: number; onto_version: string }>('POST', '/api/online/sessions', b),
   state: (id: number) => get<Snapshot>(S(id)),
   record: (id: number) => get<{ session: any; suggestions: any[]; events: any[] }>(`${S(id)}/record`),
   control: (id: number, action: string, speed?: number) => send('POST', `${S(id)}/control`, { action, speed }),
   permit: (id: number, item: string, checked: boolean) => send('POST', `${S(id)}/permit`, { item, checked }),
+  postCheck: (id: number, item: string, checked: boolean) => send('POST', `${S(id)}/post_check`, { item, checked }),
   enterMain: (id: number) => send('POST', `${S(id)}/enter_main`),
   confirmField: (id: number) => send('POST', `${S(id)}/confirm_field`),
   ack: (id: number, sid: number) => send('POST', `${S(id)}/suggestions/${sid}/ack`),

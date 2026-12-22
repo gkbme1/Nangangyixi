@@ -37,7 +37,7 @@ class Runner:
     def _run(self) -> None:
         dt = online_config()["session"]["tick_wall_s"]
         acc = 0.0
-        while not self.stop_flag and not self.nav.finished:
+        while not self.stop_flag and (not self.nav.finished or self.nav.post_active):   # 完成后继续跑投后阶段
             t0 = time.monotonic()
             if not self.nav.paused:
                 acc += self.nav.speed * dt
@@ -69,6 +69,7 @@ def _get(sid: int) -> NavSession:
 # ------------------------------------------------------------------ models
 class NewSession(BaseModel):
     scenario: str = "S1"
+    furnace: str | None = None          # 被导航的炉（F-001 / F-002）
     speed: float = 10
     autopilot: bool = False
     seed: int = 7
@@ -109,7 +110,18 @@ class Light(BaseModel):
 def config():
     c = online_config()
     scs = load_scenarios()
-    return {"scenarios": [{"id": k, **v} for k, v in scs.items()], "speeds": c["session"]["speeds"],
+    furnaces = []
+    try:
+        con = ctx["con"]()
+        try:
+            from ..ontology import versions as V
+            o = V.load_version(con)
+            furnaces = [{"id": f.id, "name": f.name} for f in o.furnaces()]
+        finally:
+            con.close()
+    except LookupError:
+        pass
+    return {"scenarios": [{"id": k, **v} for k, v in scs.items()], "speeds": c["session"]["speeds"], "furnaces": furnaces,
             "reject_reasons": c["ui"]["reject_reasons"], "autopilot": c["autopilot"],
             "symbol_text": offline_config()["extract"]["symbol_text"]}
 
@@ -117,7 +129,8 @@ def config():
 @router.post("/api/online/sessions")
 def create(req: NewSession):
     try:
-        nav = NavSession(req.scenario, db_path=ctx["db_path"](), seed=req.seed, autopilot=req.autopilot, speed=req.speed)
+        nav = NavSession(req.scenario, furnace=req.furnace, db_path=ctx["db_path"](), seed=req.seed,
+                         autopilot=req.autopilot, speed=req.speed)
     except KeyError as e:
         raise HTTPException(400, str(e))
     except LookupError as e:
@@ -138,7 +151,7 @@ def sessions():
     finally:
         c.close()
     for r in rows:
-        r["live"] = r["id"] in SESSIONS and not SESSIONS[r["id"]].nav.finished
+        r["live"] = r["id"] in SESSIONS and (not SESSIONS[r["id"]].nav.finished or SESSIONS[r["id"]].nav.post_active)
     return rows
 
 
@@ -181,6 +194,7 @@ def control(sid: int, req: Control):
         with nav.lock:
             if not nav.finished:
                 nav._finish("stopped")
+            nav.stop_post()
     else:
         raise HTTPException(400, f"未知操作 {req.action}")
     return {"ok": True, "paused": nav.paused, "speed": nav.speed}
@@ -192,6 +206,18 @@ def permit(sid: int, req: Check):
         _get(sid).check_manual(req.item, req.checked)
     except KeyError:
         raise HTTPException(400, f"无此人工核对项 {req.item}")
+    return {"ok": True}
+
+
+@router.post("/api/online/sessions/{sid}/post_check")
+def post_check(sid: int, req: Check):
+    """投后核对（概要设计 v0.3 §3.4）：勾选人工核对项。"""
+    try:
+        _get(sid).check_post(req.item, req.checked)
+    except KeyError:
+        raise HTTPException(400, f"无此投后核对项 {req.item}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return {"ok": True}
 
 
@@ -306,7 +332,7 @@ async def ws_nav(ws: WebSocket, sid: int):
             if snap["trend"]:
                 t_tr = snap["trend"][-1]["t"]
             await ws.send_json(snap)
-            if nav.finished:
+            if nav.finished and not nav.post_active:
                 await asyncio.sleep(push)
                 snap = await asyncio.to_thread(nav.snapshot, n_ev, t_tr)
                 await ws.send_json(snap)

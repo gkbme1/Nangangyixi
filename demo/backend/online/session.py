@@ -23,7 +23,7 @@ from ..engine.expr import Engine, ExprError
 from ..engine.sfc import SFCRunner
 from ..ontology import versions as V
 from ..ontology.model import Ontology
-from ..predictor.fopdt import online_config
+from ..predictor.fopdt import Action, online_config
 from ..sim.config import load_sim_config
 from ..sim.model import FurnaceSim
 from ..store import db as store
@@ -44,8 +44,8 @@ def load_scenarios() -> dict:
 
 
 class NavSession:
-    def __init__(self, scenario: str = "S1", *, db_path=None, seed: int = 7, autopilot: bool = False,
-                 speed: float = 10.0, onto: Ontology | None = None, persist: bool = True):
+    def __init__(self, scenario: str = "S1", *, furnace: str | None = None, db_path=None, seed: int = 7,
+                 autopilot: bool = False, speed: float = 10.0, onto: Ontology | None = None, persist: bool = True):
         self.cfg = online_config()
         scs = load_scenarios()
         if scenario not in scs:
@@ -58,13 +58,32 @@ class NavSession:
         finally:
             con.close()
         self.version = self.onto.version
-        self.sim = FurnaceSim(load_sim_config(), hv=self.sc.get("hv", 1.0), header_base=self.sc.get("header_base"),
-                              seed=seed, start_ts=datetime.now().replace(microsecond=0), record=False)
-        self.eng = Engine(self.onto)
+        # 选炉（概要设计 v0.3 §3.3.1）：被导航炉由模板实例化；同一公用系统供给的另一台炉作为受影响对象
+        fids = [f.id for f in self.onto.furnaces()]
+        self.fid = furnace or self.onto.meta.get("main_furnace") or fids[0]
+        if self.fid not in fids:
+            raise KeyError(f"本体版本 {self.version} 中无炉 {self.fid}（可选 {fids}）")
+        others = []
+        for s in self.onto.by_type("SharedSystem"):
+            others += [f for f in self.onto.others(s.id, self.fid) if f not in others]
+        self.other = others[0] if others else None
+        ov = {"pfx": self.onto[self.fid].attrs["pfx"]}
+        if self.other and self.other in self.onto.objects and self.onto[self.other].attrs.get("pfx"):
+            ov["other_pfx"] = self.onto[self.other].attrs["pfx"]
+        self.sim = FurnaceSim(load_sim_config(overrides=ov), hv=self.sc.get("hv", 1.0),
+                              header_base=self.sc.get("header_base"), seed=seed,
+                              start_ts=datetime.now().replace(microsecond=0), record=False)
+        self.eng = Engine(self.onto, self.fid)
         self.runner = SFCRunner(self.eng, online=True)
         self.mon = Monitor(self.onto, self.eng, self.cfg["monitor"])
-        self.builder = Builder(self.onto, self.eng, self.mon, self.cfg["suggestion"])
+        self.builder = Builder(self.onto, self.eng, self.mon, self.cfg["suggestion"], full_cfg=self.cfg)
         self.builder.conditions = dict(self.sc.get("conditions", {}))     # 工况标签（原料、投料类型、另一台炉）
+        self.pred_checks: list[dict] = []          # 每轮用实际动作回算的预测误差（置信度依据）
+        self._prev_state = None
+        self._round_rec: dict | None = None
+        self.post: dict | None = None              # 投后核对（概要设计 v0.3 §3.4）
+        self.post_active = False
+        self.post_checks: dict[str, bool] = {}
         self.speed = speed
         self.paused = False
         self.lock = threading.RLock()
@@ -77,7 +96,7 @@ class NavSession:
         self.constraints: list[dict] = []
         self.manual_checks: dict[str, bool] = {}
         self.ops: list[dict] = []
-        self.trend: deque = deque(maxlen=3600)
+        self.trend: deque = deque(maxlen=self.cfg["session"].get("trend_max", 3600))
         self.min_margin: dict[str, dict] = {}
         self.disturbed = False
         self.finished = False
@@ -92,7 +111,13 @@ class NavSession:
         self.pilot_cfg = dict(self.cfg["autopilot"])
         if autopilot:
             self.set_autopilot(True)
-        self._event("session_start", scenario=scenario, scenario_name=self.sc["name"], onto_version=self.version)
+        self._event("session_start", scenario=scenario, scenario_name=self.sc["name"], onto_version=self.version,
+                    furnace=self.fid, other=self.other)
+        self.eng.tick(0.0, self.sim.values)
+        self.eng.cur.update(self.sim.values)
+        self.conditions = self.identify()
+        self.builder.conditions.update(self.condition_tags())
+        self._event("conditions", items=self.conditions, text="工况识别")
 
     # ================================================================ db
     def _con(self) -> sqlite3.Connection:
@@ -101,8 +126,8 @@ class NavSession:
     def _db_create(self) -> int:
         con = self._con()
         try:
-            cur = con.execute("INSERT INTO nav_session (start_ts, onto_version, scenario) VALUES (?,?,?)",
-                              (datetime.now().isoformat(timespec="seconds"), self.version, self.scenario))
+            cur = con.execute("INSERT INTO nav_session (start_ts, onto_version, scenario, furnace) VALUES (?,?,?,?)",
+                              (datetime.now().isoformat(timespec="seconds"), self.version, self.scenario, self.fid))
             con.commit()
             return cur.lastrowid
         finally:
@@ -160,6 +185,107 @@ class NavSession:
             elif not on:
                 self.pilot = None
             self._event("autopilot", on=on, **{k: self.pilot_cfg[k] for k in ("delay_s", "scale")})
+
+    # ------------------------------------------------ 工况识别（v0.3 §3.3.1）
+    def identify(self) -> list[dict]:
+        """启动时识别并显示工况：原料模式、燃料气热值与压力、原料总管压力、另一台炉状态。"""
+        c = self.cfg["conditions"]
+        vals = self.sim.values
+        out = []
+        for key, name in c["from_scenario"].items():
+            out.append({"name": name, "value": self.builder.conditions.get(key), "key": key,
+                        "source": "场景设定（Demo 无对应信号）"})
+        for name, expr in c["signals"].items():
+            if expr.startswith("h."):
+                for hk, h in self.builder.H.items():
+                    v = sig_value(self.eng, vals, expr, {"h": h}, "vote")
+                    out.append({"name": f"{name}（炉膛 {hk}）", "value": None if np.isnan(v) else round(v, 3), "source": expr})
+            else:
+                v = sig_value(self.eng, vals, expr)
+                out.append({"name": name, "value": None if np.isnan(v) else round(v, 3), "source": expr})
+        hv = self.builder.context(vals).get("hv_level")
+        if hv is not None:
+            out.append({"name": "热值等级", "value": hv, "key": "hv_level", "source": "派生量 hv_level"})
+        if self.other:
+            m = self._other_mode()
+            out.append({"name": f"另一台炉 {self.other}", "value": c["mode_text"].get(m, m), "key": "other_furnace",
+                        "tag": self.condition_tags().get("other_furnace"), "source": "本体 supplies 关系 + 运行状态信号"})
+        return out
+
+    def _other_mode(self) -> int | None:
+        try:
+            tag = self.onto.role(self.other, "mode")
+        except KeyError:
+            return None
+        v = self.sim.values.get(tag)
+        return None if v is None else int(round(v))
+
+    def condition_tags(self) -> dict:
+        """识别结果 → 经验匹配用的工况标签。"""
+        out = {}
+        if self.other:
+            m = self._other_mode()
+            if m is not None:
+                out["other_furnace"] = self.cfg["conditions"]["other_furnace_tag"].get(m)
+        return out
+
+    # ------------------------------------------------ 预测置信度（v0.3 §3.3.4）
+    def low_confidence(self) -> list[str]:
+        pc = self.cfg["predictor"]
+        reasons = []
+        hv = sig_value(self.eng, self.sim.values, "FuelGas.hv")
+        lo, hi = pc["valid"]["hv"]
+        if not np.isnan(hv) and not lo <= hv <= hi:
+            reasons.append(f"燃料气热值 {hv:.2f} 超出模型适用范围 {lo}～{hi}")
+        load = self.eng.cur.get(f"DER:load_pct@{self.fid}")
+        lo, hi = pc["valid"]["load_pct"]
+        if load is not None and not np.isnan(load) and not lo <= load <= hi:
+            reasons.append(f"负荷 {load:.0f}% 超出模型适用范围")
+        recent = self.pred_checks[-pc["check_rounds"]:]
+        if recent:
+            err = float(np.mean([x["cot_err"] for x in recent]))
+            if err > pc["max_cot_err"]:
+                reasons.append(f"本次投料最近 {len(recent)} 轮预测误差 {err:.1f} ℃（> {pc['max_cot_err']} ℃）")
+        return reasons
+
+    def _track_round(self, prev_round) -> None:
+        """轮内记录实际设定值与 COT；轮结束时用实际动作回算预测，得到模型误差。"""
+        r = self.runner
+        if not r.is_loop and self._round_rec is None:
+            self._prev_state = None
+            return
+        st = self.builder.state(self.sim.values)
+        if r.round is not None and self._round_rec is None:
+            self._round_rec = {"round": r.round.code, "t0": self.sim.t - 1, "state": self._prev_state or st, "track": []}
+        if self._round_rec is not None:
+            self._round_rec["track"].append((self.sim.t, st))
+            if r.round is None or r.round.code != self._round_rec["round"]:
+                self._finish_round_check()
+        self._prev_state = st
+
+    def _finish_round_check(self) -> None:
+        rec, self._round_rec = self._round_rec, None
+        s0, t0, tr = rec["state"], rec["t0"], rec["track"]
+        if len(tr) < 30:
+            return
+        acts, last = [], {hk: (h.feed_sp, h.qic_op, h.ds_total) for hk, h in s0.hearths.items()}
+        for t, st in tr:
+            for hk, h in st.hearths.items():
+                for i, role in enumerate(("feed_sp", "qic_op", "ds_total")):
+                    v = (h.feed_sp, h.qic_op, h.ds_total)[i]
+                    if not np.isnan(v) and abs(v - last[hk][i]) > 1e-6:
+                        acts.append(Action(t - t0, hk, role, v))
+                last[hk] = (h.feed_sp, h.qic_op, h.ds_total)
+        n = int(tr[-1][0] - t0)
+        pr = self.builder.pred.run(s0, acts, horizon=n)
+        errs = []
+        for hk in s0.hearths:
+            e = [abs(pr.hearths[hk]["cot"][int(t - t0)] - st.hearths[hk].cot) for t, st in tr
+                 if int(t - t0) <= n and not np.isnan(st.hearths[hk].cot)]
+            if e:
+                errs.append(float(np.mean(e)))
+        if errs:
+            self.pred_checks.append({"round": rec["round"], "cot_err": round(max(errs), 2), "t": self.sim.t})
 
     def _pilot_phase(self) -> str:
         st = self.stage
@@ -254,10 +380,13 @@ class NavSession:
     # ================================================================ tick
     def step(self, n: int = 1) -> None:
         for _ in range(n):
-            if self.finished:
+            if self.finished and not self.post_active:
                 return
             with self.lock:
-                self._tick()
+                if self.finished:
+                    self._post_tick()
+                else:
+                    self._tick()
 
     def _tick(self) -> None:
         sim = self.sim
@@ -294,6 +423,7 @@ class NavSession:
             if r["margin"] is not None and r["level"] != "inactive" and (k not in self.min_margin or r["margin"] < self.min_margin[k]["margin"]):
                 self.min_margin[k] = {"id": r["id"], "name": r["name"], "group": r["group"], "margin": r["margin"], "t": t}
         self._alarms_trips()
+        self._track_round(prev_round)
         self._suggestion_cycle(prev_stage, prev_round)
         if int(t) % self.cfg["session"]["trend_every_s"] == 0:
             self._trend_point()
@@ -336,7 +466,9 @@ class NavSession:
 
     # ------------------------------------------------------- suggestions
     def _new_suggestion(self) -> dict:
-        s = self.builder.build(self.runner.code, self.sim.values, self.constraints, self.runner.round_no)
+        self.builder.conditions.update(self.condition_tags())
+        low = self.low_confidence() if self.runner.is_loop else []
+        s = self.builder.build(self.runner.code, self.sim.values, self.constraints, self.runner.round_no, low)
         s.update(t=self.sim.t, ts=self.sim.ts.isoformat(sep=" "), status="shown", round=None)
         self._save_suggestion(s)
         self.suggestions.append(s)
@@ -444,7 +576,7 @@ class NavSession:
 
     # ------------------------------------------------------------ outputs
     def _trend_point(self) -> None:
-        p = {"t": self.sim.t}
+        p = {"t": self.sim.t, "stage": self.stage}
         for expr in self.cfg["session"]["trend_signals"]:
             name = expr.split(".")[-1]
             for hk, h in self.builder.H.items():
@@ -456,6 +588,9 @@ class NavSession:
                 p[f"{name}.{hk}"] = None if v is None or (isinstance(v, float) and np.isnan(v)) else round(float(v), 3)
         load = self.eng.cur.get(f"DER:load_pct@{self.eng.fid}")
         p["load_pct"] = None if load is None or np.isnan(load) else round(float(load), 2)
+        for expr in self.cfg["session"].get("trend_furnace", []):
+            v = sig_value(self.eng, self.sim.values, expr)
+            p[expr.split(".")[-1]] = None if np.isnan(v) else round(float(v), 3)
         self.trend.append(p)
 
     def sfc_view(self) -> list[dict]:
@@ -495,6 +630,8 @@ class NavSession:
                 "last_done": self._last_done(), "confirm_pending": self._confirm_pending(),
                 "recent_ops": self.ops[-self.cfg["session"]["recent_ops"]:], "burners": self.sim.m["burners_per_hearth"],
                 "status": self._status(steady, el, need),
+                "furnace": self.fid, "other_furnace": self.other, "conditions": self.conditions,
+                "post": self.post, "post_active": self.post_active, "pred_checks": self.pred_checks[-5:],
             }
 
     def _last_done(self) -> dict | None:
@@ -514,6 +651,8 @@ class NavSession:
     def _status(self, steady, el, need) -> dict:
         """导航页当前状态一句话（§9.2 循环块逻辑）。"""
         r = self.runner
+        if self.finished and self.post_active:
+            return {"kind": "post", "text": "投料完成，投后核对中"}
         if self.finished:
             return {"kind": "finished", "text": {"completed": "投料完成", "aborted": "导航中止（停车 / 切断进料）",
                                                  "stopped": "已手动结束", "timeout": "超时结束"}.get(self.result, self.result)}
@@ -544,6 +683,10 @@ class NavSession:
         self._close_suggestion("expired")
         self.summary = self._summary()
         self._event("finished", result=result, summary=self.summary)
+        if result == "completed" and self._post_def():
+            self.post_active, self._post_t0 = True, self.sim.t
+            self.post = self.post_status()
+            self._event("post_start", text="投料完成，进入投后核对")
         if self.persist:
             con = self._con()
             try:
@@ -552,6 +695,75 @@ class NavSession:
                 con.commit()
             finally:
                 con.close()
+
+    # ------------------------------------------------ 投后核对（v0.3 §3.4）
+    def _post_def(self) -> dict:
+        for oid in self.runner.seq:
+            p = self.onto[oid].attrs.get("post_check")
+            if p:
+                return p
+        return {}
+
+    def post_status(self) -> dict:
+        p = self._post_def()
+        el = self.sim.t - getattr(self, "_post_t0", self.sim.t)
+        auto = []
+        for it in p.get("auto", []):
+            try:
+                ok = bool(self.eng._val(self.eng.eval(it["expr"])))
+            except (ExprError, KeyError):
+                ok = False
+            auto.append({**it, "ok": ok})
+        manual = [{**m, "ok": bool(self.post_checks.get(m["id"])), "ready": el >= m.get("after_s", 0),
+                   "wait_s": max(0, round(m.get("after_s", 0) - el))} for m in p.get("manual", [])]
+        return {"auto": auto, "manual": manual, "elapsed_s": round(el), "active": self.post_active,
+                "all_ok": all(a["ok"] for a in auto) and all(m["ok"] for m in manual)}
+
+    def check_post(self, item: str, checked: bool = True) -> None:
+        with self.lock:
+            st = self.post_status()
+            m = next((x for x in st["manual"] if x["id"] == item), None)
+            if m is None:
+                raise KeyError(item)
+            if checked and not m["ready"]:
+                raise ValueError(f"“{m['text']}”还需等待 {m['wait_s'] / 60:.0f} 分钟")
+            self.post_checks[item] = checked
+            self._event("post_check", item=item, text=m["text"], checked=checked)
+            self._post_update()
+
+    def _post_tick(self) -> None:
+        self.sim.step()
+        if self.pilot:
+            self.pilot.post_tick()
+        self.n_logs = len(self.sim.op_log)
+        self.eng.tick(self.sim.t, self.sim.values)
+        self.eng.cur.update(self.sim.values)
+        self.constraints = self.mon.update(self.sim.t, self.sim.values, None)
+        self._alarms_trips()
+        if int(self.sim.t) % self.cfg["session"]["trend_every_s"] == 0:
+            self._trend_point()
+        self._post_update()
+        if self.post_active and self.sim.t - self._post_t0 >= self.cfg["post"]["max_s"]:
+            self.post_active = False
+            self._event("post_end", text="投后阶段超时结束", all_ok=self.post["all_ok"])
+
+    def _post_update(self) -> None:
+        prev = self.post
+        self.post = self.post_status()
+        if prev:
+            for a, b in zip(prev["auto"], self.post["auto"]):
+                if a["ok"] != b["ok"]:
+                    self._event("post_check", item=b["id"], text=b["text"], checked=b["ok"], auto=True)
+        if self.post["all_ok"] and self.post_active:
+            self.post_active = False
+            self.summary["post"] = self.post
+            self._event("post_end", text="投后核对全部完成", all_ok=True)
+
+    def stop_post(self) -> None:
+        with self.lock:
+            if self.post_active:
+                self.post_active = False
+                self._event("post_end", text="已结束投后阶段", all_ok=self.post["all_ok"] if self.post else False)
 
     def _summary(self) -> dict:
         """复盘摘要：用时、各步用时与轮数、建议采纳率、执行偏差、最紧余量。"""
@@ -563,6 +775,27 @@ class NavSession:
         done = [s for s in loop_s if s["status"] == "done"]
         diffs = [abs(x["diff"]) for s in done for x in s["deviation"]["rows"] if x["diff"] is not None and x["symbol"] == "FEED_UP"]
         tight = sorted(self.min_margin.values(), key=lambda m: m["margin"] / (abs(self._limit(m["id"])) or 1))[:3]
+        rv = self.cfg.get("review", {})
+        pts = [p for p in self.trend if p["t"] >= rv.get("from_t", 0)]
+        dt = self.cfg["session"]["trend_every_s"] / 60
+        cot = {}
+        if rv.get("cot_constraint") in self.onto.objects:
+            lo, hi = self.onto[rv["cot_constraint"]].attrs["limit"]
+            stages = {self.onto[s].attrs["code"] for s in self.onto.out(rv["cot_constraint"], "bound_to")}
+            cpts = [p for p in pts if not stages or p.get("stage") in stages]      # 只看约束适用的步
+            for hk in self.builder.H:
+                xs = [p.get(f"cot_avg.{hk}") for p in cpts if p.get(f"cot_avg.{hk}") is not None]
+                if xs:
+                    cot[hk] = {"min": round(min(xs), 1), "max": round(max(xs), 1), "range": [lo, hi], "stages": sorted(stages),
+                               "below_min": round(sum(x < lo for x in xs) * dt, 1), "above_min": round(sum(x > hi for x in xs) * dt, 1)}
+        nox = None
+        if rv.get("nox_constraint") in self.onto.objects:
+            lim = self._limit(rv["nox_constraint"])
+            xs = [p["nox"] for p in pts if p.get("nox") is not None]
+            if xs:
+                nox = {"max": round(max(xs), 1), "mean": round(float(np.mean(xs)), 1), "limit": lim,
+                       "over_min": round(sum(x > lim for x in xs) * dt, 1)}
+        errs = [x["cot_err"] for x in self.pred_checks]
         return {
             "result": self.result, "total_min": round(self.sim.t / 60, 1), "steps": steps,
             "suggestions": len(loop_s), "adopted": len(done),
@@ -572,7 +805,12 @@ class NavSession:
             "feed_step_dev_mean": round(float(np.mean(diffs)), 3) if diffs else None,
             "unsteady_ops": sum(1 for e in self.events if e["kind"] == "unsteady_op"),
             "inferred_steps": [e["stage"] for e in self.events if e["kind"] == "inferred"],
-            "tightest_margins": tight, "onto_version": self.version,
+            "tightest_margins": tight, "onto_version": self.version, "furnace": self.fid,
+            "cot": cot, "nox": nox,                                   # 复盘：COT 与 NOx 情况（v0.3 §3.4）
+            "prediction_err": {"rounds": len(errs), "mean": round(float(np.mean(errs)), 2) if errs else None,
+                               "max": round(max(errs), 2) if errs else None},
+            "low_confidence": sum(1 for s in loop_s if (s.get("confidence") or {}).get("level") == "low"),
+            "practice": self.builder.practice,
         }
 
     def _limit(self, cid: str) -> float:

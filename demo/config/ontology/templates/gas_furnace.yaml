@@ -5,6 +5,8 @@ furnace:
   id: "F-0{pfx}"
   design_feed: 40            # t/h，两个炉膛合计【假设】
   roles: {mode: "HZS{pfx}001", trip_first: "FRIST_TRIP_NUM{pfx}"}
+  # 炉级引用：另一台炉被导航时，本炉作为受影响对象所看的信号（不另建信号，指向炉膛 A 的原料压力变送器）
+  ref_roles: {feed_p: ["PZT{pfx}010A", "PZT{pfx}010B", "PZT{pfx}010C"]}
   hearths:
     A: {coils: [1, 2, 3, 4], downstream: C-102, damper: ["HV{pfx}080", "HV{pfx}081"],
         feed_p: ["PZT{pfx}010A", "PZT{pfx}010B", "PZT{pfx}010C"]}

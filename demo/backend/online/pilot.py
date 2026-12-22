@@ -69,3 +69,17 @@ class Pilot(OperatorBot):
             self.schedule(a["t_s"], act)
         self.done_sugs.add(sug["id"])
         self.sub = "acting"
+
+    # 投后阶段（概要设计 v0.3 §3.4）：模拟操作员把 QIC 投自动，再逐项勾选投后核对
+    def post_tick(self) -> None:
+        nav, sim = self.nav, self.sim
+        el = sim.t - getattr(nav, "_post_t0", sim.t)
+        if el >= self.cfg.get("post_auto_after_s", 60):
+            for h in sim.cfg["hearths"]:
+                tag = sim.tm.hearth[h]["qic_mode"]
+                if sim.cmd.get(tag) == 0:
+                    self.write(tag, 1, "投后：QIC 投自动")
+        if el >= self.cfg.get("post_check_after_s", 120) and nav.post:
+            for m in nav.post["manual"]:
+                if m["ready"] and not m["ok"]:
+                    nav.check_post(m["id"], True)

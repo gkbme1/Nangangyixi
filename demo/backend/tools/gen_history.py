@@ -64,7 +64,7 @@ def run_one(args) -> dict:
     ocfg = load_operator_config()
     ocfg["styles"]["mistake_prob"] = 0.0           # 调过头只出现在剧本指定的批次
     standby, post = hist["standby_s"], hist["post_s"]
-    sim = FurnaceSim(hv=spec["hv"], header_base=spec.get("header_base"), qic_mode=spec.get("qic_mode", 1),
+    sim = FurnaceSim(hv=spec["hv"], header_base=spec.get("header_base"), qic_mode=spec.get("qic_mode"),
                      seed=spec["seed"], start_ts=start_dt - timedelta(seconds=standby))
     style = Style.random(np.random.default_rng(spec["seed"]), ocfg, **spec.get("style", {}))
     bot = OperatorBot(sim, style, seed=spec["seed"], ocfg=ocfg, standby_s=standby, post_s=post)

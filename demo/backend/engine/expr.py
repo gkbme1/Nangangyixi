@@ -142,7 +142,25 @@ class Engine:
 
     def _needed_tags(self) -> set[str]:
         ids = [c.id for c in self.criteria] + [d.id for d in self.derived.values()]
-        return {s for s in self.o.signals_closure(ids)}
+        base = set(self.o.signals_closure(ids))
+        main = self.o.meta.get("main_furnace")
+        if not main or main == self.fid:
+            return base
+        # 本体的 uses 关系按主炉解析；导航另一台炉时，把主炉设备上的信号换成本炉同一设备、同一角色的信号
+        out = set()
+        for s in base:
+            devs = self.o.out(s, "measures")
+            mine = [d for d in devs if d == main or d.startswith(main + "/")]
+            if not mine:
+                out.add(s)
+                continue
+            role = self.o[s].attrs.get("role")
+            for d in mine:
+                d2 = self.fid + d[len(main):]
+                if d2 in self.o.objects and role in self.o[d2].attrs.get("roles", {}):
+                    tags = self.o.role(d2, role)
+                    out.update(tags if isinstance(tags, list) else [tags])
+        return out
 
     # ---------------------------------------------------------------- tick
     def tick(self, t: float, values: dict[str, float]) -> dict[str, Held]:
