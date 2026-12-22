@@ -1,0 +1,198 @@
+"""Shared offline data access: effective segments (manual overrides auto),
+signal series resolved through the ontology, per-round features (skeleton +
+parameters + effect) used by the comparison page and experience extraction."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+from ..engine.expr import Engine, Sig
+from ..ontology.model import Ontology
+from ..store.timeseries import read_wide
+
+UI_CFG = Path(__file__).resolve().parents[2] / "config" / "ui.yaml"
+
+
+@lru_cache(maxsize=1)
+def ui_config() -> dict:
+    with open(UI_CFG, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+# ------------------------------------------------------------------ segments
+def segments(con: sqlite3.Connection, batch_id: str) -> list[dict]:
+    """识别结果：同一 (kind, code) 有人工修正时用人工的。"""
+    rows = [dict(r) for r in con.execute("SELECT * FROM segment WHERE batch_id=? ORDER BY start_ts, id", (batch_id,))]
+    best: dict[tuple, dict] = {}
+    for r in rows:
+        k = (r["kind"], r["code"])
+        if k not in best or r["auto_or_manual"] == "manual":
+            best[k] = r
+    out = sorted(best.values(), key=lambda r: (r["start_ts"], 0 if r["kind"] != "round" else 1))
+    labels = {r["segment_id"]: r["label"] for r in con.execute(
+        "SELECT segment_id, label FROM annotation WHERE segment_id IS NOT NULL ORDER BY id")}
+    for r in out:
+        r["label"] = labels.get(r["id"])
+    return out
+
+
+# ------------------------------------------------------------------- signals
+class Resolver:
+    """本体导航表达式（如 h.feed_pv、h.coils.coil_ds、furnace.o2）→ 位号列表（按炉膛分组）。"""
+
+    def __init__(self, onto: Ontology):
+        self.o = onto
+        self.eng = Engine(onto)
+
+    def keys(self, expr: str, hearth: str | None = None) -> list[str]:
+        r = self.eng.eval(expr, {"h": hearth} if hearth else {})
+        if not isinstance(r, Sig):
+            raise ValueError(f"{expr} 不是信号")
+        return r.keys
+
+    def per_hearth(self, expr: str) -> dict[str, list[str]]:
+        if expr.startswith("h."):
+            return {self.o[h].attrs["hearth"]: self.keys(expr, h) for h in self.eng.hearths}
+        return {"": self.keys(expr)}
+
+    def derived_series(self, name: str, wide: pd.DataFrame, hearth: str) -> pd.Series:
+        """少量常用派生量的向量化计算（用于画图，判据仍由引擎逐秒计算）。"""
+        if name == "fg_p_vote":
+            return wide[self.keys("h.fg_p", hearth)].median(axis=1)
+        if name == "feed_p_vote":
+            return wide[self.keys("h.feed_p", hearth)].median(axis=1)
+        raise KeyError(name)
+
+
+def series_for(res: Resolver, wide: pd.DataFrame, expr: str, agg: str = "mean") -> dict[str, pd.Series]:
+    """返回 {炉膛: 序列}；派生量 h.<derived> 走向量化计算。"""
+    out = {}
+    tail = expr.split(".")[-1]
+    if expr.startswith("h.") and tail in res.eng.derived:
+        for h in res.eng.hearths:
+            out[res.o[h].attrs["hearth"]] = res.derived_series(tail, wide, h)
+        return out
+    for h, keys in res.per_hearth(expr).items():
+        cols = wide[keys]
+        out[h] = cols.iloc[:, 0] if len(keys) == 1 else (cols.median(axis=1) if agg == "vote" else cols.mean(axis=1))
+    return out
+
+
+def constraint_margins(onto: Ontology, res: Resolver, wide: pd.DataFrame, ids: list[str]) -> list[dict]:
+    """约束余量（% 限值）：表决值相对联锁值的距离，越小越危险。"""
+    out = []
+    for cid in ids:
+        c = onto.get(cid)
+        if c is None or not isinstance(c.attrs.get("limit"), (int, float)):
+            continue
+        lim, op = float(c.attrs["limit"]), c.attrs["op"]
+        tags = onto.out(cid, "input")
+        groups: dict[str, list[str]] = {}
+        for t in tags:
+            dev = onto.out(t, "measures")[0]
+            label = onto[dev].attrs.get("hearth") or dev
+            groups.setdefault(label, []).append(t)
+        for label, g in groups.items():
+            v = wide[[t for t in g if t in wide]].median(axis=1)
+            m = (v - lim) / lim * 100 if op == "le" else (lim - v) / lim * 100
+            out.append({"id": cid, "name": c.name, "group": label, "series": m.clip(upper=100)})   # ≥100% 视为充足
+    return out
+
+
+def constraint_limit(onto: Ontology, tags: set[str]) -> float:
+    """以这些信号为输入的约束的限值（由本体 input 关系查出，不写约束编号）。"""
+    for c in onto.by_type("Constraint"):
+        if set(onto.out(c.id, "input")) & tags and isinstance(c.attrs.get("limit"), (int, float)):
+            return float(c.attrs["limit"])
+    return 0.0
+
+
+# -------------------------------------------------------------------- rounds
+def load_ops(con: sqlite3.Connection, batch_id: str) -> pd.DataFrame:
+    ops = pd.read_sql("SELECT * FROM op_log WHERE batch_id=? ORDER BY ts, id", con, params=(batch_id,))
+    ops["ts"] = pd.to_datetime(ops["ts"])
+    return ops
+
+
+def _hearth_of_loop(onto: Ontology, loop: str | None) -> str | None:
+    if not loop or loop not in onto.objects:
+        return None
+    for d in onto.out(loop, "controls"):
+        if onto[d].type == "Hearth":
+            return onto[d].attrs["hearth"]
+    return None
+
+
+def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide: pd.DataFrame | None = None,
+                   ts_dir=None) -> list[dict]:
+    """每轮：动作骨架、参数（提量、燃料比例、跟进延时、等待）、效果（COT 最大跌幅、回稳时间、余量）。"""
+    b = dict(con.execute("SELECT * FROM batch WHERE id=?", (batch_id,)).fetchone())
+    segs = segments(con, batch_id)
+    rounds = [s for s in segs if s["kind"] == "round" and s["end_ts"]]
+    if not rounds:
+        return []
+    ops = load_ops(con, batch_id)
+    ops["hearth"] = [_hearth_of_loop(onto, l) for l in ops["loop_ref"]]
+    res = Resolver(onto)
+    if wide is None:
+        tags = sorted({k for e in ("h.cot_avg", "h.fg_p", "h.feed_p") for ks in res.per_hearth(e).values() for k in ks})
+        wide = read_wide(batch_id, tags, ts_dir=ts_dir)
+    cot = series_for(res, wide, "h.cot_avg")
+    fg = series_for(res, wide, "h.fg_p_vote")
+    fg_tags = {k for ks in res.per_hearth("h.fg_p").values() for k in ks}
+    lim_fg = constraint_limit(onto, fg_tags)
+    blocks = {s["code"]: s for s in segs if s["kind"] == "loop"}
+    anns = {r["op_log_id"]: r["label"] for r in con.execute(
+        "SELECT op_log_id, label FROM annotation WHERE op_log_id IS NOT NULL ORDER BY id")}
+    out = []
+    for i, r in enumerate(rounds):
+        st, en = pd.Timestamp(r["start_ts"]), pd.Timestamp(r["end_ts"])
+        o = ops[(ops["ts"] >= st) & (ops["ts"] <= en) & ops["symbol"].notna()]
+        o = o[[anns.get(x) != "irrelevant" for x in o["id"]]]
+        syms = []
+        for s in o["symbol"]:
+            if not syms or syms[-1] != s:
+                syms.append(s)
+
+        def net(sym_up, sym_down):
+            vals = []
+            for h, g in o.groupby("hearth"):
+                g = g[g["symbol"].isin([sym_up, sym_down])]
+                if len(g):
+                    vals.append(float((g["new_value"] - g["old_value"]).sum()))
+            return float(np.mean(vals)) if vals else 0.0
+
+        feed = net("FEED_UP", "FEED_DOWN")
+        fuel = net("FUEL_UP", "FUEL_DOWN") + net("COT_UP", "__")
+        t_feed = o.loc[o["symbol"] == "FEED_UP", "ts"].min()
+        t_fuel = o.loc[o["symbol"].isin(["FUEL_UP", "COT_UP"]), "ts"].min()
+        delay = (t_fuel - t_feed).total_seconds() if pd.notna(t_feed) and pd.notna(t_fuel) else None
+        nxt = rounds[i + 1] if i + 1 < len(rounds) and rounds[i + 1]["parent"] == r["parent"] else None
+        wait_end = pd.Timestamp(nxt["start_ts"]) if nxt else (
+            pd.Timestamp(blocks[r["parent"]]["end_ts"]) if r["parent"] in blocks and blocks[r["parent"]]["end_ts"] else en)
+        win = slice(st, en)
+        drops = [float(cot[h].loc[st:st + pd.Timedelta(seconds=5)].mean() - cot[h].loc[win].min()) for h in cot]
+        out.append({
+            "batch": batch_id, "round": r["code"], "block": r["parent"], "no": int(r["code"].split("#")[1]),
+            "segment_id": r["id"], "start_ts": str(st), "end_ts": str(en),
+            "skeleton": syms, "skeleton_text": "→".join(syms),
+            "feed_step": round(feed, 2), "fuel_delta": round(fuel, 2),
+            "fuel_ratio": round(fuel / feed, 2) if feed > 0.1 else None,
+            "fuel_delay_s": delay, "wait_min": round(max(0.0, (wait_end - en).total_seconds()) / 60, 2),
+            "settle_min": round((en - st).total_seconds() / 60, 2),
+            "cot_drop_max": round(max(drops), 1) if drops else None,
+            "fg_margin_min": round(float(min(fg[h].loc[win].min() for h in fg)) - lim_fg, 1) if fg else None,
+            "hv": b["hv"], "hv_level": b["hv_level"], "result": b["result"], "label": r.get("label"),
+            "n_ops": int(len(o)),
+        })
+    return out
+
+
+def jsonable(x):
+    return json.loads(json.dumps(x, ensure_ascii=False, default=str))

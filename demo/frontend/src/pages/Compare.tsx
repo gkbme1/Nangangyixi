@@ -1,0 +1,116 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { offline, type BatchRow, type RoundFeat } from '../api'
+import { EChart } from '../components/EChart'
+import { GRID, RESULT_LABEL, SERIES, TEXT2 } from '../lib/viz'
+
+type Data = Awaited<ReturnType<typeof offline.compare>>
+
+/** 跨批次对比（§8.4）：同一循环块各轮按起点对齐叠加；动作骨架归类；每轮参数与效果。 */
+export default function ComparePage() {
+  const [sp, setSp] = useSearchParams()
+  const [all, setAll] = useState<BatchRow[]>([])
+  const [data, setData] = useState<Data | null>(null)
+  const [hiSkel, setHiSkel] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState('')
+  const block = sp.get('block') ?? 'A'
+  const sel = (sp.get('batches') ?? '').split(',').filter(Boolean)
+
+  useEffect(() => { offline.batches().then((b) => {
+    setAll(b)
+    if (!sp.get('batches')) setSp({ block, batches: b.filter((x) => x.result !== 'trip').slice(0, 4).map((x) => x.id).join(',') })
+  }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!sel.length) { setData(null); return }
+    setLoading(true)
+    offline.compare(block, sel).then(setData).catch((e) => setErr(String(e))).finally(() => setLoading(false))
+  }, [block, sel.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const colorOf = (bid: string) => SERIES[Math.max(0, all.findIndex((b) => b.id === bid)) % SERIES.length]
+  const toggle = (id: string) => {
+    const n = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]
+    if (n.length > 8) return
+    setSp({ block, batches: n.join(',') })
+  }
+  const inSkel = (r: { batch: string; round: string }) =>
+    !hiSkel || data?.rounds.find((x) => x.batch === r.batch && x.round === r.round)?.skeleton_text === hiSkel
+
+  const charts = useMemo(() => (data?.series_meta ?? []).map((m) => ({
+    meta: m,
+    option: {
+      animation: false,
+      title: { text: `${m.name}（${m.unit}${m.relative ? '，相对轮起点' : ''}）`, textStyle: { fontSize: 12, color: '#1f2328' }, left: 4, top: 0 },
+      grid: { left: 48, right: 12, top: 28, bottom: 28 },
+      tooltip: { trigger: 'item', formatter: (p: any) => `${p.seriesName}<br/>${p.value[0].toFixed(0)} s：${p.value[1].toFixed(2)} ${m.unit}` },
+      xAxis: { type: 'value', name: 's', nameGap: 4, axisLabel: { color: TEXT2, fontSize: 10 }, splitLine: { lineStyle: { color: GRID } } },
+      yAxis: { type: 'value', scale: true, axisLabel: { color: TEXT2, fontSize: 10 }, splitLine: { lineStyle: { color: GRID } } },
+      series: data!.series[m.key].map((s) => ({
+        name: `${s.batch} ${s.round}`, type: 'line', showSymbol: false, data: s.points, color: colorOf(s.batch),
+        lineStyle: { width: inSkel(s) ? 1.5 : 1, opacity: inSkel(s) ? 0.85 : 0.08 }, z: inSkel(s) ? 3 : 1,
+        emphasis: { focus: 'series', lineStyle: { width: 2.5 } },
+      })),
+    },
+  })), [data, hiSkel, all]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const rounds: RoundFeat[] = (data?.rounds ?? []).filter((r) => inSkel(r))
+  const blocks = ['A', 'B', 'C', 'D']
+
+  return (
+    <div className="page">
+      <div className="toolbar">
+        <Link to="/batches" className="muted">← 批次总览</Link>
+        <h2>跨批次对比</h2>
+        <span>循环块</span>
+        {blocks.map((b) => <button key={b} className={`chip ${b === block ? 'on' : ''}`} onClick={() => setSp({ block: b, batches: sel.join(',') })}>{b}</button>)}
+        {loading && <span className="muted">计算中…</span>}
+      </div>
+      <div className="panel batch-pick">
+        <span className="muted">批次（最多 8 个，颜色跟随批次）：</span>
+        {all.map((b) => (
+          <button key={b.id} className={`chip small ${sel.includes(b.id) ? 'on' : ''}`} onClick={() => toggle(b.id)}>
+            {sel.includes(b.id) && <i className="swatch" style={{ background: colorOf(b.id) }} />} {b.id}
+            <span className="muted"> {RESULT_LABEL[b.result]}·{b.strategy ?? '—'}</span>
+          </button>))}
+      </div>
+      {err && <p className="error">{err}</p>}
+      {data && <>
+        <div className="cmp-charts">
+          {charts.map((c) => <div key={c.meta.key} className="panel" style={{ height: 240 }}><EChart option={c.option} /></div>)}
+        </div>
+        <div className="cmp-bottom">
+          <div className="panel">
+            <b>动作骨架</b> <span className="muted">（轮内动作符号去重后的顺序；点击只看这一类）</span>
+            <table className="grid">
+              <thead><tr><th>骨架</th><th className="num">轮数</th></tr></thead>
+              <tbody>{data.skeletons.map((s) => (
+                <tr key={s.skeleton} className={`clickable ${hiSkel === s.skeleton ? 'cur' : ''}`} onClick={() => setHiSkel(hiSkel === s.skeleton ? null : s.skeleton)}>
+                  <td>{s.skeleton.split('→').map((x, i) => <span key={i}>{i > 0 && <span className="arrow"> → </span>}<span className="tag">{x}</span></span>)}</td>
+                  <td className="num">{s.count}</td></tr>))}</tbody>
+            </table>
+          </div>
+          <div className="panel">
+            <b>每轮参数与效果</b> <span className="muted">（{rounds.length} 轮）</span>
+            <table className="grid">
+              <thead><tr><th>批次</th><th>轮</th><th>骨架</th><th className="num">提量 t/h</th><th className="num">燃料 %</th><th className="num">燃料/提量</th>
+                <th className="num">跟进 s</th><th className="num">回稳 min</th><th className="num">轮后等待 min</th><th className="num">COT 最大跌幅</th>
+                <th className="num">燃料气压力余量</th><th>热值</th><th>标注</th></tr></thead>
+              <tbody>{rounds.map((r) => (
+                <tr key={r.batch + r.round}>
+                  <td><i className="swatch" style={{ background: colorOf(r.batch) }} /> <Link to={`/batches/${r.batch}`}>{r.batch}</Link></td>
+                  <td>{r.no}</td><td className="muted">{r.skeleton_text}</td>
+                  <td className="num">{r.feed_step.toFixed(2)}</td><td className="num">{r.fuel_delta.toFixed(2)}</td>
+                  <td className="num">{r.fuel_ratio?.toFixed(2) ?? '—'}</td><td className="num">{r.fuel_delay_s?.toFixed(0) ?? '—'}</td>
+                  <td className="num">{r.settle_min.toFixed(1)}</td><td className="num">{r.wait_min.toFixed(1)}</td>
+                  <td className="num">{r.cot_drop_max?.toFixed(1) ?? '—'}</td><td className="num">{r.fg_margin_min?.toFixed(1) ?? '—'}</td>
+                  <td>{r.hv_level}</td><td>{r.label ? { normal: '正常', over: '过量', under: '不足' }[r.label] : ''}</td>
+                </tr>))}</tbody>
+            </table>
+            <p className="muted">跟进 s：首个燃料动作相对首个提量动作的时间，负值表示先提燃料。</p>
+          </div>
+        </div>
+      </>}
+    </div>
+  )
+}

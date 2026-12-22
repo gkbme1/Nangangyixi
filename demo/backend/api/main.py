@@ -137,6 +137,12 @@ def version_diff(a: str | None = None, b: str = Query(...)):
         c.close()
 
 
+from . import offline as _offline  # noqa: E402
+
+_offline.ctx.update(con=lambda: con(), onto=lambda v: onto(v))
+app.include_router(_offline.router)
+
+
 # ------------------------------------------------------- built frontend (optional)
 DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if DIST.exists():

@@ -52,3 +52,56 @@ export const api = {
   sfc: (v?: string) => get<{ version: string; sequence: (Brief & { attrs: any })[] }>(`/api/ontology/sfc?${q(v)}`),
   object: (id: string, v?: string) => get<ObjectDetail>(`/api/ontology/object/${encodeURIComponent(id)}?${q(v)}`),
 }
+
+// ------------------------------------------------------------------ offline
+export type SegBrief = { kind: string; code: string; s: number; e: number }
+export type BatchRow = {
+  id: string; furnace: string; start_ts: string; result: string; trip_cause: string | null
+  hv: number; hv_level: string; strategy: string | null; total_min: number | null; rounds: number | null
+  cot_min: number | null; feed_p_margin_min: number | null; annotated: number; annotatable: number
+  segments: SegBrief[]
+}
+export type Segment = {
+  id: number; batch_id: string; kind: string; code: string; parent: string | null; start_ts: string
+  end_ts: string | null; auto_or_manual: string; instance_of: string; onto_version: string; name: string
+  label: string | null
+}
+export type TrendSeries = { name: string; hearth: string; dashed?: boolean; constraint?: string; data: (number | null)[] }
+export type Trend = { t0: string; step_s: number; n: number; groups: { name: string; unit: string; bands?: number[]; series: TrendSeries[] }[] }
+export type LogRow = {
+  id: number; ts: string; tag: string; action: string; old: number | null; new: number | null; actor: string
+  source: string; note: string | null; symbol: string | null; loop: string | null; relevant: boolean; label: string | null
+}
+export type Alarm = { id: number; ts_on: string; ts_off: string | null; tag: string; type: string; limit_value: number; value: number }
+export type RoundFeat = {
+  batch: string; round: string; block: string; no: number; segment_id: number; start_ts: string; end_ts: string
+  skeleton: string[]; skeleton_text: string; feed_step: number; fuel_delta: number; fuel_ratio: number | null
+  fuel_delay_s: number | null; wait_min: number; settle_min: number; cot_drop_max: number | null
+  fg_margin_min: number | null; hv: number; hv_level: string; result: string; label: string | null; n_ops: number
+}
+
+async function send<T>(method: string, url: string, body?: any): Promise<T> {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
+  return r.json()
+}
+
+export const offline = {
+  batches: () => get<BatchRow[]>('/api/batches'),
+  batch: (id: string) => get<{ batch: any; segments: Segment[]; log_window: { pre_min: number; post_min: number } }>(`/api/batches/${id}`),
+  trend: (id: string) => get<Trend>(`/api/batches/${id}/trend`),
+  logs: (id: string, p: { segment_id?: number; start?: string; end?: string; pre_min?: number; post_min?: number }) => {
+    const qs = new URLSearchParams(Object.entries(p).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))
+    return get<{ window: (string | null)[]; related: { loops: string[]; signals: string[] }; logs: LogRow[]; alarms: Alarm[] }>(
+      `/api/batches/${id}/logs?${qs}`)
+  },
+  annotate: (a: { op_log_id?: number; segment_id?: number; label: string | null; note?: string }) => send('POST', '/api/annotations', a),
+  preset: (id: string) => send<{ labeled: number }>('POST', `/api/batches/${id}/annotations/preset`),
+  editSegment: (sid: number, start_ts: string, end_ts: string) => send<{ id: number }>('PUT', `/api/segments/${sid}`, { start_ts, end_ts }),
+  revertSegment: (sid: number) => send('DELETE', `/api/segments/${sid}/manual`),
+  compare: (block: string, batches: string[]) =>
+    get<{ block: string; series_meta: { key: string; name: string; unit: string; relative?: boolean }[]
+      series: Record<string, { batch: string; round: string; points: [number, number][] }[]>
+      rounds: RoundFeat[]; skeletons: { skeleton: string; count: number; rounds: string[] }[] }>(
+      `/api/compare?block=${block}&batches=${batches.join(',')}`),
+}

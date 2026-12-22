@@ -1,0 +1,18 @@
+# 页面配置：趋势分组用本体导航表达式引用信号，不写位号。
+trend_groups:
+  - {name: 进料, unit: t/h, series: [{expr: h.feed_pv, label: "进料"}, {expr: h.feed_sp, label: "设定", dashed: true}]}
+  - {name: COT, unit: ℃, series: [{expr: h.cot_avg, label: "COT"}], bands: [780, 800]}
+  - {name: 底部燃料输出, unit: "%", series: [{expr: h.qic_op, label: "QIC"}]}
+  - {name: DS, unit: kg/h, series: [{expr: h.coils.coil_ds, agg: mean, label: "DS/组"}]}
+  - {name: 氧含量, unit: "%", series: [{expr: furnace.o2, label: "O2"}]}
+  - {name: 约束余量, unit: "% 限值", constraints: [LIMIT-02, LIMIT-03, CROSS-01]}
+log_window: {pre_min: 10, post_min: 10}
+trend_step_s: 2
+compare:
+  series:                       # 跨批次对比叠加的量（两个炉膛取平均）
+    - {key: feed_pv, expr: h.feed_pv, name: 进料, unit: t/h, relative: true}
+    - {key: qic_op, expr: h.qic_op, name: QIC 输出, unit: "%", relative: true}
+    - {key: cot_avg, expr: h.cot_avg, name: COT, unit: ℃, relative: true}
+    - {key: fg_p, expr: h.fg_p_vote, name: 燃料气压力, unit: kPa, relative: true}
+  pre_s: 30
+  post_s: 600

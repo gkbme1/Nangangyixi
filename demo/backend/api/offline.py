@@ -1,0 +1,328 @@
+"""Offline API (开发说明 §8.2–8.4): batch overview, detail (trend, log window,
+annotations, boundary edits) and cross-batch comparison."""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from ..offline import data as D
+from ..store.timeseries import read_wide
+
+router = APIRouter(prefix="/api")
+
+# main.py 注入：con() 打开数据库，onto(None) 取当前发布版本
+ctx: dict = {}
+
+
+def _con():
+    return ctx["con"]()
+
+
+def _onto():
+    return ctx["onto"](None)
+
+
+def _rel(ts, t0) -> float:
+    return (pd.Timestamp(ts) - t0).total_seconds()
+
+
+def _clean(v):
+    if isinstance(v, float) and (np.isnan(v) or np.isinf(v)):
+        return None
+    return v
+
+
+def _arr(s: pd.Series, step: int) -> list:
+    x = s.iloc[::step].to_numpy(dtype=float)
+    return [None if np.isnan(v) else round(float(v), 4) for v in x]
+
+
+# ------------------------------------------------------------------ overview
+@router.get("/batches")
+def batches():
+    con = _con()
+    try:
+        out = []
+        n_logs = dict(con.execute("SELECT batch_id, COUNT(*) FROM op_log WHERE symbol IS NOT NULL GROUP BY batch_id").fetchall())
+        n_ann = dict(con.execute(
+            "SELECT o.batch_id, COUNT(DISTINCT a.op_log_id) FROM annotation a JOIN op_log o ON o.id=a.op_log_id "
+            "GROUP BY o.batch_id").fetchall())
+        for b in con.execute("SELECT * FROM batch ORDER BY start_ts"):
+            b = dict(b)
+            st = json.loads(b["stats_json"] or "{}")
+            rec = st.get("recognized", {})
+            t0 = pd.Timestamp(b["start_ts"])
+            segs = [s for s in D.segments(con, b["id"]) if s["end_ts"]]
+            out.append({
+                "id": b["id"], "furnace": b["furnace"], "start_ts": b["start_ts"], "result": b["result"],
+                "trip_cause": b["trip_cause"], "hv": b["hv"], "hv_level": b["hv_level"],
+                "strategy": b["strategy_label"], "total_min": rec.get("total_min", st.get("total_min")),
+                "rounds": sum(rec.get("rounds", {}).values()) if rec else None,
+                "cot_min": st.get("cot_min"), "feed_p_margin_min": st.get("feed_p_margin_min"),
+                "annotated": n_ann.get(b["id"], 0), "annotatable": n_logs.get(b["id"], 0),
+                "segments": [{"kind": s["kind"], "code": s["code"], "s": _rel(s["start_ts"], t0) / 60,
+                              "e": _rel(s["end_ts"], t0) / 60} for s in segs if s["code"] != "PREP"],
+            })
+        return out
+    finally:
+        con.close()
+
+
+# -------------------------------------------------------------------- detail
+@router.get("/batches/{bid}")
+def batch(bid: str):
+    con = _con()
+    try:
+        r = con.execute("SELECT * FROM batch WHERE id=?", (bid,)).fetchone()
+        if not r:
+            raise HTTPException(404, f"无批次 {bid}")
+        b = dict(r)
+        b["stats"] = json.loads(b.pop("stats_json") or "{}")
+        b["style"] = json.loads(b.pop("style_json") or "{}")
+        segs = D.segments(con, bid)
+        onto = _onto()
+        names = {o.attrs["code"]: o.attrs["name"] for o in onto.by_type("Step", "LoopBlock")}
+        for s in segs:
+            s["name"] = names.get(s["code"].split("#")[0], "")
+        return {"batch": b, "segments": segs, "log_window": D.ui_config()["log_window"]}
+    finally:
+        con.close()
+
+
+@router.get("/batches/{bid}/trend")
+def trend(bid: str, step: int | None = None):
+    onto = _onto()
+    cfg = D.ui_config()
+    step = step or cfg["trend_step_s"]
+    res = D.Resolver(onto)
+    tags = set()
+    for g in cfg["trend_groups"]:
+        for s in g.get("series", []):
+            for ks in res.per_hearth(s["expr"]).values():
+                tags |= set(ks)
+        for cid in g.get("constraints", []):
+            if cid in onto.objects:
+                tags |= set(onto.out(cid, "input"))
+    wide = read_wide(bid, sorted(tags))
+    t0 = wide.index[0]
+    groups = []
+    for g in cfg["trend_groups"]:
+        series = []
+        for s in g.get("series", []):
+            for h, ser in D.series_for(res, wide, s["expr"], s.get("agg", "mean")).items():
+                series.append({"name": f"{s['label']} {h}".strip(), "hearth": h, "dashed": s.get("dashed", False),
+                               "data": _arr(ser, step)})
+        for m in D.constraint_margins(onto, res, wide, g.get("constraints", [])):
+            series.append({"name": f"{m['name']} {m['group']}", "hearth": m["group"], "constraint": m["id"],
+                           "data": _arr(m["series"], step)})
+        groups.append({"name": g["name"], "unit": g["unit"], "bands": g.get("bands"), "series": series})
+    return {"t0": str(t0), "step_s": step, "n": len(wide.iloc[::step]), "groups": groups}
+
+
+@router.get("/batches/{bid}/logs")
+def logs(bid: str, start: str | None = None, end: str | None = None, pre_min: float = 10, post_min: float = 10,
+         segment_id: int | None = None):
+    """时间窗内的日志与报警；与当前段对应步 / 循环块相关的回路和信号（由本体关系推出）置顶。"""
+    con = _con()
+    onto = _onto()
+    try:
+        seg = None
+        if segment_id is not None:
+            seg = con.execute("SELECT * FROM segment WHERE id=?", (segment_id,)).fetchone()
+            if seg:
+                start, end = seg["start_ts"], seg["end_ts"]
+        ops = D.load_ops(con, bid)
+        if start and end:
+            lo = pd.Timestamp(start) - pd.Timedelta(minutes=pre_min)
+            hi = pd.Timestamp(end) + pd.Timedelta(minutes=post_min)
+            ops = ops[(ops["ts"] >= lo) & (ops["ts"] <= hi)]
+        else:
+            lo = hi = None
+        related = {"loops": [], "signals": []}
+        if seg and seg["instance_of"] in onto.objects:
+            related = onto.related(seg["instance_of"])
+        rl, rs = set(related["loops"]), set(related["signals"])
+        anns = {}
+        for a in con.execute("SELECT * FROM annotation WHERE op_log_id IS NOT NULL ORDER BY id"):
+            anns[a["op_log_id"]] = {"label": a["label"], "note": a["note"]}
+        rows = []
+        for o in ops.itertuples():
+            relevant = bool(seg) and ((o.loop_ref in rl) or (o.tag in rs))
+            rows.append({"id": o.id, "ts": str(o.ts), "tag": o.tag, "action": o.action,
+                         "old": _clean(o.old_value), "new": _clean(o.new_value), "actor": o.actor, "source": o.source,
+                         "note": o.note, "symbol": o.symbol, "loop": o.loop_ref, "relevant": relevant,
+                         "label": anns.get(o.id, {}).get("label")})
+        rows = [{k: _clean(v) for k, v in r.items()} for r in rows]
+        rows.sort(key=lambda r: (not r["relevant"], r["ts"]))
+        al = [dict(a) for a in con.execute("SELECT * FROM alarm WHERE batch_id=? ORDER BY ts_on", (bid,))]
+        if lo is not None:
+            al = [a for a in al if pd.Timestamp(a["ts_on"]) <= hi and (a["ts_off"] is None or pd.Timestamp(a["ts_off"]) >= lo)]
+        return {"window": [str(lo) if lo is not None else None, str(hi) if hi is not None else None],
+                "related": related, "logs": rows, "alarms": al}
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------- annotations
+class Ann(BaseModel):
+    op_log_id: int | None = None
+    segment_id: int | None = None
+    label: str | None             # None = 清除
+    note: str = ""
+
+
+LOG_LABELS = {"direct", "response", "irrelevant", "unsure"}
+SEG_LABELS = {"normal", "over", "under"}
+
+
+@router.post("/annotations")
+def annotate(a: Ann):
+    if (a.op_log_id is None) == (a.segment_id is None):
+        raise HTTPException(400, "op_log_id 与 segment_id 二选一")
+    allowed = LOG_LABELS if a.op_log_id is not None else SEG_LABELS
+    if a.label is not None and a.label not in allowed:
+        raise HTTPException(400, f"标签只能是 {sorted(allowed)}")
+    con = _con()
+    try:
+        col, val = ("op_log_id", a.op_log_id) if a.op_log_id is not None else ("segment_id", a.segment_id)
+        con.execute(f"DELETE FROM annotation WHERE {col}=?", (val,))
+        if a.label:
+            con.execute(f"INSERT INTO annotation ({col}, label, note, user, ts) VALUES (?,?,?,?,?)",
+                        (val, a.label, a.note, "demo", datetime.now().isoformat(timespec="seconds")))
+        con.commit()
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+@router.post("/batches/{bid}/annotations/preset")
+def preset(bid: str):
+    """一键加载预置标注（演示用）：按动作符号与本体关系给出初始标签，可再人工修改。"""
+    con = _con()
+    onto = _onto()
+    try:
+        segs = D.segments(con, bid)
+        leading = {s for o in onto.by_type("LoopBlock") for s in o.attrs.get("leading", [])}
+        ops = D.load_ops(con, bid)
+        n = 0
+        ops = ops.astype(object).where(ops.notna(), None)
+        for o in ops.itertuples():
+            if o.symbol in leading:
+                lab = "direct"
+            elif o.symbol:
+                lab = "response"
+            elif o.loop_ref is None and o.action in ("SP", "OP"):
+                lab = "irrelevant"           # 不属于本炉任何回路（其他单元操作）
+            elif o.action == "ACK":
+                lab = "irrelevant"
+            else:
+                continue
+            con.execute("DELETE FROM annotation WHERE op_log_id=?", (o.id,))
+            con.execute("INSERT INTO annotation (op_log_id, label, note, user, ts) VALUES (?,?,?,?,?)",
+                        (o.id, lab, "预置", "preset", datetime.now().isoformat(timespec="seconds")))
+            n += 1
+        # 剧本中标记“调过头”的轮 → 过量
+        truth_over = {r["code"] for r in con.execute(
+            "SELECT code FROM truth_segment WHERE batch_id=? AND note LIKE '调过头%'", (bid,))}
+        for s in segs:
+            if s["kind"] == "round" and s["code"] in truth_over:
+                con.execute("DELETE FROM annotation WHERE segment_id=?", (s["id"],))
+                con.execute("INSERT INTO annotation (segment_id, label, note, user, ts) VALUES (?,?,?,?,?)",
+                            (s["id"], "over", "预置", "preset", datetime.now().isoformat(timespec="seconds")))
+        con.commit()
+        return {"labeled": n}
+    finally:
+        con.close()
+
+
+class SegEdit(BaseModel):
+    start_ts: str
+    end_ts: str
+
+
+@router.put("/segments/{sid}")
+def edit_segment(sid: int, e: SegEdit):
+    """人工调整边界：另存一条 manual 记录（自动结果保留，重新识别不会覆盖人工修正）。"""
+    con = _con()
+    try:
+        s = con.execute("SELECT * FROM segment WHERE id=?", (sid,)).fetchone()
+        if not s:
+            raise HTTPException(404, "无此段")
+        if pd.Timestamp(e.end_ts) <= pd.Timestamp(e.start_ts):
+            raise HTTPException(400, "终点须晚于起点")
+        st, en = str(pd.Timestamp(e.start_ts).floor("s")), str(pd.Timestamp(e.end_ts).floor("s"))
+        if s["auto_or_manual"] == "manual":
+            con.execute("UPDATE segment SET start_ts=?, end_ts=? WHERE id=?", (st, en, sid))
+            new_id = sid
+        else:
+            con.execute("DELETE FROM segment WHERE batch_id=? AND kind=? AND code=? AND auto_or_manual='manual'",
+                        (s["batch_id"], s["kind"], s["code"]))
+            cur = con.execute(
+                "INSERT INTO segment (batch_id, kind, code, parent, start_ts, end_ts, auto_or_manual, instance_of, onto_version)"
+                " VALUES (?,?,?,?,?,?,'manual',?,?)",
+                (s["batch_id"], s["kind"], s["code"], s["parent"], st, en, s["instance_of"], s["onto_version"]))
+            new_id = cur.lastrowid
+        con.commit()
+        return {"id": new_id}
+    finally:
+        con.close()
+
+
+@router.delete("/segments/{sid}/manual")
+def revert_segment(sid: int):
+    con = _con()
+    try:
+        s = con.execute("SELECT * FROM segment WHERE id=?", (sid,)).fetchone()
+        if s:
+            con.execute("DELETE FROM segment WHERE batch_id=? AND kind=? AND code=? AND auto_or_manual='manual'",
+                        (s["batch_id"], s["kind"], s["code"]))
+            con.commit()
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+# ------------------------------------------------------------------- compare
+@router.get("/compare")
+def compare(block: str, batches: str):
+    """同一循环块在多个批次中按轮次对齐（每轮起点 = 0）叠加，并列出每轮动作序列与参数。"""
+    onto = _onto()
+    cfg = D.ui_config()["compare"]
+    res = D.Resolver(onto)
+    ids = [b for b in batches.split(",") if b]
+    con = _con()
+    try:
+        out_series = {s["key"]: [] for s in cfg["series"]}
+        table = []
+        for bid in ids:
+            tags = sorted({k for s in cfg["series"] for e in [s["expr"]]
+                           for ks in (res.per_hearth(e if e.split(".")[-1] not in res.eng.derived else "h.fg_p").values())
+                           for k in ks})
+            wide = read_wide(bid, tags)
+            feats = [f for f in D.round_features(con, bid, onto, wide=wide) if f["block"] == block]
+            table.extend(feats)
+            ser = {s["key"]: pd.concat(D.series_for(res, wide, s["expr"]).values(), axis=1).mean(axis=1)
+                   for s in cfg["series"]}
+            for f in feats:
+                st = pd.Timestamp(f["start_ts"])
+                for s in cfg["series"]:
+                    x = ser[s["key"]].loc[st - pd.Timedelta(seconds=cfg["pre_s"]): st + pd.Timedelta(seconds=cfg["post_s"])]
+                    rel = [(t - st).total_seconds() for t in x.index]
+                    base = float(ser[s["key"]].loc[:st].iloc[-1]) if s.get("relative") else 0.0
+                    vals = (x.to_numpy(dtype=float) - base)
+                    out_series[s["key"]].append({"batch": bid, "round": f["round"],
+                                                 "points": [[r, round(float(v), 3)] for r, v in
+                                                            list(zip(rel, vals))[::5] if not np.isnan(v)]})
+        skel: dict[str, list] = {}
+        for f in table:
+            skel.setdefault(f["skeleton_text"], []).append(f"{f['batch']} {f['round']}")
+        return D.jsonable({"block": block, "series_meta": cfg["series"], "series": out_series, "rounds": table,
+                           "skeletons": [{"skeleton": k, "count": len(v), "rounds": v} for k, v in
+                                         sorted(skel.items(), key=lambda kv: -len(kv[1]))]})
+    finally:
+        con.close()

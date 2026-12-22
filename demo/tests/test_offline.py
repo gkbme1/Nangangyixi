@@ -1,0 +1,87 @@
+"""Step 5: offline API (§8.2–8.4) — overview, detail, log window, annotations, boundary edits, compare."""
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.api import main as api_main
+from backend.offline import recognize
+from backend.store import timeseries
+
+
+@pytest.fixture(scope="module")
+def client(history_data):
+    d, con = history_data
+    recognize.main(["--db", str(d / "demo.db")])          # 识别全部批次写库
+    mp = pytest.MonkeyPatch()
+    mp.setattr(api_main, "DB_PATH", d / "demo.db")
+    mp.setattr(timeseries, "TS_DIR", d / "ts")
+    api_main._onto.cache_clear()
+    yield TestClient(api_main.app)
+    api_main._onto.cache_clear()
+    mp.undo()
+
+
+def test_overview(client):
+    rows = client.get("/api/batches").json()
+    assert len(rows) == 12
+    assert {r["result"] for r in rows} == {"normal", "abnormal", "trip"}
+    assert {r["strategy"] for r in rows} == {"feed_first", "fuel_first"}
+    assert all(r["segments"] and r["rounds"] for r in rows)
+
+
+def test_detail_trend_and_related_logs(client):
+    bid = next(r["id"] for r in client.get("/api/batches").json() if r["result"] == "abnormal")
+    d = client.get(f"/api/batches/{bid}").json()
+    seg = next(s for s in d["segments"] if s["code"] == "A#2")
+    assert seg["name"] and seg["onto_version"]
+    t = client.get(f"/api/batches/{bid}/trend").json()
+    assert t["n"] > 1000 and {g["name"] for g in t["groups"]} >= {"进料", "COT"}
+    lg = client.get(f"/api/batches/{bid}/logs", params={"segment_id": seg["id"], "pre_min": 5, "post_min": 5}).json()
+    rel = [r for r in lg["logs"] if r["relevant"]]
+    assert rel and all(not r["relevant"] for r in lg["logs"][len(rel):])     # 相关日志置顶
+    assert any(r["symbol"] == "FEED_UP" for r in rel)
+    assert any(r["loop"] is None and not r["relevant"] for r in lg["logs"])  # 其他单元的无关日志仍在窗口内
+
+
+def test_annotations_and_preset(client):
+    bid = "B-2024-12" if any(r["id"] == "B-2024-12" for r in client.get("/api/batches").json()) else \
+        client.get("/api/batches").json()[0]["id"]
+    n = client.post(f"/api/batches/{bid}/annotations/preset").json()["labeled"]
+    assert n > 50
+    lg = client.get(f"/api/batches/{bid}/logs").json()["logs"]
+    ack = next(r for r in lg if r["action"] == "ACK")
+    assert ack["label"] == "irrelevant"
+    x = lg[0]
+    assert client.post("/api/annotations", json={"op_log_id": x["id"], "label": "unsure"}).json()["ok"]
+    assert client.post("/api/annotations", json={"op_log_id": x["id"], "label": "bogus"}).status_code == 400
+    row = next(r for r in client.get(f"/api/batches/{bid}/logs").json()["logs"] if r["id"] == x["id"])
+    assert row["label"] == "unsure"
+    ov = next(r for r in client.get("/api/batches").json() if r["id"] == bid)
+    assert ov["annotated"] >= n
+
+
+def test_manual_boundary_survives_recognition(client, history_data):
+    d, _ = history_data
+    bid = client.get("/api/batches").json()[0]["id"]
+    seg = next(s for s in client.get(f"/api/batches/{bid}").json()["segments"] if s["code"] == "A#1")
+    st, en = seg["start_ts"][:19], seg["end_ts"][:19]
+    new_end = en[:-2] + ("00" if en[-2:] != "00" else "01")
+    sid = client.put(f"/api/segments/{seg['id']}", json={"start_ts": st, "end_ts": new_end}).json()["id"]
+    assert client.put(f"/api/segments/{seg['id']}", json={"start_ts": en, "end_ts": st}).status_code == 400
+    recognize.main(["--db", str(d / "demo.db"), "--batch", bid])            # 重新识别不覆盖人工修正
+    s2 = next(s for s in client.get(f"/api/batches/{bid}").json()["segments"] if s["code"] == "A#1")
+    assert s2["id"] == sid and s2["auto_or_manual"] == "manual" and s2["end_ts"] == new_end
+    client.delete(f"/api/segments/{sid}/manual")
+    s3 = next(s for s in client.get(f"/api/batches/{bid}").json()["segments"] if s["code"] == "A#1")
+    assert s3["auto_or_manual"] == "auto"
+
+
+def test_compare_rounds_and_skeletons(client):
+    rows = client.get("/api/batches").json()
+    pick = [next(r["id"] for r in rows if r["strategy"] == s and r["result"] == "normal") for s in ("feed_first", "fuel_first")]
+    c = client.get("/api/compare", params={"block": "A", "batches": ",".join(pick)}).json()
+    skel = {s["skeleton"].split("→")[0] for s in c["skeletons"]}
+    assert {"FEED_UP", "FUEL_UP"} <= skel                                    # 两种策略的骨架都出现
+    ff = [r for r in c["rounds"] if r["batch"] == pick[1]]
+    assert ff and all(r["fuel_delay_s"] is None or r["fuel_delay_s"] < 0 for r in ff if r["skeleton"][0] == "FUEL_UP")
+    assert all(len(v) == len(c["rounds"]) for v in c["series"].values())
+    assert all(r["settle_min"] > 0 and r["cot_drop_max"] is not None for r in c["rounds"])
