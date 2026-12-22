@@ -1,3 +1,4 @@
+import { human, stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, type Brief, type ObjectDetail, type TypeInfo, type VersionInfo } from '../api'
@@ -93,7 +94,7 @@ export default function OntologyPage() {
           lineStyle: { color: '#b8bec9', width: 1, curveness: 0.08, opacity: 0.8 },
           data: graph.nodes.map((n) => ({
             id: n.id,
-            name: n.type === 'Signal' ? n.id : n.name,
+            name: n.type === 'Signal' ? n.id : human(n.name),
             type: n.type,
             symbol: SYMBOL[n.type] ?? 'circle',
             symbolSize: SIZE[n.type] ?? Math.min(18, 9 + (nb.get(n.id) ?? 0)),
@@ -147,9 +148,9 @@ export default function OntologyPage() {
         {sfc.map((s, i) => (
           <span key={s.id} className="sfc-item">
             {i > 0 && <span className="arrow">→</span>}
-            <button className={`chip ${s.type === 'LoopBlock' ? 'loop' : ''} ${sel === s.id ? 'on' : ''}`}
+            <button data-code={s.attrs.code} className={`chip ${s.type === 'LoopBlock' ? 'loop' : ''} ${sel === s.id ? 'on' : ''}`}
               title={s.name} onClick={() => setSel(s.id)}>
-              {s.attrs.code}
+              {stepLabel(s.attrs.code)}
               {s.type === 'LoopBlock' && <small> 循环</small>}
             </button>
           </span>
@@ -231,7 +232,7 @@ function Detail({ d, onPick }: { d: ObjectDetail; onPick: (id: string) => void }
         {d.type_label} · <code>{o.id}</code>
         {o.status && <span className="badge">{o.status}</span>}
       </div>
-      <h3 className="det-name">{o.name}</h3>
+      <h3 className="det-name">{o.type === 'LoopBlock' || o.type === 'Step' ? `步序 ${stepLabel(o.attrs.code)}` : human(o.name)}</h3>
 
       {d.sfc && (
         <>
@@ -242,7 +243,7 @@ function Detail({ d, onPick }: { d: ObjectDetail; onPick: (id: string) => void }
                 <code className="expr">{c.expr}</code>
               </div>
             ))}
-            {!d.sfc.criteria.length && <p className="muted">循环块的“轮”由稳态判据与主导动作切分</p>}
+            {!d.sfc.criteria.length && <p className="muted">循环步的“轮”由稳态判据与主导动作切分</p>}
           </Section>
           <Section title="默认规则">
             {d.sfc.rules.map((r) => (
@@ -257,13 +258,13 @@ function Detail({ d, onPick }: { d: ObjectDetail; onPick: (id: string) => void }
           </Section>
           <Section title="操作经验 / 风险经验">
             {[...d.sfc.experiences, ...d.sfc.risks].map((e) => (
-              <div key={e.id} className="card"><b>{e.id}</b> <span className="badge">{e.status}</span><div>{e.attrs.text ?? e.attrs.message}</div></div>
+              <div key={e.id} className="card"><b>{e.id}</b> <span className="badge">{e.status}</span><div>{human(e.attrs.text ?? e.attrs.message)}</div></div>
             ))}
             {!d.sfc.experiences.length && !d.sfc.risks.length && <p className="muted">尚无已发布经验（离线提取并发布后出现）</p>}
           </Section>
           {d.sfc.constraints.length > 0 && (
             <Section title="适用约束">
-              {d.sfc.constraints.map((c) => <Chip key={c.id} id={c.id} label={`${c.id} ${c.name}`} onPick={onPick} />)}
+              {d.sfc.constraints.map((c) => <Chip key={c.id} id={c.id} label={`${c.id} ${human(c.name)}`} onPick={onPick} />)}
             </Section>
           )}
           <Section title={`相关回路（自动推出，${d.sfc.related_loops.length}）`}>
@@ -315,7 +316,7 @@ function Detail({ d, onPick }: { d: ObjectDetail; onPick: (id: string) => void }
           {Object.entries(group(d[dir])).map(([rel, es]) => (
             <div key={rel} className="rel-row">
               <span className="tag">{rel}</span>
-              {es.slice(0, 40).map((e) => <Chip key={e.id} id={e.id} label={e.type === 'Signal' ? e.id : e.name} onPick={onPick} />)}
+              {es.slice(0, 40).map((e) => <Chip key={e.id} id={e.id} label={e.type === 'Signal' ? e.id : human(e.name)} onPick={onPick} />)}
               {es.length > 40 && <span className="muted">…共 {es.length}</span>}
             </div>
           ))}

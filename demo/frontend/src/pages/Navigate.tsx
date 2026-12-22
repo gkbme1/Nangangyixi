@@ -1,3 +1,4 @@
+import { human, stepLabel } from '../lib/steps'
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { online } from '../api'
@@ -80,9 +81,9 @@ function StatusLine({ snap }: { snap: Snapshot }) {
   const p = snap.steady.required ? Math.min(1, snap.steady.elapsed / snap.steady.required) : 0
   return (
     <div className={`panel status-line s-${st.kind}`}>
-      <span className="status-text">{st.text}</span>
+      <span className="status-text">{human(st.text)}</span>
       {st.kind === 'wait_steady' && <span className="steady-bar"><i style={{ width: `${p * 100}%` }} /></span>}
-      {snap.stage && <span className="muted">当前：{snap.stage}{snap.round ? ` · ${snap.round}` : ''}</span>}
+      {snap.stage && <span className="muted">当前：步序 {stepLabel(snap.stage)}{snap.round ? ` · 第 ${snap.round.split('#')[1]} 轮` : ''}</span>}
     </div>
   )
 }
@@ -103,7 +104,7 @@ function RecordView({ id, note }: { id: number; note: string }) {
         <div className="section-title">建议（{rec.suggestions.length}）</div>
         <table className="grid"><thead><tr><th>#</th><th>时间</th><th>步</th><th>轮</th><th>依据</th><th>状态</th><th>预测越界</th></tr></thead>
           <tbody>{rec.suggestions.map((s: any) => (
-            <tr key={s.id}><td>{s.id}</td><td>{s.ts.slice(11)}</td><td>{s.step_code}</td><td>{s.round_no ?? ''}</td><td>{s.generated_by?.id ?? ''}</td><td>{s.status}</td><td>{s.violation_json?.length || ''}</td></tr>))}</tbody></table>
+            <tr key={s.id}><td>{s.id}</td><td>{s.ts.slice(11)}</td><td>{stepLabel(s.step_code)}</td><td>{s.round_no ?? ''}</td><td>{s.generated_by?.id ?? ''}</td><td>{s.status}</td><td>{s.violation_json?.length || ''}</td></tr>))}</tbody></table>
       </div>
       <EventFeed events={rec.events.map((e: any) => ({ ...e.payload, ts: e.ts, kind: e.kind, t: 0 }))} />
     </div>

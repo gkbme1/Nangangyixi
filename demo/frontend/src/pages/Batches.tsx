@@ -3,9 +3,12 @@ import { useNavigate } from 'react-router-dom'
 import { offline, USAGE_TEXT, type BatchRow } from '../api'
 import { EChart } from '../components/EChart'
 import { RESULT_LABEL, SERIES, TEXT2, GRID } from '../lib/viz'
+import { getStages, stepLabel } from '../lib/steps'
 
-const STEP_GRAY = '#b8bec8'
-const BLOCK_COLOR: Record<string, string> = { A: SERIES[2], B: SERIES[0], C: SERIES[6], D: SERIES[1] }
+const STAGE_COLOR: Record<string, string> = { green: SERIES[2], blue: SERIES[0], purple: SERIES[6], orange: SERIES[1], gray: '#7d8594' }
+
+/** 10px 字号下的大致文字宽度：汉字 10，其余 5.6 */
+const textW = (s: string) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 10 : 5.6), 0)
 
 const COND_TEXT = (c: Record<string, string>) => [c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`].filter(Boolean).join(' · ')
 
@@ -49,14 +52,23 @@ export default function BatchesPage() {
   const gantt = useMemo(() => {
     const ys = shown.map((r) => r.id).reverse()
     const data: any[] = []
-    shown.forEach((r) => r.segments.filter((s) => s.kind !== 'round').forEach((s) => {
-      data.push({ value: [ys.indexOf(r.id), s.s, s.e, s.code],
-        itemStyle: { color: s.kind === 'loop' ? BLOCK_COLOR[s.code] ?? STEP_GRAY : STEP_GRAY } })
+    // 每条色条 = 规程步序中的一段（单次步并入所属的负荷段），停车批次只画到停车为止
+    shown.forEach((r) => getStages().forEach((g) => {
+      const parts = r.segments.filter((s) => s.kind !== 'round' && g.codes.includes(s.code))
+      if (!parts.length) return
+      const rounds = r.segments.filter((s) => s.kind === 'round' && g.codes.includes(s.code.split('#')[0])).length
+      data.push({ value: [ys.indexOf(r.id), Math.min(...parts.map((s) => s.s)), Math.max(...parts.map((s) => s.e))],
+        itemStyle: { color: STAGE_COLOR[g.color] }, stage: g, parts, rounds })
     }))
     return {
       animation: false,
       grid: { left: 90, right: 20, top: 10, bottom: 30 },
-      tooltip: { formatter: (p: any) => `${ys[p.value[0]]} · ${p.value[3]}<br/>${p.value[1].toFixed(1)}–${p.value[2].toFixed(1)} min（${(p.value[2] - p.value[1]).toFixed(1)} min）` },
+      tooltip: { formatter: (p: any) => {
+        const d = p.data
+        return [`<b>${ys[p.value[0]]} · 步序 ${d.stage.no} ${d.stage.name}</b>`, d.stage.note,
+          `${p.value[1].toFixed(1)}–${p.value[2].toFixed(1)} min（共 ${(p.value[2] - p.value[1]).toFixed(1)} min${d.rounds ? `，${d.rounds} 轮` : ''}）`,
+          ...(d.parts.length > 1 ? d.parts.map((s: any) => `　${stepLabel(s.code)}：${(s.e - s.s).toFixed(1)} min`) : [])].join('<br/>')
+      } },
       xAxis: { type: 'value', name: '分钟（自批次窗口起点）', nameLocation: 'middle', nameGap: 22, axisLabel: { color: TEXT2 }, splitLine: { lineStyle: { color: GRID } } },
       yAxis: { type: 'category', data: ys, axisLabel: { color: TEXT2 }, axisTick: { show: false } },
       series: [{
@@ -66,10 +78,13 @@ export default function BatchesPage() {
           const a = api.coord([api.value(1), y]); const b = api.coord([api.value(2), y])
           const h = api.size([0, 1])[1] * 0.56
           const w = Math.max(1, b[0] - a[0] - 2)
+          const g = data[params.dataIndex].stage
+          const full = `${g.no} ${g.name}`                       // 放得下写“编号 名称”，再窄只写名称、只写编号
+          const text = w > textW(full) + 6 ? full : w > textW(g.name) + 6 ? g.name : w > textW(g.no) + 4 ? g.no : ''
           return {
             type: 'group', children: [
               { type: 'rect', shape: { x: a[0] + 1, y: a[1] - h / 2, width: w, height: h, r: 3 }, style: api.style() },
-              w > 18 ? { type: 'text', style: { text: data[params.dataIndex].value[3], x: a[0] + 1 + w / 2, y: a[1], fill: '#fff', align: 'center', verticalAlign: 'middle', fontSize: 10 } } : null,
+              text ? { type: 'text', style: { text, x: a[0] + 1 + w / 2, y: a[1], fill: '#fff', align: 'center', verticalAlign: 'middle', fontSize: 10 } } : null,
             ].filter(Boolean),
           }
         },
@@ -111,9 +126,9 @@ export default function BatchesPage() {
         <EChart option={gantt} onClick={(p) => nav(`/batches/${shown.slice().reverse()[p.value[0]].id}`)} />
       </div>
       <div className="legend-row muted">
-        <span><i className="swatch" style={{ background: STEP_GRAY }} />步</span>
-        {Object.entries(BLOCK_COLOR).map(([k, c]) => <span key={k}><i className="swatch" style={{ background: c }} />循环块 {k}</span>)}
-        <span>点击色条进入批次详情</span>
+        <span>规程步序：</span>
+        {getStages().map((g) => <span key={g.no + g.name} title={g.note}><i className="swatch" style={{ background: STAGE_COLOR[g.color] }} />{g.no} {g.name}</span>)}
+        <span>悬停看各步用时，点击色条进入批次详情</span>
       </div>
       <div className="panel">
         <table className="grid">

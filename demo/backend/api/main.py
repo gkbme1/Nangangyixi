@@ -143,6 +143,15 @@ from . import offline as _offline  # noqa: E402
 _offline.ctx.update(con=lambda: con(), onto=lambda v: onto(v), db_path=lambda: DB_PATH)
 app.include_router(_offline.router)
 
+
+@app.get("/api/display/steps")
+def display_steps():
+    """步序显示名（config/ui.yaml）：规程编号 + 名称，页面用它代替内部 SFC 代码。"""
+    from ..offline.data import ui_config
+    ui = ui_config()
+    return {"stages": ui["stages"], "codes": ui["codes"]}
+
+
 from . import online as _online  # noqa: E402
 
 _online.ctx.update(con=lambda: con(), db_path=lambda: DB_PATH)

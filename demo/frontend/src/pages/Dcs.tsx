@@ -1,3 +1,4 @@
+import { stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { online } from '../api'
@@ -31,7 +32,7 @@ export default function DcsPage() {
         <b>模拟 DCS · {snap.furnace}</b>
         <span>会话 #{snap.id} · {snap.scenario} {snap.scenario_name}</span>
         <span className="clock">{snap.ts.slice(11)} · {fmtSim(snap.t)} · {snap.speed}×{snap.paused ? ' · 暂停' : ''}</span>
-        <span className="dcs-stage">导航：{snap.stage ?? '结束'}{snap.round ? ` · ${snap.round}` : ''}</span>
+        <span className="dcs-stage">导航：{snap.stage ? stepLabel(snap.stage) : '结束'}{snap.round ? ` · 第 ${snap.round.split('#')[1]} 轮` : ''}</span>
         <span className="spacer" />
         {msg && <span className="dcs-msg">{msg}</span>}
       </div>

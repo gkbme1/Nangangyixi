@@ -1,3 +1,4 @@
+import { roundLabel, stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { offline, type BatchRow, type RoundFeat } from '../api'
@@ -47,7 +48,7 @@ export default function ComparePage() {
       xAxis: { type: 'value', name: 's', nameGap: 4, axisLabel: { color: TEXT2, fontSize: 10 }, splitLine: { lineStyle: { color: GRID } } },
       yAxis: { type: 'value', scale: true, axisLabel: { color: TEXT2, fontSize: 10 }, splitLine: { lineStyle: { color: GRID } } },
       series: data!.series[m.key].map((s) => ({
-        name: `${s.batch} ${s.round}`, type: 'line', showSymbol: false, data: s.points, color: colorOf(s.batch),
+        name: `${s.batch} ${roundLabel(s.round)}`, type: 'line', showSymbol: false, data: s.points, color: colorOf(s.batch),
         lineStyle: { width: inSkel(s) ? 1.5 : 1, opacity: inSkel(s) ? 0.85 : 0.08 }, z: inSkel(s) ? 3 : 1,
         emphasis: { focus: 'series', lineStyle: { width: 2.5 } },
       })),
@@ -62,8 +63,8 @@ export default function ComparePage() {
       <div className="toolbar">
         <Link to="/batches" className="muted">← 批次总览</Link>
         <h2>跨批次对比</h2>
-        <span>循环块</span>
-        {blocks.map((b) => <button key={b} className={`chip ${b === block ? 'on' : ''}`} onClick={() => setSp({ block: b, batches: sel.join(',') })}>{b}</button>)}
+        <span>步序</span>
+        {blocks.map((b) => <button key={b} className={`chip ${b === block ? 'on' : ''}`} onClick={() => setSp({ block: b, batches: sel.join(',') })}>{stepLabel(b)}</button>)}
         {loading && <span className="muted">计算中…</span>}
       </div>
       <div className="panel batch-pick">

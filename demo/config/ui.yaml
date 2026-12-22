@@ -59,3 +59,24 @@ role_options:
   sec_valve: [[0, 关], [1, 开]]
   qic_mode: [[0, 手动], [1, 自动]]
 role_steps: {feed_sp: 0.5, qic_op: 0.5, damper: 1, coil_ds_sp: 50, nh3_sp: 5, tdic: 0.5}
+
+# 步序显示名（仅显示用）：编号按规程“投料 21 项”。内部仍用 SFC 代码（A/B/C/D 等）做识别、经验和建议。
+#   stages：总览甘特图的色条，每条都对应规程步序；codes：每个 SFC 段的编号与名称。
+stages:
+  - {"no": "13–17", name: 负荷 0–70%,   codes: ["13", A, "17"], color: green,  note: 通料、逐轮提负荷（含调风门、提燃料、监控关键参数），到 70% 后定 DS}
+  - {"no": "18",    name: 二级喷枪,     codes: ["18"],          color: gray,   note: 外操投用二级喷枪}
+  - {"no": "19",    name: 负荷 70–90%,  codes: [B, "19"],       color: blue,   note: 逐轮提负荷，到 90% 后降 DS}
+  - {"no": "20",    name: 负荷 90–100%, codes: [C],             color: purple, note: 逐轮提负荷到满负荷}
+  - {"no": "20",    name: 升 COT,       codes: [D],             color: orange, note: 满负荷后逐轮升 COT、调稀释比}
+  - {"no": "21",    name: 调偏差·控 NOx, codes: ["21"],         color: gray,   note: 调偏差、控 NOx}
+codes:
+  PREP: {"no": "1–12",  name: 投料准备}
+  "13": {"no": "13",    name: 开阀通料}
+  A:    {"no": "13–16", name: 负荷 0–70%}
+  "17": {"no": "17",    name: 定 DS}
+  "18": {"no": "18",    name: 二级喷枪}
+  B:    {"no": "19",    name: 负荷 70–90%}
+  "19": {"no": "19",    name: 降 DS}
+  C:    {"no": "20",    name: 负荷 90–100%}
+  D:    {"no": "20",    name: 升 COT}
+  "21": {"no": "21",    name: 调偏差·控 NOx}

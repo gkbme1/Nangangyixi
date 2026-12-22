@@ -85,3 +85,15 @@ def test_compare_rounds_and_skeletons(client):
     assert ff and all(r["fuel_delay_s"] is None or r["fuel_delay_s"] < 0 for r in ff if r["skeleton"][0] == "FUEL_UP")
     assert all(len(v) == len(c["rounds"]) for v in c["series"].values())
     assert all(r["settle_min"] > 0 and r["cot_drop_max"] is not None for r in c["rounds"])
+
+
+def test_step_display_names_cover_every_sfc_code():
+    """步序显示名（config/ui.yaml）覆盖本体里的每个步 / 循环块，总览色条不漏段、不重复。"""
+    from backend.offline.data import ui_config
+    from backend.ontology.loader import load_definitions
+    ui = ui_config()
+    codes = [str(o.attrs["code"]) for o in load_definitions().by_type("Step", "LoopBlock")]
+    assert set(codes) == set(ui["codes"])
+    staged = [c for s in ui["stages"] for c in s["codes"]]
+    assert sorted(staged) == sorted(c for c in codes if c != "PREP")
+    assert all(s["no"] and s["name"] for s in [*ui["stages"], *ui["codes"].values()])

@@ -1,3 +1,4 @@
+import { human, roundLabel, stepLabel, stepName, stepNo } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EChart } from './EChart'
@@ -21,15 +22,15 @@ export function SfcPanel({ snap }: { snap: Snapshot }) {
           <div key={s.code} className={`sfc-node st-${s.status} ${loop ? 'loop' : ''}`}>
             <div className="sfc-node-head">
               <span className="sfc-icon">{s.status === 'done' ? '✓' : s.status === 'active' ? '▶' : s.status === 'aborted' ? '✕' : s.status === 'fallback' ? '↩' : '○'}</span>
-              <b>{s.code}</b>
-              <span className="sfc-name" title={s.name}>{s.name}</span>
+              <b>{stepNo(s.code)}</b>
+              <span className="sfc-name" title={s.name}>{stepName(s.code)}</span>
             </div>
             {s.start !== null && (
               <div className="muted">
                 {fmtSim(s.start)}{s.end !== null ? ` – ${fmtSim(s.end)}（${((s.end - s.start) / 60).toFixed(1)} min）` : ' 起'}
               </div>
             )}
-            {s.note && <div className="sfc-note">{s.note}</div>}
+            {s.note && <div className="sfc-note">{human(s.note)}</div>}
             {loop && s.rounds.length > 0 && (
               <div className="round-row">
                 {s.rounds.map((r) => (
@@ -198,8 +199,8 @@ function TracePanel({ sessionId, sug }: { sessionId: number; sug: Suggestion }) 
       {T('basis', b?.type === 'Experience' ? '经验' : '规则', b ? 1 : 0)}
       {open.basis && b && (
         <div className="trace-item">
-          <b>{b.id}</b>（{b.type === 'Experience' ? `已发布 ${b.version}` : `默认规则 · ${b.version}`}）{b.name !== b.id ? b.name : ''}
-          {b.text && <div className="trace-text">{b.text}</div>}
+          <b>{b.id}</b>（{b.type === 'Experience' ? `已发布 ${b.version}` : `默认规则 · ${b.version}`}）{b.name !== b.id ? human(b.name) : ''}
+          {b.text && <div className="trace-text">{human(b.text)}</div>}
           {b.evidence?.length > 0 && (
             <div className="trace-sub">证据批次：
               {b.evidence.map((e: any) => (
@@ -217,7 +218,7 @@ function TracePanel({ sessionId, sug }: { sessionId: number; sug: Suggestion }) 
       )}
       {T('risk', '历史风险提示', tr.risks.length)}
       {open.risk && (tr.risks.length ? tr.risks.map((r: any) => (
-        <div key={r.id} className="trace-item risk"><b>{r.id}</b> {r.message}
+        <div key={r.id} className="trace-item risk"><b>{r.id}</b> {human(r.message)}
           {r.evidence?.length > 0 && <div className="trace-sub">证据：{r.evidence.map((e: any) => (
             <Link key={e.batch} className="chip small" target="_blank" to={`/batches/${e.batch}?seg=${sug.step}%23${(e.rounds ?? [])[0]}`}>{e.batch} 第 {(e.rounds ?? []).join(',')} 轮</Link>))}</div>}
           <Src s={r.sources} />
@@ -248,7 +249,7 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
         {snap.confirm_pending && (
           <div className="confirm-box">
             <div><b>{snap.confirm_pending.text}</b></div>
-            <div className="muted">外操完成后点“外操确认”（这是确认，不是执行）。未确认时，若喷枪阀开、压力建立且检测到下一循环块的主导动作，系统会推断推进并标注“系统推断，未人工确认”。</div>
+            <div className="muted">外操完成后点“外操确认”（这是确认，不是执行）。未确认时，若喷枪阀开、压力建立且检测到下一段提负荷的主导动作，系统会推断推进并标注“系统推断，未人工确认”。</div>
             <button className="btn primary" onClick={() => online.confirmField(snap.id)}>外操确认</button>
           </div>
         )}
@@ -262,16 +263,16 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
   return (
     <div className="panel sug-card">
       <div className="sug-head">
-        <h3 className="card-title">第 {sug.round_no} 轮建议 · 循环块 {sug.step}</h3>
+        <h3 className="card-title">步序 {stepLabel(sug.step)} · 第 {sug.round_no} 轮建议</h3>
         <span className={`st st-sug-${sug.status}`}>{SUG_STATUS[sug.status] ?? sug.status}</span>
         {g && <span className="tag">{g.type === 'Experience' ? `经验 ${g.id}（已发布 ${g.version}）` : `规则 ${g.id}（${g.version}）`}</span>}
         <span className="spacer" />
         <span className="muted">{sug.ts.slice(11)} 给出</span>
       </div>
-      {g?.text && <div className="sug-text">{g.text}</div>}
+      {g?.text && <div className="sug-text">{human(g.text)}</div>}
       {sug.practice?.kept && <div className="muted">本次投料保持同一做法（{sym(sug.practice.symbol ?? '')}在先）</div>}
       {sug.option && (
-        <div className="option-line" title={sug.option.full_text}>可选做法 <b>{sug.option.id}</b>（{sug.option.level}{sug.option.batches ? `，${sug.option.batches} 个批次` : ''}）：{sug.option.text}</div>
+        <div className="option-line" title={human(sug.option.full_text)}>可选做法 <b>{sug.option.id}</b>（{sug.option.level}{sug.option.batches ? `，${sug.option.batches} 个批次` : ''}）：{sug.option.text}</div>
       )}
       {sug.confidence?.level === 'low' && (
         <div className="lowconf-box"><b>{sug.confidence.text}</b>：{sug.confidence.reasons?.join('；')}。本轮不显示预测、不做预测校验，约束面板仍实时监控。</div>
@@ -306,7 +307,7 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
       {cur.prediction && <PredChart pred={cur.prediction} rows={snap.constraints} violations={cur.violations} />}
       {sug.cases && <CasesPanel cases={sug.cases} />}
       {sug.risk_hits.length > 0 && (
-        <div className="risk-box">! 历史风险提示：{sug.risk_hits.map((r) => <div key={r.id}><b>{r.id}</b> {r.message}</div>)}</div>
+        <div className="risk-box">! 历史风险提示：{sug.risk_hits.map((r) => <div key={r.id}><b>{r.id}</b> {human(r.message)}</div>)}</div>
       )}
       <div className="toolbar">
         <button className="btn" disabled={sug.status !== 'shown'} onClick={() => online.ack(snap.id, sug.id)}>已阅</button>
@@ -376,7 +377,7 @@ export function CasesPanel({ cases, fallback }: { cases: RefCase[]; fallback?: b
           <thead><tr><th>批次 · 轮</th><th className="num">相似度</th><th>当时状态</th><th>内操做了什么</th><th>之后响应</th><th>COT 5 min</th></tr></thead>
           <tbody>{cases.map((c) => (
             <tr key={c.batch + c.round}>
-              <td><Link to={`/batches/${c.batch}?seg=${encodeURIComponent(c.round)}`} target="_blank">{c.batch} {c.round}</Link></td>
+              <td><Link to={`/batches/${c.batch}?seg=${encodeURIComponent(c.round)}`} target="_blank">{c.batch} {roundLabel(c.round)}</Link></td>
               <td className="num">{Math.round(c.similarity * 100)}%</td>
               <td>负荷 {num(c.state.load, 0)}% · 热值 {c.state.hv}（{c.state.hv_level}）· COT {c.state.cot}</td>
               <td>{c.did.skeleton}{c.did.feed_step ? ` · 提量 ${c.did.feed_step} t/h` : ''}{c.did.fuel_delta ? ` · QIC ${signed(c.did.fuel_delta)}%` : ''}</td>
@@ -396,13 +397,13 @@ function NoAdviceCard({ snap, sug }: { snap: Snapshot; sug: Suggestion }) {
   return (
     <div className="panel sug-card">
       <div className="sug-head">
-        <h3 className="card-title">第 {sug.round_no} 轮 · 循环块 {sug.step}</h3>
+        <h3 className="card-title">步序 {stepLabel(sug.step)} · 第 {sug.round_no} 轮</h3>
         <span className="st st-sug-rejected">{conflict ? '规则冲突' : '无规则覆盖'}</span>
         <span className="spacer" /><span className="muted">{sug.ts.slice(11)}</span>
       </div>
       <div className={conflict ? 'viol-box' : 'lowconf-box'}>
         <b>{conflict ? '不给建议，请人工判断' : (sug.cases?.length ? '无数值建议 · 参照案例仅供参考' : '无规则与案例覆盖，请人工判断')}</b>
-        <div>{cov.text}</div>
+        <div>{human(cov.text)}</div>
       </div>
       <CasesPanel cases={sug.cases ?? []} fallback />
       <div className="muted">系统每 1 分钟重新判断一次；工况回到范围内后恢复正常建议。约束面板仍实时监控。</div>
@@ -425,13 +426,13 @@ export function DataQualityPanel({ snap }: { snap: Snapshot }) {
           <div className="muted">当前位置受影响的判定（不再自动判断，需人工确认）：</div>
           {cur.map((d) => (
             <div key={d.id} className="toolbar">
-              <span>{d.text}（{d.tags.join(', ')}）</span>
+              <span>{human(d.text)}（{d.tags.join(', ')}）</span>
               {d.manual ? <span className="ok-inline">已人工确认</span>
-                : <button className="btn" onClick={() => online.degradedConfirm(snap.id, d.id)}>人工确认：{d.text}成立</button>}
+                : <button className="btn" onClick={() => online.degradedConfirm(snap.id, d.id)}>人工确认：{human(d.text)}成立</button>}
             </div>))}
         </div>
       )}
-      {q.degraded.length > cur.length && <div className="muted">其他位置受影响的判定：{q.degraded.filter((d) => !d.current).map((d) => d.text).join('、')}</div>}
+      {q.degraded.length > cur.length && <div className="muted">其他位置受影响的判定：{q.degraded.filter((d) => !d.current).map((d) => human(d.text)).join('、')}</div>}
     </div>
   )
 }
@@ -442,7 +443,7 @@ export function LastDone({ snap }: { snap: Snapshot }) {
   const dv = d.deviation
   return (
     <div className="panel">
-      <div className="sug-head"><b>上一轮执行对比 · {d.round}</b>
+      <div className="sug-head"><b>上一轮执行对比 · {roundLabel(d.round)}</b>
         <span className={`st ${dv.order_ok && !dv.missing.length ? 'st-confirmed' : 'st-rejected'}`}>{dv.order_ok ? '顺序一致' : '顺序不同'}{dv.missing.length ? ` · 遗漏 ${dv.missing.length}` : ''}{dv.extra.length ? ` · 多余 ${dv.extra.length}` : ''}</span></div>
       <table className="grid">
         <thead><tr><th>动作</th><th>炉膛</th><th className="num">建议</th><th className="num">实际</th><th className="num">差</th></tr></thead>
@@ -489,7 +490,7 @@ export function ConstraintPanel({ rows }: { rows: ConstraintRow[] }) {
               <div key={r.id + r.scope} className={`cons-row lv-${r.level}`}>
                 <div className="cons-top">
                   <span className="lv" style={{ color: lv.color }}>{lv.icon} {lv.text}</span>
-                  <b>{r.name}</b><span className="muted">{r.group}</span>
+                  <b>{human(r.name)}</b><span className="muted">{r.group}</span>
                 </div>
                 <div className="cons-mid">
                   <span className="cons-val">{f.v} <small>{r.unit}</small></span>
@@ -532,7 +533,7 @@ export function TrendPanel({ snap }: { snap: Snapshot }) {
     const top = 24, gap = 30, h = 70
     const grids = TREND_PANELS.map((_, i) => ({ left: 56, right: 16, top: top + i * (h + gap), height: h }))
     const bands = snap.sfc.filter((s) => s.start !== null).map((s, i) => [
-      { xAxis: s.start! / 60, name: ((s.end ?? last) - s.start!) / Math.max(last, 1) > 0.025 ? s.code : '', itemStyle: { color: s.type === 'LoopBlock' ? 'rgba(0,184,148,0.10)' : (i % 2 ? 'rgba(93,100,112,0.06)' : 'rgba(93,100,112,0.12)') } },
+      { xAxis: s.start! / 60, name: ((s.end ?? last) - s.start!) / Math.max(last, 1) > 0.05 ? stepNo(s.code) : '', itemStyle: { color: s.type === 'LoopBlock' ? 'rgba(0,184,148,0.10)' : (i % 2 ? 'rgba(93,100,112,0.06)' : 'rgba(93,100,112,0.12)') } },
       { xAxis: (s.end ?? last) / 60 },
     ])
     const series: any[] = []
@@ -566,17 +567,19 @@ const EV_ICON: Record<string, string> = {
 }
 const EV_CLASS: Record<string, string> = { predicted_violation: 'bad', trip: 'bad', abort: 'bad', unsteady_op: 'warn', stay: 'warn', alarm: 'warn', inferred: 'warn', disturbance: 'warn' }
 
-export function evText(e: NavEvent): string {
+export const evText = (e: NavEvent): string => human(rawEvText(e))
+
+function rawEvText(e: NavEvent): string {
   switch (e.kind) {
-    case 'stage_change': return `进入 ${e.stage} ${e.name ?? ''}`
-    case 'suggestion': return `第 ${e.round_no ?? '-'} 轮建议（${e.step}）${e.generated_by ? ' · ' + e.generated_by : ''}${e.violations ? ` · 预测越界 ${e.violations} 项` : ''}${e.risk_hits?.length ? ' · 命中风险 ' + e.risk_hits.join(',') : ''}`
+    case 'stage_change': return `进入步序 ${stepLabel(e.stage)}`
+    case 'suggestion': return `第 ${e.round_no ?? '-'} 轮建议（${stepLabel(e.step)}）${e.generated_by ? ' · ' + e.generated_by : ''}${e.violations ? ` · 预测越界 ${e.violations} 项` : ''}${e.risk_hits?.length ? ' · 命中风险 ' + e.risk_hits.join(',') : ''}`
     case 'predicted_violation': return `建议 #${e.suggestion} 预测越界：${e.items.map((i: any) => `${i.group} ${i.name} ${(+i.value).toFixed(i.value > 50 ? 1 : 3)}`).join('；')}${e.alternative ? ` → 备选：${e.alternative}` : ''}`
     case 'round_start': return `${e.round} 开始${e.suggestion !== null && e.suggestion !== undefined ? `（对应建议 #${e.suggestion}）` : e.text ? `（${e.text}）` : ''}`
     case 'round_end': return `${e.round} 结束（稳态）`
     case 'executed': return `${e.round} 执行识别：${e.deviation.order_ok ? '顺序一致' : '顺序不同'}${e.deviation.missing.length ? `，遗漏 ${e.deviation.missing.join(',')}` : ''}；提量偏差 ${e.deviation.rows.filter((r: any) => r.symbol === 'FEED_UP' && r.diff !== null).map((r: any) => `${r.hearth} ${signed(r.diff)}`).join(' ') || '—'}`
     case 'unsteady_op': return `未稳态操作：${e.tag}（${sym(e.symbol)}），稳态重新计时`
     case 'stay': return e.text
-    case 'inferred': return `步 ${e.stage} 系统推断完成，未人工确认`
+    case 'inferred': return `步序 ${stepLabel(e.stage)} 系统推断完成，未人工确认`
     case 'field_confirm': return `外操确认：${e.text}（${e.by}）`
     case 'permit_ok': return `许可核对完成，进入主流程`
     case 'alarm': return `报警 ${e.tag} ${e.type}：${e.value}（限 ${e.limit}）`
@@ -632,21 +635,21 @@ export function SummaryPanel({ s }: { s: any }) {
       <div className="summary-grid">
         <table className="grid">
           <thead><tr><th>步</th><th className="num">用时 min</th><th className="num">轮数</th></tr></thead>
-          <tbody>{s.steps.map((x: any) => <tr key={x.code}><td>{x.code}</td><td className="num">{x.min}</td><td className="num">{x.rounds || ''}</td></tr>)}</tbody>
+          <tbody>{s.steps.map((x: any) => <tr key={x.code}><td>{stepLabel(x.code)}</td><td className="num">{x.min}</td><td className="num">{x.rounds || ''}</td></tr>)}</tbody>
         </table>
         <div>
           <div className="section-title">最紧余量</div>
           {s.tightest_margins.map((m: any, i: number) => (
-            <div key={i} className="muted">{m.name} · {m.group}：{m.margin < 0 ? '越限 ' : '余量 '}{num(Math.abs(m.margin), Math.abs(m.margin) < 5 ? 3 : 1)}（{fmtSim(m.t)}）</div>
+            <div key={i} className="muted">{human(m.name)} · {m.group}：{m.margin < 0 ? '越限 ' : '余量 '}{num(Math.abs(m.margin), Math.abs(m.margin) < 5 ? 3 : 1)}（{fmtSim(m.t)}）</div>
           ))}
-          {s.inferred_steps.length > 0 && <div className="muted">系统推断推进：步 {s.inferred_steps.join('、')}</div>}
+          {s.inferred_steps.length > 0 && <div className="muted">系统推断推进：步 {s.inferred_steps.map(stepLabel).join('、')}</div>}
           {s.rejected > 0 && <div className="muted">未采纳建议 {s.rejected} 条</div>}
           <div className="muted">本体版本 {s.onto_version}{s.furnace ? ` · ${s.furnace}` : ''}{s.profile ? ` · 参数组 ${s.profile}` : ''}</div>
         </div>
       </div>
       {(s.cot || s.nox) && <div className="summary-grid2">
         <div>
-          <div className="section-title">COT 情况（{s.cot && Object.values(s.cot)[0] ? `步 ${(Object.values(s.cot)[0] as any).stages.join('/')}，规程 ${(Object.values(s.cot)[0] as any).range.join('～')} ℃` : ''}）</div>
+          <div className="section-title">COT 情况（{s.cot && Object.values(s.cot)[0] ? `${(Object.values(s.cot)[0] as any).stages.map(stepName).join('、')}，规程 ${(Object.values(s.cot)[0] as any).range.join('～')} ℃` : ''}）</div>
           <table className="grid"><thead><tr><th>炉膛</th><th className="num">最低</th><th className="num">最高</th><th className="num">低于下限 min</th><th className="num">高于上限 min</th></tr></thead>
             <tbody>{Object.entries(s.cot ?? {}).map(([hk, c]: [string, any]) => (
               <tr key={hk}><td>{hk}</td><td className="num">{c.min}</td><td className="num">{c.max}</td><td className="num">{c.below_min || ''}</td><td className="num">{c.above_min || ''}</td></tr>))}</tbody></table>

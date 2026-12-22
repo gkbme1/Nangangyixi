@@ -1,3 +1,4 @@
+import { roundLabel, stepLabel, stepNo } from '../lib/steps'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { offline, USAGE_TEXT, type Alarm, type LogRow, type Segment, type Trend } from '../api'
@@ -158,8 +159,8 @@ export default function BatchDetailPage() {
       <div className="seg-strip panel">
         {steps.map((s) => (
           <div key={s.id} className="seg-col">
-            <button className={`chip ${s.kind === 'loop' ? 'loop' : ''} ${sel?.id === s.id ? 'on' : ''}`} title={s.name} onClick={() => zoomTo(s)}>
-              {s.code}{s.auto_or_manual === 'manual' && <sup>人工</sup>}
+            <button data-code={s.code} className={`chip ${s.kind === 'loop' ? 'loop' : ''} ${sel?.id === s.id ? 'on' : ''}`} title={s.name} onClick={() => zoomTo(s)}>
+              {stepLabel(s.code)}{s.auto_or_manual === 'manual' && <sup>人工</sup>}
               <small className="muted"> {((parse(s.end_ts!).getTime() - parse(s.start_ts).getTime()) / 60000).toFixed(1)}′</small>
             </button>
             {s.kind === 'loop' && <div className="round-row">
@@ -175,7 +176,7 @@ export default function BatchDetailPage() {
 
       {sel && (
         <div className="sel-bar panel">
-          <b>{sel.kind === 'round' ? `第 ${sel.code.split('#')[1]} 轮（${sel.parent}）` : `${sel.code} ${sel.name}`}</b>
+          <b>{sel.kind === 'round' ? `步序 ${stepNo(sel.parent ?? '')} · ${roundLabel(sel.code)}` : `步序 ${stepLabel(sel.code)}`}</b>
           <span className="muted">{fmtTime(sel.start_ts)} – {sel.end_ts ? fmtTime(sel.end_ts) : '…'} · {sel.auto_or_manual === 'manual' ? '人工修正' : '自动识别'}</span>
           {sel.kind === 'round' && <span className="label-btns">轮效果：
             {SEG_LABELS.map(([v, t]) => <button key={v} className={`chip small ${sel.label === v ? 'on' : ''}`} onClick={() => label({ segment_id: sel.id }, sel.label, v)}>{t}</button>)}

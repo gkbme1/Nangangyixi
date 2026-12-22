@@ -1,3 +1,4 @@
+import { human, roundLabel, stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type ExpItem, type Report, type Stat } from '../api'
@@ -71,7 +72,7 @@ export default function ExperiencesPage() {
           {!items.length && <p className="muted">还没有经验。先在批次页面识别、标注，然后点“一键提取”。</p>}
           {blocks.map((b) => (
             <div key={b}>
-              <div className="section-title">循环块 {b}</div>
+              <div className="section-title">步序 {stepLabel(b)}</div>
               {shown.filter((i) => i.attrs.bind_to === b).map((i) => (
                 <div key={i.id} className={`exp-card ${selId === i.id ? 'on' : ''} ${i.type === 'RiskPattern' ? 'risk' : ''}`} onClick={() => setSelId(i.id)}>
                   <div className="exp-head">
@@ -83,7 +84,7 @@ export default function ExperiencesPage() {
                     {i.attrs.hv_level && <span className="muted">热值 {i.attrs.hv_level}</span>}
                     {i.attrs.edited && <span className="muted">已编辑</span>}
                   </div>
-                  <div className="exp-text">{i.attrs.text ?? i.attrs.message}</div>
+                  <div className="exp-text">{human(i.attrs.text ?? i.attrs.message)}</div>
                 </div>))}
             </div>))}
         </div>
@@ -98,13 +99,14 @@ export default function ExperiencesPage() {
 
 function Detail({ item, levels, onChanged, setErr }: { item: ExpItem; levels: string[]; onChanged: () => void; setErr: (s: string) => void }) {
   const a = item.attrs
+  const text0 = human(a.text ?? a.message)
   const [level, setLevel] = useState(a.level ?? a.level_suggested ?? levels[0])
-  const [text, setText] = useState(a.text ?? a.message ?? '')
+  const [text, setText] = useState(text0)
   const [cond, setCond] = useState(a.conditions ?? a.trigger ?? '')
   const [params, setParams] = useState<Record<string, Stat>>(a.params ?? {})
   const editable = item.status === 'draft' || item.status === 'confirmed'
   const isRisk = item.type === 'RiskPattern'
-  const dirty = text !== (a.text ?? a.message ?? '') || cond !== (a.conditions ?? a.trigger ?? '') || JSON.stringify(params) !== JSON.stringify(a.params ?? {})
+  const dirty = text !== text0 || cond !== (a.conditions ?? a.trigger ?? '') || JSON.stringify(params) !== JSON.stringify(a.params ?? {})
 
   const save = async () => {
     try {
@@ -119,7 +121,7 @@ function Detail({ item, levels, onChanged, setErr }: { item: ExpItem; levels: st
     <div>
       <div className="exp-head">
         <h3>{item.id}</h3><span className={`st st-${item.status}`}>{STATUS[item.status]}</span>
-        <span className="muted">{item.name} · 提取自本体 {a.extracted_from}{a.confirmed_by && ` · 确认人 ${a.confirmed_by}`}</span>
+        <span className="muted">{human(item.name)} · 提取自本体 {a.extracted_from}{a.confirmed_by && ` · 确认人 ${a.confirmed_by}`}</span>
       </div>
       <div className="section">
         <div className="section-title">{isRisk ? '1 触发条件（代入建议幅度 proposed.*）' : '1 适用条件'}</div>
@@ -199,14 +201,14 @@ function ReportView({ r }: { r: Report }) {
         </div>
         <div>
           <div className="section-title">2 建议幅度 vs 历史实际（实际 − 建议；MAE 与 P25～P75）</div>
-          <table className="grid"><thead><tr><th>循环块</th><th>参数</th><th className="num">候选版本</th><th className="num">当前版本</th><th>候选版本依据</th></tr></thead>
+          <table className="grid"><thead><tr><th>步序</th><th>参数</th><th className="num">候选版本</th><th className="num">当前版本</th><th>候选版本依据</th></tr></thead>
             <tbody>{Object.entries(r.advice.blocks).map(([b, x]) => (
-              <tr key={b}><td>{b}</td><td>{PARAM[x.param] ?? x.param}</td><td className="num">{fmt(x.candidate)}</td><td className="num">{fmt(x.current)}</td>
+              <tr key={b}><td>{stepLabel(b)}</td><td>{PARAM[x.param] ?? x.param}</td><td className="num">{fmt(x.candidate)}</td><td className="num">{fmt(x.current)}</td>
                 <td className="muted">{Object.entries(x.sources_candidate).map(([k, n]) => `${k}×${n}`).join('，') || '无可比'}</td></tr>))}</tbody></table>
           <div className="section-title" style={{ marginTop: 10 }}>3 风险经验对历史问题轮的命中</div>
           <table className="grid"><thead><tr><th>问题轮</th><th>类型</th><th className="num">实际提量</th><th>命中</th></tr></thead>
             <tbody>{r.advice.risk_hits.map((h) => (
-              <tr key={h.batch + h.round}><td><Link to={`/batches/${h.batch}?seg=${h.round.replace('#', '%23')}`}>{h.batch} {h.round}</Link></td>
+              <tr key={h.batch + h.round}><td><Link to={`/batches/${h.batch}?seg=${h.round.replace('#', '%23')}`}>{h.batch} {roundLabel(h.round)}</Link></td>
                 <td>{{ trip: '停车', abnormal: '异常', label: '标注过量/不足' }[h.kind] ?? h.kind}</td><td className="num">{h.feed_up}</td>
                 <td>{h.hit.length ? h.hit.join('、') : <span className="error">未命中</span>}</td></tr>))}</tbody></table>
         </div>

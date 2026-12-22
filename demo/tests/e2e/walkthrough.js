@@ -36,7 +36,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const normal = rows.find((r) => r.result === 'normal')
   await page.goto(`${B}/batches/${normal.id}`)
   await page.waitForSelector('.seg-strip .chip')
-  const aCol = page.locator('.seg-col', { has: page.locator('button.chip.loop', { hasText: /^A/ }) })
+  const aCol = page.locator('.seg-col', { has: page.locator('button.chip.loop[data-code="A"]') })
   await aCol.locator('.round-row button').nth(1).click()
   await page.waitForSelector('table.logs tbody tr')
   const pre = await page.locator('.logs-grid input[type=number]').first().inputValue()
@@ -118,7 +118,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   // 6. 本体浏览：循环块 A；原料总管供给 F-001、F-002
   await page.goto(B + '/ontology')
   await page.waitForSelector('.sfc-strip .chip')
-  await page.locator('.sfc-strip .chip', { hasText: /^A/ }).click()
+  await page.locator('.sfc-strip .chip[data-code="A"]').click()
   await page.waitForSelector('.detail .rel-row')
   await sleep(500)
   const dA = await page.locator('.detail').innerText()
@@ -157,7 +157,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   check('在线1a 选炉与工况识别', furOpts.join(',') === 'F-001,F-002' && /原料模式/.test(condTxt) && /热值等级/.test(condTxt) && /另一台炉 F-002/.test(condTxt),
     `炉号可选 ${furOpts.join('/')}；工况：${condTxt.split('\n').filter((l) => /原料模式|投料类型|热值等级|另一台炉/.test(l)).join(' · ')}`)
   await page.getByRole('button', { name: '进入主流程' }).click()
-  await page.waitForFunction(() => /13|循环块 A/.test(document.querySelector('.status-line')?.textContent || ''), null, { timeout: 120000 })
+  await page.waitForFunction(() => /步序 13/.test(document.querySelector('.status-line')?.textContent || ''), null, { timeout: 120000 })
   check('在线1 S2 许可核对', (await st()).stage !== 'PREP', 'DCS 面板切运行、开两只切断阀，导航页勾选人工项后进入主流程')
 
   // 2. 13 → A：等待稳态 → 建议卡，依据为已发布经验；点开依据到证据批次与轮次
