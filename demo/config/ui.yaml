@@ -16,3 +16,17 @@ compare:
     - {key: fg_p, expr: h.fg_p_vote, name: 燃料气压力, unit: kPa, relative: true}
   pre_s: 30
   post_s: 600
+
+# 在线页 / 模拟 DCS 的显示名称（仅显示用）
+role_names:
+  feed_sp: 进料量设定
+  qic_op: 燃料 QIC 输出
+  qic_mode: QIC 模式（1 自动 / 0 手动）
+  damper: 风门开度
+  sec_valve: 二级喷枪阀
+  feed_valve: 进料切断阀
+  tdic: COT 偏差控制输出
+  coil_ds_sp: 稀释蒸汽设定
+  nh3_sp: 氨水流量设定
+  mode: 全炉模式（0 热备 / 1 运行 / 2 停车）
+loop_kind_names: {feed: 进料, heat: 燃料, damper: 风门, secondary_burner: 二级喷枪, cot_balance: COT 偏差, ds: 稀释蒸汽, nh3: 脱硝氨水, switch: 开关 / 模式}

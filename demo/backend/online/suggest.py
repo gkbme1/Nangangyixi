@@ -1,0 +1,307 @@
+"""Suggestion generation and basis chain (开发说明 §9.3, §6.6, §7.5).
+
+- §7.5 matching (engine/advice.py) picks a published experience or the default rule;
+- actions follow its skeleton; target tags come from the ontology loops the
+  rule/experience acts on (one row per hearth);
+- the predictor checks the result against ontology constraints; on a
+  predicted violation an alternative is built by type and predicted again.
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+import numpy as np
+
+from ..engine import advice
+from ..engine.expr import Engine, Sig
+from ..ontology.model import Ontology
+from ..predictor.fopdt import Action, HearthState, Prediction, Predictor, State
+from .monitor import Monitor
+
+
+def sig_values(eng: Engine, values: dict, expr: str, binding: dict | None = None) -> list[float]:
+    r = eng.eval(expr, binding or {})
+    if isinstance(r, Sig):
+        return [float(values.get(k, np.nan)) for k in r.keys]
+    return [float(r)]
+
+
+def sig_value(eng, values, expr, binding=None, how="mean") -> float:
+    v = [x for x in sig_values(eng, values, expr, binding) if not np.isnan(x)]
+    if not v:
+        return float("nan")
+    return float(np.median(v) if how == "vote" else np.sum(v) if how == "sum" else np.mean(v))
+
+
+class Builder:
+    def __init__(self, onto: Ontology, eng: Engine, monitor: Monitor, cfg: dict, predictor: Predictor | None = None):
+        self.o, self.e, self.mon, self.cfg = onto, eng, monitor, cfg
+        self.pred = predictor or Predictor()
+        self.H = {onto[h].attrs["hearth"]: h for h in eng.hearths}
+
+    # --------------------------------------------------------------- state
+    def state(self, values: dict) -> State:
+        e = self.e
+        hs = {}
+        for hk, h in self.H.items():
+            b = {"h": h}
+            hs[hk] = HearthState(
+                feed_pv=sig_value(e, values, "h.feed_pv", b), feed_sp=sig_value(e, values, "h.feed_sp", b),
+                qic_op=sig_value(e, values, "h.qic_op", b), cot=sig_value(e, values, "h.cot_avg", b),
+                fg_p=sig_value(e, values, "h.fg_p", b, "vote"), feed_p=sig_value(e, values, "h.feed_p", b, "vote"),
+                ds_total=sig_value(e, values, "h.coils.coil_ds", b, "sum"))
+        return State(hs, sig_value(e, values, "FeedHeader.pressure"), sig_value(e, values, "FuelGas.hv"))
+
+    def context(self, values: dict) -> dict[str, Any]:
+        """匹配条件用的上下文：派生量（热值等级、负荷）由引擎在线计算。"""
+        ctx = {}
+        for name, d in self.e.derived.items():
+            if d.attrs.get("scope") in ("furnace", "global"):
+                x = self.e.cur.get(f"DER:{name}@{self.e.fid}")
+                if x is not None:
+                    ctx[name] = x.item() if hasattr(x, "item") else x
+        return ctx
+
+    # --------------------------------------------------------------- loops
+    def _hearth_of(self, dev: str) -> str | None:
+        ob = self.o[dev]
+        if ob.type == "Hearth":
+            return ob.attrs["hearth"]
+        for hk, h in self.H.items():
+            if dev in self.o.coils(h):
+                return hk
+        return None
+
+    def loops(self, kind: str) -> dict[str, list]:
+        """回路类型 → 各炉膛的回路对象（由本体 controls 关系定位）。"""
+        out: dict[str, list] = {}
+        for lid in self.o.loops_of_kind(self.e.fid, kind):
+            for dev in self.o.out(lid, "controls"):
+                hk = self._hearth_of(dev)
+                if hk:
+                    out.setdefault(hk, []).append(self.o[lid])
+        return out
+
+    @staticmethod
+    def _tags(lp, part: str) -> list[str]:
+        t = lp.attrs.get(part)
+        return t if isinstance(t, list) else [t] if t else []
+
+    # ------------------------------------------------------------- building
+    def _rule_of(self, code: str):
+        r = advice.bound(self.o, code, "Rule")
+        return r[0] if r else None
+
+    def build(self, code: str, values: dict, cur_rows: list[dict], round_no: int) -> dict:
+        ob = self.o[f"SFC:{code}"]
+        ctx = self.context(values)
+        if ob.type != "LoopBlock":
+            return self._step_card(code, ob)
+        ch = advice.select(self.o, code, ctx, self.e)
+        if ch is None:
+            return self._step_card(code, ob)
+        st = self.state(values)
+        p = dict(ch.params)
+        rule = self._rule_of(code)
+        rp = dict(rule.attrs.get("params", {})) if rule else {}
+        for k, v in rp.items():                        # 经验没有的参数（如 D 的 DS 步长）取默认规则
+            p.setdefault(k, v)
+        acts, feed_step = self._actions(code, ob, ch.skeleton, p, st, values, rule)
+        sug = {
+            "step": code, "kind": "loop", "round_no": round_no + 1, "context": ctx,
+            "generated_by": {"id": ch.source.id, "type": ch.source.type, "kind": ch.kind, "version": self.o.version,
+                             "name": ch.source.name, "text": ch.source.attrs.get("text"),
+                             "params": p, "ranges": {k: list(v) for k, v in ch.ranges.items()}},
+            "skeleton": ch.skeleton, "actions": acts, "feed_step": feed_step,
+            "wait_min": p.get("wait_min"),
+        }
+        proposed = {"feed_step": feed_step, "fuel_ratio": p.get("fuel_ratio"), "fuel_delay_s": p.get("fuel_delay_s")}
+        sug["risk_hits"] = [{"id": r.id, "message": r.attrs.get("message"), "trigger": r.attrs.get("trigger"),
+                             "evidence": r.attrs.get("evidence")}
+                            for r in advice.risk_hits(self.o, code, ctx, proposed, self.e)]
+        sug["checked_by"] = sorted({g.cid for g in self.mon.groups
+                                    if not self.o.out(g.cid, "bound_to") or f"SFC:{code}" in self.o.out(g.cid, "bound_to")})
+        pr, viol = self._predict(st, acts, cur_rows, code)
+        sug["prediction"], sug["violations"], sug["settle_s"] = pr.to_dict(), viol, pr.settle_s
+        sug["alternative"] = self._alternative(code, ob, ch.skeleton, p, st, values, rule, cur_rows, viol, pr) if viol else None
+        return sug
+
+    def _step_card(self, code: str, ob) -> dict:
+        rule = self._rule_of(code)
+        return {"step": code, "kind": "step", "round_no": None,
+                "generated_by": {"id": rule.id, "type": "Rule", "kind": "rule", "version": self.o.version,
+                                 "name": rule.name, "text": rule.attrs.get("action")} if rule else None,
+                "text": (rule.attrs.get("action") if rule else ob.attrs["name"]),
+                "hint": rule.attrs.get("hint") if rule else None,
+                "confirm": ob.attrs.get("confirm"), "actions": [], "risk_hits": [], "checked_by": [],
+                "prediction": None, "violations": [], "alternative": None}
+
+    def _actions(self, code, ob, skeleton, p, st: State, values, rule, steps: int = 1, gap: float = 0.0):
+        c = self.cfg
+        acts: list[dict] = []
+        hv = st.hv
+        design = float(self.e.eval("furnace.design_feed")) / max(1, len(self.H))
+        rng = ob.attrs.get("range") or {}
+        feed_step = 0.0
+        stag = c["stagger_s"]
+        if "FEED_UP" in skeleton:
+            lim = rng.get("load_max", 100) / 100 * design
+            fl, hl = self.loops("feed"), self.loops("heat")
+            step_total = min(float(p.get("feed_step", 0)), max(0.0, lim - max(s.feed_sp for s in st.hearths.values())))
+            feed_step = round(step_total, 2)
+            delay = float(p.get("fuel_delay_s") or 0)
+            per = step_total / steps
+            for k in range(steps):
+                t0 = k * gap
+                t_feed, t_fuel = (t0, t0 + delay) if delay >= 0 else (t0 - delay, t0)
+                for i, hk in enumerate(sorted(st.hearths)):
+                    s = st.hearths[hk]
+                    sp = s.feed_sp + per * (k + 1)
+                    lp = fl[hk][0]
+                    acts.append({"t_s": t_feed + i * stag, "hearth": hk, "loop": lp.id, "tags": self._tags(lp, "sp"),
+                                 "symbol": "FEED_UP", "role": "feed_sp", "from": round(s.feed_sp + per * k, 2),
+                                 "to": round(sp, 2), "delta": round(per, 2)})
+                    dq = per * float(p.get("fuel_ratio", 0)) + float(p.get("_extra_qic", {}).get(hk, 0)) / steps
+                    hlp = hl[hk][0]
+                    acts.append({"t_s": t_fuel + i * stag, "hearth": hk, "loop": hlp.id, "tags": self._tags(hlp, "op"),
+                                 "symbol": "FUEL_UP", "role": "qic_op", "from": round(s.qic_op + (dq * k), 2),
+                                 "to": round(s.qic_op + dq * (k + 1), 2), "delta": round(dq, 2)})
+        if "COT_UP" in skeleton:
+            hl = self.loops("heat")
+            cot_design = float(self.e.params.get("cot_design", 0))
+            for i, hk in enumerate(sorted(st.hearths)):
+                s = st.hearths[hk]
+                if "fuel_delta" in p:
+                    dq = float(p["fuel_delta"])
+                else:
+                    rise = min(float(p.get("cot_step", 0)), max(0.0, cot_design + 1 - s.cot))
+                    dq = rise / (c["cot_per_qic"] * hv)
+                dq = max(c["min_qic_step"], dq) if s.cot < cot_design - 1 else 0.0
+                if dq:
+                    lp = hl[hk][0]
+                    acts.append({"t_s": i * stag, "hearth": hk, "loop": lp.id, "tags": self._tags(lp, "op"), "symbol": "COT_UP",
+                                 "role": "qic_op", "from": round(s.qic_op, 2), "to": round(s.qic_op + dq, 2), "delta": round(dq, 2)})
+        if "DS_ADJ" in skeleton or ("ds_step" in p and code == "D"):
+            dl = self.loops("ds")
+            for i, hk in enumerate(sorted(st.hearths)):
+                s = st.hearths[hk]
+                tgt_total = float(p.get("ds_ratio_target", 0)) * s.feed_pv * 1000
+                n = len(dl.get(hk, []))
+                drop_total = min(float(p.get("ds_step", 0)) * n, max(0.0, s.ds_total - tgt_total))
+                if drop_total > n * 1.0:
+                    for j, lp in enumerate(dl[hk]):
+                        cur = float(values.get(self._tags(lp, "sp")[0], np.nan))
+                        acts.append({"t_s": 20 + i * stag + j, "hearth": hk, "loop": lp.id, "tags": self._tags(lp, "sp"),
+                                     "symbol": "DS_ADJ", "role": "ds_sp", "from": round(cur, 1),
+                                     "to": round(cur - drop_total / n, 1), "delta": round(-drop_total / n, 1)})
+        if "DAMPER" in skeleton or (rule and rule.attrs.get("damper_rule") and "FEED_UP" in skeleton):
+            dr = (rule.attrs.get("damper_rule") if rule else None) or {}
+            if isinstance(dr, dict) and dr:
+                o2 = sig_value(self.e, values, "furnace.o2")
+                step = dr["step"] if o2 < dr["o2_low"] else -dr["step"] if o2 > dr["o2_high"] else 0
+                if step:
+                    last = max((a["t_s"] for a in acts), default=0) + c["damper_after_s"]
+                    for i, (hk, lps) in enumerate(sorted(self.loops("damper").items())):
+                        for lp in lps:
+                            for tag in self._tags(lp, "op"):
+                                cur = float(values.get(tag, np.nan))
+                                acts.append({"t_s": last + i * stag, "hearth": hk, "loop": lp.id, "tags": [tag],
+                                             "symbol": "DAMPER", "role": "damper", "from": cur, "to": cur + step,
+                                             "delta": step, "note": f"O2 {o2:.2f}%：{dr.get('text', '')}"})
+        acts.sort(key=lambda a: (a["t_s"], a["hearth"]))
+        return acts, feed_step
+
+    def _to_pred_actions(self, acts: list[dict], st: State) -> list[Action]:
+        out = []
+        ds_tot = {hk: s.ds_total for hk, s in st.hearths.items()}
+        for a in acts:
+            if a["role"] in ("feed_sp", "qic_op"):
+                out.append(Action(a["t_s"], a["hearth"], a["role"], a["to"]))
+            elif a["role"] == "ds_sp":
+                ds_tot[a["hearth"]] += a["delta"]
+                out.append(Action(a["t_s"], a["hearth"], "ds_total", ds_tot[a["hearth"]]))
+        return out
+
+    def _predict(self, st, acts, cur_rows, code) -> tuple[Prediction, list[dict]]:
+        pr = self.pred.run(st, self._to_pred_actions(acts, st))
+        return pr, self.mon.check_prediction(pr, cur_rows, code, st.header)
+
+    def _alternative(self, code, ob, skeleton, p, st, values, rule, cur_rows, viol, pr) -> dict | None:
+        """越界备选（§9.3）：COT 偏低 → 提高燃料跟进（ΔQIC = ΔCOT/(6×HV)）；压力余量不足 → 提量 ×0.5 分两步。"""
+        c = self.cfg
+        kinds = {v["kind"] for v in viol}
+        if "pressure" in kinds and "FEED_UP" in skeleton:
+            q = dict(p, feed_step=float(p.get("feed_step", 0)) * c["two_step_factor"])   # 提量幅度 ×0.5
+            acts, fs = self._actions(code, ob, skeleton, q, st, values, rule, steps=2, gap=c["two_step_gap_s"])
+            note = (f"提量幅度 ×{c['two_step_factor']}（本轮 {fs:.2f} t/h），分两步执行（每步 {fs / 2:.2f} t/h，"
+                    f"间隔 {c['two_step_gap_s']} s）")
+        elif "cot_low" in kinds and "FEED_UP" in skeleton:
+            extra: dict[str, float] = {}
+            q = dict(p)
+            viol2, pr2, acts, fs, sync = viol, pr, None, 0.0, False
+            for _ in range(6):
+                lows = [v for v in viol2 if v["kind"] == "cot_low"]
+                if not lows and acts is not None:
+                    break
+                ends = {}
+                for v in lows:
+                    hk = self.o[next(g.scope for g in self.mon.groups if g.cid == v["id"] and g.label == v["group"])].attrs["hearth"]
+                    end = (pr2.hearths[hk]["cot"][-1])
+                    ends[hk] = float(v["bound"]) + c["cot_margin"] - end
+                grew = False
+                for hk, dcot in ends.items():
+                    if dcot > 0.05:
+                        extra[hk] = extra.get(hk, 0.0) + dcot / (c["cot_per_qic"] * st.hv)
+                        grew = True
+                if not grew and lows:                        # 稳态够了但过渡段仍下探
+                    if not sync:
+                        q["fuel_delay_s"], sync = 0, True       # 第二级：燃料与提量同步
+                    elif q["fuel_delay_s"] == 0:
+                        q["fuel_delay_s"], sync = -c["fuel_lead_s"], "lead"   # 第三级：先补燃料再提量
+                    else:
+                        break
+                q["_extra_qic"] = extra
+                acts, fs = self._actions(code, ob, skeleton, q, st, values, rule)
+                pr2, viol2 = self._predict(st, acts, cur_rows, code)
+            add = max(extra.values()) if extra else 0
+            ratio = (float(p.get("fuel_ratio", 0)) + add / fs) if fs else None
+            note = f"提高燃料跟进：每炉膛 QIC 多加约 {add:.2f}%（跟进比例约 {ratio:.2f}%/(t/h)），按 ΔQIC = ΔCOT/(6×HV) 折算"
+            if sync == "lead":
+                note += f"；先加燃料、{c['fuel_lead_s']} s 后再提量"
+            elif sync:
+                note += "；燃料与提量同步动作（不再延时）"
+            return {"note": note, "actions": acts, "feed_step": fs, "prediction": pr2.to_dict(), "violations": viol2,
+                    "settle_s": pr2.settle_s}
+        else:
+            return None
+        pr2, viol2 = self._predict(st, acts, cur_rows, code)
+        return {"note": note, "actions": acts, "feed_step": fs, "prediction": pr2.to_dict(), "violations": viol2,
+                "settle_s": pr2.settle_s}
+
+
+# ------------------------------------------------------------------ trace
+def trace(onto: Ontology, sug: dict) -> dict:
+    """依据链（§6.6）：建议 → 规则 / 经验（版本）→ 证据批次与轮次 → 来源；约束 → 联锁 → 来源；风险经验 → 证据。"""
+    def src(oid):
+        return [{"id": s, "name": onto[s].name, **{k: v for k, v in onto[s].attrs.items() if k in ("kind", "ref", "note")}}
+                for s in onto.out(oid, "derived_from") if s in onto.objects]
+
+    g = sug.get("generated_by") or {}
+    basis = None
+    if g.get("id") in onto.objects:
+        ob = onto[g["id"]]
+        basis = {"id": ob.id, "type": ob.type, "version": onto.version, "status": ob.status, "name": ob.name,
+                 "text": ob.attrs.get("text") or ob.attrs.get("action"), "evidence": ob.attrs.get("evidence", []),
+                 "sources": src(ob.id), "bound_to": onto.out(ob.id, "bound_to"), "acts_on": onto.out(ob.id, "acts_on")}
+    cons = []
+    for cid in sug.get("checked_by", []):
+        c = onto[cid]
+        ilk = onto.out(cid, "implements")
+        cons.append({"id": cid, "name": c.name, "limit": c.attrs.get("limit"), "op": c.attrs.get("op"),
+                     "interlock": [{"id": i, "name": onto[i].name, "action": onto[i].attrs.get("action"),
+                                    "sources": src(i)} for i in ilk], "sources": src(cid),
+                     "inputs": onto.out(cid, "input")})
+    risks = [{"id": r["id"], "message": r["message"], "evidence": r.get("evidence"),
+              "sources": src(r["id"]) if r["id"] in onto.objects else []} for r in sug.get("risk_hits", [])]
+    return {"basis": basis, "constraints": cons, "risks": risks}

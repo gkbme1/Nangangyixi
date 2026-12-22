@@ -77,8 +77,9 @@ class SymbolMapper:
 
 
 class SFCRunner:
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, online: bool = False):
         self.e = engine
+        self.online = online             # 在线：带 permit 的步还须人工“进入主流程”确认（§9.2）
         self.o = engine.o
         self.seq = self.o.sfc_sequence()
         self.mapper = SymbolMapper(self.o, engine.fid)
@@ -149,6 +150,7 @@ class SFCRunner:
             leading = sym in self.obj().attrs.get("leading", [])
             if self.round is not None:
                 ev.round, ev.role = self.round.code, "in_round"
+                self.round_last_op = t
             elif leading:
                 steady_now = self._res("CRIT:steady").ok
                 need = self.round_cfg.get("first_round_requires_steady", True) and self.round_no == 0
@@ -157,6 +159,7 @@ class SFCRunner:
                     self.round = Seg("round", f"{self.code}#{self.round_no}", t, parent=self.code,
                                      instance_of=self.obj().id)
                     self.segments.append(self.round)
+                    self.round_last_op = t
                     self.e.runtime["round_no"] = self.round_no
                     ev.round, ev.role = self.round.code, "leading"
                 else:
@@ -211,18 +214,33 @@ class SFCRunner:
         if not done.ok:
             return False
         end = done.since if done.since is not None else self.e.t
+        permit = self.obj().attrs.get("permit")
+        if self.online and permit:
+            tc = self.e.runtime["confirmed"].get(permit["confirm_id"])
+            if tc is None:
+                return False
+            end = max(end, tc)
         self._close_cur(end, "系统推断，未人工确认" if inferred else "")
         if inferred:
             self.events.append({"t": end, "kind": "inferred", "stage": code})
         self._enter(self.idx + 1, self.cur.end)
         return True
 
+    def _steady_hold(self) -> float:
+        if not hasattr(self, "_hold_s"):
+            self._hold_s = self.e.hold_progress("CRIT:steady")[1] or 90.0
+        return self._hold_s
+
     def _step_loop(self) -> bool:
         t = self.e.t
         steady = self._res("CRIT:steady")
         if self.round is not None:
-            if steady.ok and steady.since is not None and steady.since > self.round.start:
-                self.round.end = steady.since
+            # 本轮动作打破了稳态 → 新的稳态起点即轮结束；动作小到没打破稳态（如分两步的小步）→
+            # 末次动作后稳态又保持了所需时长，也算本轮结束（边界取末次动作时刻）
+            need = self.round_cfg.get("quiet_s") or self._steady_hold()
+            quiet = steady.ok and t - getattr(self, "round_last_op", self.round.start) >= need
+            if steady.ok and steady.since is not None and (steady.since > self.round.start or quiet):
+                self.round.end = steady.since if steady.since > self.round.start else self.round_last_op
                 self.events.append({"t": steady.since, "kind": "round_end", "round": self.round.code})
                 self.round = None
             else:

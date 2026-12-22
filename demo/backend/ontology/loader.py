@@ -168,7 +168,7 @@ class _Builder:
             sid = f"SFC:{s['id']}"
             is_loop = s.get("type") == "loop"
             attrs = {"code": s["id"], "name": s["name"], "actor": s.get("actor", "board")}
-            for k in ("leading", "range", "std_min", "confirm"):
+            for k in ("leading", "range", "std_min", "confirm", "permit"):
                 if k in s:
                     attrs[k] = s[k]
             self.o.add(Obj(sid, "LoopBlock" if is_loop else "Step", f"{s['id']} {s['name']}", attrs))

@@ -175,6 +175,25 @@ class Engine:
             self.results[c.id] = res[c.id]
         return res
 
+    def hold_progress(self, cid: str) -> tuple[float, float]:
+        """判据中 hold(...) 的进度：(已连续成立秒数，取各绑定最小值；要求秒数)。用于“已稳定 xx/90 s”。"""
+        c = self.o.get(cid)
+        if c is None:
+            return 0.0, 0.0
+        tree = self.compile(c.attrs["expr"])
+        best = None
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "hold":
+                need = float(self._val(self._ev(node.args[1], {"binding": {}, "site": cid, "extra": {}})))
+                sinces = [v for k, v in self.state.items() if k[0] == cid and k[1] == id(node)]
+                n_bind = len(self.hearths) if any(k[0] == cid and k[1] == id(node) and k[2] for k in self.state) else 1
+                el = [self.t - v if v is not None else 0.0 for v in sinces]
+                el += [0.0] * max(0, n_bind - len(el))
+                cur = min(el) if el else 0.0
+                if best is None or cur < best[0]:
+                    best = (cur, need)
+        return best or (0.0, 0.0)
+
     def _derived_scopes(self, d) -> list[str]:
         sc = d.attrs.get("scope")
         return self.hearths if sc == "hearth" else [self.fid]

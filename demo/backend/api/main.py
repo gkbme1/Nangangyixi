@@ -142,6 +142,11 @@ from . import offline as _offline  # noqa: E402
 _offline.ctx.update(con=lambda: con(), onto=lambda v: onto(v), db_path=lambda: DB_PATH)
 app.include_router(_offline.router)
 
+from . import online as _online  # noqa: E402
+
+_online.ctx.update(con=lambda: con(), db_path=lambda: DB_PATH)
+app.include_router(_online.router)
+
 
 # ------------------------------------------------------- built frontend (optional)
 DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"

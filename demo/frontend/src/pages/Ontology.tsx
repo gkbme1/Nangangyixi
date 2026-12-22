@@ -248,7 +248,7 @@ function Detail({ d, onPick }: { d: ObjectDetail; onPick: (id: string) => void }
                 <b>{r.id}</b> {r.attrs.skeleton && <code>{r.attrs.skeleton.join(' → ')}</code>}
                 {r.attrs.action && <div>{r.attrs.action}</div>}
                 {r.attrs.params && <div className="muted">{fmt(r.attrs.params)}</div>}
-                {r.attrs.damper_rule && <div className="muted">风门：{r.attrs.damper_rule}</div>}
+                {r.attrs.damper_rule && <div className="muted">风门：{typeof r.attrs.damper_rule === 'object' ? r.attrs.damper_rule.text : r.attrs.damper_rule}</div>}
               </div>
             ))}
             {!d.sfc.rules.length && <p className="muted">无</p>}

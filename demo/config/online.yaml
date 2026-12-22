@@ -1,0 +1,31 @@
+# 在线导航（开发说明 §9）。阈值都在这里，代码里不写。
+predictor:                 # §9.4：与模拟器同结构的 FOPDT，参数故意偏差
+  horizon_s: 300
+  perturb: {cot_gain: 0.9, cot_tau: 1.2, cot_dead: 1.0, header_gain: 1.1, header_tau: 0.8, feed_tau: 1.2, fg_tau: 0.8}
+suggestion:
+  two_step_gap_s: 90       # 压力余量不足时“提量 ×0.5 分两步”，两步间隔
+  two_step_factor: 0.5
+  cot_margin: 1.0          # 提高燃料跟进时多补的 COT 余量 ℃
+  cot_per_qic: 6.0         # ΔQIC = ΔCOT / (cot_per_qic × HV)（§9.3）
+  min_qic_step: 0.3
+  fuel_lead_s: 30           # COT 备选第三级：先补燃料、再提量（燃料提前秒数）
+  stagger_s: 5             # 同一动作 A、B 炉膛间隔
+  damper_after_s: 15       # 风门在燃料动作后多久
+  stay_warn_min: 8         # 建议显示后超过 8 分钟未执行 → 事件“已停留 xx 分钟”，之后每 5 分钟一次
+  stay_repeat_min: 5
+monitor:
+  eta_window_s: 60         # 按 60 s 斜率外推预计触发时间
+  eta_horizon_s: 1800
+session:
+  tick_wall_s: 0.1         # 后台循环步长（墙钟）
+  push_wall_s: 0.5         # 推送间隔（墙钟）
+  speeds: [1, 5, 10, 30, 60]
+  max_sim_s: 21600
+  trend_signals: [h.cot_avg, h.feed_pv, h.qic_op, h.fg_p_vote, h.feed_p_vote]
+autopilot:                 # §9.7 自动演示：模拟操作员按建议执行
+  delay_s: 20              # 建议出现后多久开始执行（模拟时间）
+  scale: 1.0               # 实际幅度 = 建议幅度 × scale（可设偏差）
+  standby_s: 30
+  confirm_field: true      # 步 18 自动点“外操确认”；false 用于演示系统推断
+ui:
+  reject_reasons: [COT 偏低先稳住, 压力余量不足, 现场条件不具备, 与班长意见不一致, 其他]

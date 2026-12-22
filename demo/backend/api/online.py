@@ -1,0 +1,300 @@
+"""Online API (开发说明 §9, §11): navigation sessions, WebSocket push and the
+simulated DCS panel.
+
+There is deliberately no endpoint that executes a suggestion: the navigation
+side only has 已阅 / 不采纳（原因）/ 外操确认 / 许可核对. Writes to the
+simulator go only through /dcs (the separate simulated DCS panel) or the
+autopilot, which acts like a person at that panel.
+"""
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
+
+from ..online.session import NavSession, load_scenarios
+from ..offline.data import ui_config
+from ..predictor.fopdt import online_config
+
+router = APIRouter()
+ctx: dict = {}                 # main.py 注入：con、db_path
+SESSIONS: dict[int, "Runner"] = {}
+_mu = threading.Lock()
+
+
+class Runner:
+    """后台线程：每 tick_wall_s 推进 speed × tick_wall_s 秒模拟时间。"""
+
+    def __init__(self, nav: NavSession):
+        self.nav = nav
+        self.stop_flag = False
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+
+    def _run(self) -> None:
+        dt = online_config()["session"]["tick_wall_s"]
+        acc = 0.0
+        while not self.stop_flag and not self.nav.finished:
+            t0 = time.monotonic()
+            if not self.nav.paused:
+                acc += self.nav.speed * dt
+                n = int(acc)
+                acc -= n
+                if n:
+                    self.nav.step(n)
+            time.sleep(max(0.0, dt - (time.monotonic() - t0)))
+
+
+def _get(sid: int) -> NavSession:
+    r = SESSIONS.get(sid)
+    if r is None:
+        raise HTTPException(404, f"会话 {sid} 不在运行（已结束的会话只能查看记录）")
+    return r.nav
+
+
+# ------------------------------------------------------------------ models
+class NewSession(BaseModel):
+    scenario: str = "S1"
+    speed: float = 10
+    autopilot: bool = False
+    seed: int = 7
+
+
+class Control(BaseModel):
+    action: str                       # pause / resume / stop / speed
+    speed: float | None = None
+
+
+class Check(BaseModel):
+    item: str
+    checked: bool = True
+
+
+class Reject(BaseModel):
+    reason: str
+
+
+class Autopilot(BaseModel):
+    on: bool
+    delay_s: float | None = None
+    scale: float | None = None
+    confirm_field: bool | None = None
+
+
+class Write(BaseModel):
+    tag: str
+    value: float
+
+
+class Light(BaseModel):
+    hearth: str
+
+
+# ------------------------------------------------------------------ routes
+@router.get("/api/online/config")
+def config():
+    c = online_config()
+    scs = load_scenarios()
+    return {"scenarios": [{"id": k, **v} for k, v in scs.items()], "speeds": c["session"]["speeds"],
+            "reject_reasons": c["ui"]["reject_reasons"], "autopilot": c["autopilot"]}
+
+
+@router.post("/api/online/sessions")
+def create(req: NewSession):
+    try:
+        nav = NavSession(req.scenario, db_path=ctx["db_path"](), seed=req.seed, autopilot=req.autopilot, speed=req.speed)
+    except KeyError as e:
+        raise HTTPException(400, str(e))
+    except LookupError as e:
+        raise HTTPException(409, f"本体尚未发布：{e}")
+    with _mu:
+        for r in list(SESSIONS.values()):          # Demo：同一时间只跑一个会话
+            r.stop_flag = True
+        SESSIONS.clear()
+        SESSIONS[nav.id] = Runner(nav)
+    return {"id": nav.id, "onto_version": nav.version}
+
+
+@router.get("/api/online/sessions")
+def sessions():
+    c = ctx["con"]()
+    try:
+        rows = [dict(r) for r in c.execute("SELECT * FROM nav_session ORDER BY id DESC LIMIT 50")]
+    finally:
+        c.close()
+    for r in rows:
+        r["live"] = r["id"] in SESSIONS and not SESSIONS[r["id"]].nav.finished
+    return rows
+
+
+@router.get("/api/online/sessions/{sid}")
+def state(sid: int):
+    return _get(sid).snapshot()
+
+
+@router.get("/api/online/sessions/{sid}/record")
+def record(sid: int):
+    """已结束会话的记录（来自数据库）：建议与事件。"""
+    import json
+    c = ctx["con"]()
+    try:
+        s = c.execute("SELECT * FROM nav_session WHERE id=?", (sid,)).fetchone()
+        if s is None:
+            raise HTTPException(404, "无此会话")
+        sug = [dict(r) for r in c.execute("SELECT * FROM suggestion WHERE session_id=? ORDER BY id", (sid,))]
+        ev = [dict(r) for r in c.execute("SELECT * FROM event WHERE session_id=? ORDER BY id", (sid,))]
+    finally:
+        c.close()
+    for r in sug:
+        for k in [k for k in r if k.endswith("_json") or k == "generated_by"]:
+            r[k] = json.loads(r[k]) if r[k] else None
+    for r in ev:
+        r["payload"] = json.loads(r.pop("payload_json") or "{}")
+    return {"session": dict(s), "suggestions": sug, "events": ev}
+
+
+@router.post("/api/online/sessions/{sid}/control")
+def control(sid: int, req: Control):
+    nav = _get(sid)
+    if req.action == "pause":
+        nav.paused = True
+    elif req.action == "resume":
+        nav.paused = False
+    elif req.action == "speed" and req.speed:
+        nav.speed = float(req.speed)
+    elif req.action == "stop":
+        with nav.lock:
+            if not nav.finished:
+                nav._finish("stopped")
+    else:
+        raise HTTPException(400, f"未知操作 {req.action}")
+    return {"ok": True, "paused": nav.paused, "speed": nav.speed}
+
+
+@router.post("/api/online/sessions/{sid}/permit")
+def permit(sid: int, req: Check):
+    try:
+        _get(sid).check_manual(req.item, req.checked)
+    except KeyError:
+        raise HTTPException(400, f"无此人工核对项 {req.item}")
+    return {"ok": True}
+
+
+@router.post("/api/online/sessions/{sid}/enter_main")
+def enter_main(sid: int):
+    try:
+        _get(sid).enter_main()
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@router.post("/api/online/sessions/{sid}/confirm_field")
+def confirm_field(sid: int):
+    _get(sid).confirm_field()
+    return {"ok": True}
+
+
+@router.post("/api/online/sessions/{sid}/suggestions/{gid}/ack")
+def ack(sid: int, gid: int):
+    try:
+        _get(sid).ack(gid)
+    except KeyError:
+        raise HTTPException(404, "无此建议")
+    return {"ok": True}
+
+
+@router.post("/api/online/sessions/{sid}/suggestions/{gid}/reject")
+def reject(sid: int, gid: int, req: Reject):
+    if not req.reason.strip():
+        raise HTTPException(400, "不采纳须填写原因")
+    try:
+        _get(sid).reject(gid, req.reason.strip())
+    except KeyError:
+        raise HTTPException(404, "无此建议")
+    return {"ok": True}
+
+
+@router.get("/api/online/sessions/{sid}/suggestions/{gid}/trace")
+def trace(sid: int, gid: int):
+    try:
+        return _get(sid).trace(gid)
+    except KeyError:
+        raise HTTPException(404, "无此建议")
+
+
+@router.post("/api/online/sessions/{sid}/autopilot")
+def autopilot(sid: int, req: Autopilot):
+    _get(sid).set_autopilot(req.on, delay_s=req.delay_s, scale=req.scale, confirm_field=req.confirm_field)
+    return {"ok": True}
+
+
+# ------------------------------------------------------- simulated DCS panel
+@router.get("/api/dcs/{sid}/tags")
+def dcs_tags(sid: int):
+    """可写位号：来自模拟器的指令表，名称、分组取本体（信号对象、回路 has_signal）。"""
+    nav = _get(sid)
+    o = nav.onto
+    ui = ui_config()
+    names, kinds = ui.get("role_names", {}), ui.get("loop_kind_names", {})
+    out = []
+    for tag in sorted(nav.sim.cmd):
+        loops = [lid for lid in o.inn(tag, "has_signal") if o[lid].type == "ControlLoop"] if tag in o.objects else []
+        kind = o[loops[0]].attrs["kind"] if loops else "switch"
+        role = o[tag].attrs.get("role") if tag in o.objects else None
+        hk = next((o[d].attrs.get("hearth") for lid in loops for d in o.out(lid, "controls") if o[d].type == "Hearth"), None)
+        coil = next((o[d].name for lid in loops for d in o.out(lid, "controls") if o[d].type == "Coil"), None)
+        label = names.get(role, role or tag)
+        label = f"{label}·{coil}" if coil else f"{label}·炉膛 {hk}" if hk else label
+        out.append({"tag": tag, "name": label, "role": role, "hearth": hk, "kind_name": kinds.get(kind, kind),
+                    "unit": o[tag].attrs.get("unit") if tag in o.objects else None,
+                    "kind": kind, "loop": loops[0] if loops else None, "value": nav.sim.cmd[tag]})
+    return out
+
+
+@router.post("/api/dcs/{sid}/write")
+def dcs_write(sid: int, req: Write):
+    try:
+        _get(sid).dcs_write(req.tag, req.value)
+    except KeyError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@router.post("/api/dcs/{sid}/light")
+def dcs_light(sid: int, req: Light):
+    return {"ok": _get(sid).dcs_light(req.hearth)}
+
+
+# ---------------------------------------------------------------- websocket
+@router.websocket("/ws/nav/{sid}")
+async def ws_nav(ws: WebSocket, sid: int):
+    await ws.accept()
+    r = SESSIONS.get(sid)
+    if r is None:
+        await ws.send_json({"error": f"会话 {sid} 不在运行"})
+        await ws.close()
+        return
+    nav = r.nav
+    push = online_config()["session"]["push_wall_s"]
+    n_ev, t_tr = 0, None
+    try:
+        while True:
+            snap = await asyncio.to_thread(nav.snapshot, n_ev, t_tr)
+            snap["full"] = n_ev == 0
+            n_ev = snap["n_events"]
+            if snap["trend"]:
+                t_tr = snap["trend"][-1]["t"]
+            await ws.send_json(snap)
+            if nav.finished:
+                await asyncio.sleep(push)
+                snap = await asyncio.to_thread(nav.snapshot, n_ev, t_tr)
+                await ws.send_json(snap)
+                break
+            await asyncio.sleep(push)
+    except WebSocketDisconnect:
+        return
+    await ws.close()
