@@ -29,6 +29,28 @@ role_names:
   coil_ds_sp: 稀释蒸汽设定
   nh3_sp: 氨水流量设定
   mode: 全炉模式
+  # 测量值（数据异常提示、注入面板用）
+  cot_avg: COT 平均
+  coil_cot: 炉管组 COT
+  feed_pv: 进料量
+  coil_feed: 炉管组进料量
+  coil_ds: 稀释蒸汽流量
+  fg_p: 底部燃料气压力
+  feed_p: 原料压力
+  sec_p: 二级喷枪压力
+  o2: 氧含量
+  draft: 炉膛负压
+  nox: NOx
+  vhs: 超高压蒸汽温度
+  drum: 汽包液位
+  scr: SCR 床层温度
+  pilot_p: 常明线压力
+  crossover: 横跨段温度
+  bfw: 锅炉给水流量
+  e001_out: E-001M 出口温度
+  m001_out: M-001 出口温度
+  pressure: 原料总管压力
+  hv: 燃料气热值
 loop_kind_names: {feed: 进料, heat: 燃料, damper: 风门, secondary_burner: 二级喷枪, cot_balance: COT 偏差, ds: 稀释蒸汽, nh3: 脱硝氨水, switch: 开关 / 模式}
 # 模拟 DCS 控件：开关量的选项、模拟量的步长
 role_options:

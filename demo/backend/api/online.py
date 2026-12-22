@@ -298,6 +298,40 @@ def dcs_tags(sid: int):
     return out
 
 
+class Inject(BaseModel):
+    tag: str
+    kind: str | None = None             # bad / frozen / None（恢复）
+
+
+@router.get("/api/dcs/{sid}/measurements")
+def dcs_measurements(sid: int):
+    """可注入数据异常的测量位号（演示用）：导航判据 / 约束 / 建议用到的测量值，名称取本体与 ui.yaml。"""
+    nav = _get(sid)
+    writable = set(nav.sim.cmd)
+    out = [{"tag": t, "name": nav._tag_name(t), "redundant": bool(nav.onto[t].attrs.get("redundancy"))}
+           for t, *_ in nav.dq.tags if t not in writable and t in nav.onto.objects]
+    return sorted(out, key=lambda x: x["tag"])
+
+
+@router.post("/api/dcs/{sid}/inject")
+def dcs_inject(sid: int, req: Inject):
+    try:
+        _get(sid).inject(req.tag, req.kind)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@router.post("/api/online/sessions/{sid}/degraded_confirm")
+def degraded_confirm(sid: int, req: Check):
+    """数据异常时人工确认受影响的判定（如“本轮已稳定”）。"""
+    try:
+        _get(sid).confirm_degraded(req.item)
+    except KeyError:
+        raise HTTPException(400, f"判定 {req.item} 当前未降级")
+    return {"ok": True}
+
+
 @router.post("/api/dcs/{sid}/write")
 def dcs_write(sid: int, req: Write):
     try:

@@ -66,6 +66,16 @@ class Builder:
                 ds_total=sig_value(e, values, "h.coils.coil_ds", b, "sum"))
         return State(hs, sig_value(e, values, "FeedHeader.pressure"), sig_value(e, values, "FuelGas.hv"))
 
+    def input_tags(self) -> set[str]:
+        """生成建议、做预测要读的位号（state() 用到的各炉膛信号）。"""
+        out: set[str] = set()
+        for h in self.H.values():
+            for expr in ("h.feed_pv", "h.feed_sp", "h.qic_op", "h.cot_avg", "h.fg_p", "h.feed_p", "h.coils.coil_ds"):
+                r = self.e.eval(expr, {"h": h})
+                if isinstance(r, Sig):
+                    out.update(r.keys)
+        return out
+
     def context(self, values: dict) -> dict[str, Any]:
         """匹配条件用的上下文：派生量（热值等级、负荷）由引擎在线计算。"""
         ctx = dict(getattr(self, "conditions", {}))
@@ -113,9 +123,10 @@ class Builder:
         if ob.type != "LoopBlock":
             return self._step_card(code, ob)
         cands = advice.candidates(self.o, code, ctx, self.e, self.practice)
-        ch = advice.select(self.o, code, ctx, self.e, self.practice)
-        if ch is None:
-            return self._step_card(code, ob)
+        res = advice.resolve(self.o, code, ctx, self.e, self.practice)
+        if res.status != "ok":                      # 无规则 / 经验覆盖，或规则冲突：不给数值建议
+            return self._no_advice(code, round_no, ctx, res)
+        ch = res.choice
         kept = bool(self.practice) and ch.kind == "experience" and advice.practice(ch.source) == self.practice
         if ch.kind == "experience" and self.practice is None:
             self.practice = advice.practice(ch.source)
@@ -132,7 +143,8 @@ class Builder:
                              "name": ch.source.name, "text": ch.source.attrs.get("text"),
                              "params": p, "ranges": {k: list(v) for k, v in ch.ranges.items()}},
             "skeleton": ch.skeleton, "actions": acts, "feed_step": feed_step,
-            "wait_min": p.get("wait_min"),
+            "wait_min": p.get("wait_min"), "coverage": {"status": "ok"},
+            "feed_groups": self.feed_groups(acts, values),
         }
         proposed = {"feed_step": feed_step, "fuel_ratio": p.get("fuel_ratio"), "fuel_delay_s": p.get("fuel_delay_s")}
         sug["risk_hits"] = [{"id": r.id, "message": r.attrs.get("message"), "trigger": r.attrs.get("trigger"),
@@ -153,7 +165,36 @@ class Builder:
         if sug["alternative"]:
             sug["alternative"]["prediction"] = self._with_band(None, st, sug["alternative"]["actions"],
                                                                sug["alternative"]["prediction"])
+            sug["alternative"]["feed_groups"] = self.feed_groups(sug["alternative"]["actions"], values)
         return sug
+
+    def _no_advice(self, code: str, round_no: int, ctx: dict, res) -> dict:
+        """兜底（v0.3 §3.3.5）与规则冲突（表 3-6）：不给数值建议；参照案例由会话补上。"""
+        return {"step": code, "kind": "loop", "round_no": round_no + 1, "context": ctx, "generated_by": None,
+                "skeleton": [], "actions": [], "feed_step": None, "wait_min": None,
+                "coverage": {"status": res.status, "text": res.text,
+                             "rules": [{"id": r.id, "applies": r.attrs.get("applies_text")} for r in res.rules]},
+                "risk_hits": [], "checked_by": [], "practice": {"symbol": None, "kept": False}, "option": None,
+                "prediction": None, "violations": [], "settle_s": None, "alternative": None, "feed_groups": []}
+
+    def feed_groups(self, acts: list[dict], values: dict) -> list[dict]:
+        """进料按 8 组（每炉膛 4 组炉管）分配：保持各组当前流量比例，组目标 = 炉膛目标 × 该组份额。"""
+        out = []
+        for a in acts:
+            if a["role"] != "feed_sp":
+                continue
+            h = self.H[a["hearth"]]
+            coils = self.o.coils(h)
+            tags = self.e.eval("h.coils.coil_feed", {"h": h}).keys
+            now = [float(values.get(t, np.nan)) for t in tags]
+            tot = sum(x for x in now if not np.isnan(x))
+            n = len(tags)
+            for c, t, x in zip(coils, tags, now):
+                share = (x / tot) if tot > 0.05 and not np.isnan(x) else 1 / n
+                out.append({"hearth": a["hearth"], "coil": self.o[c].attrs.get("coil", c), "tag": t, "t_s": a["t_s"],
+                            "now": None if np.isnan(x) else round(x, 2), "share": round(share, 3),
+                            "target": round(a["to"] * share, 2), "delta": round(a["to"] * share - (0 if np.isnan(x) else x), 2)})
+        return out
 
     def _with_band(self, pr: Prediction | None, st: State, acts: list[dict], d: dict | None = None) -> dict:
         """预测曲线 + 置信区间（增益上下浮动的包络）。"""

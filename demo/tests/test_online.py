@@ -1,5 +1,6 @@
 """Step 7: online navigation (开发说明 §9) — session, permit, constraint monitor,
 suggestions with prediction and basis chain, execution recognition, autopilot, API / WebSocket."""
+import json
 import pytest
 from fastapi.testclient import TestClient
 
@@ -333,3 +334,135 @@ def test_post_manual_item_waits(db):
     assert {m["id"]: m["ok"] for m in nav.post["manual"]}["Q-BYPASS"]
     with pytest.raises(KeyError):
         nav.check_post("NOPE")
+
+
+# ---------------------------------------------------------------- 步骤 12（概要设计 v0.3 表 3-5、表 3-6、§3.3.5）
+def test_new_constraints_and_furnace_limit(db):
+    nav = NavSession("S1", db_path=db, persist=False)
+    nav.step(2)
+    ids = {r["id"] for r in nav.constraints}
+    assert {"LIMIT-07", "LIMIT-08", "LIMIT-09", "LIMIT-10"} <= ids
+    pilot = next(r for r in nav.constraints if r["id"] == "LIMIT-07")
+    assert "不动作" in pilot["consequence"]                       # 横跨段温度 ≥ 650 ℃
+    bfw = next(r for r in nav.constraints if r["id"] == "LIMIT-08")
+    assert bfw["delay_s"] == 60 and bfw["level"] == "green"
+    f2 = NavSession("S1", furnace="F-002", db_path=db, persist=False)
+    f2.step(1)
+    fg = [r for r in f2.constraints if r["id"] == "LIMIT-03"]
+    assert {r["limit"] for r in fg} == {10} and "待核实" in fg[0]["limit_note"]
+    assert {i["limit"] for i in f2.sim.cfg["interlocks"] if i["id"] == "LIMIT-03"} == {10.0}
+
+
+def test_pilot_interlock_combined_with_crossover_and_first_out(db):
+    nav = run(NavSession("S1", db_path=db, persist=False, autopilot=True), until=lambda n: n.stage == "A")
+    nav.sim.m["pilot_p"]["base"] = 20.0                       # 常明线压力低于 30 kPa
+    nav.step(5)
+    assert not nav.sim.trips                                  # 横跨段温度 ≥ 650 ℃：不动作
+    nav.sim.crossover = 600.0
+    nav.sim.m["crossover"]["cot_offset"] = -200.0
+    nav.step(5)
+    assert nav.finished and nav.result == "aborted"
+    assert nav.first_out["constraint"] == "LIMIT-07" and nav.first_out["interlock"] == "ILK-PILOT-LL"
+    ab = next(e for e in nav.events if e["kind"] == "abort")
+    assert "首出：常明线压力低低" in ab["text"]
+
+
+def test_interlock_delay_shown_in_monitor(db):
+    nav = run(NavSession("S1", db_path=db, persist=False, autopilot=True), until=lambda n: n.stage == "A")
+    nav.sim.m["bfw"]["base"], nav.sim.m["bfw"]["per_q"], nav.sim.m["bfw"]["per_feed"] = 5000.0, 0.0, 0.0
+    nav.sim.bfw = 5000.0
+    nav.step(10)
+    row = next(r for r in nav.constraints if r["id"] == "LIMIT-08")
+    assert row["level"] == "red" and 8 <= row["delay_elapsed"] <= 10 and not nav.sim.trips
+    nav.step(55)
+    assert nav.sim.trips and nav.sim.trips[0].interlock == "LIMIT-08"
+
+
+def test_bad_data_pauses_suggestions_and_degrades_criteria(db):
+    nav = run(NavSession("S1", db_path=db, persist=False, autopilot=True),
+              until=lambda n: (n.current_suggestion or {}).get("kind") == "loop")
+    nav.set_autopilot(False)
+    sid = nav.current_suggestion["id"]
+    cot_a = nav.eng.eval("h.cot_avg", {"h": nav.eng.hearths[0]}).keys[0]
+    nav.inject(cot_a, "bad")
+    nav.step(2)
+    assert nav.sug_paused == [cot_a] and nav.current_suggestion is None
+    assert nav._sug(sid)["status"] == "suspended"
+    deg = {d["id"]: d for d in nav.degraded_status()}
+    assert deg["CRIT:steady"]["current"] and deg["CRIT:A:exit"]["current"]
+    snap = nav.snapshot()
+    assert snap["status"]["kind"] == "data_bad"
+    json.dumps(snap, allow_nan=False)                          # 坏值（NaN）不能让接口 500
+    nav.confirm_degraded("CRIT:steady")
+    nav.step(1)
+    assert nav.eng.results["CRIT:steady"].ok                  # 人工确认后按成立处理
+    nav.step(60)
+    assert nav.current_suggestion is None                     # 数据仍坏：建议仍暂停
+    nav.inject(cot_a, None)
+    nav.step(400)                                             # 恢复后稳态窗口重新计时
+    kinds = [e["kind"] for e in nav.events]
+    assert "suggestion_resumed" in kinds and "data_ok" in kinds and not nav.sug_paused
+    assert (nav.current_suggestion or {}).get("kind") == "loop"
+
+
+def test_frozen_redundant_transmitter_only_degrades_vote(db):
+    nav = run(NavSession("S1", db_path=db, persist=False, autopilot=True), until=lambda n: n.stage == "A")
+    tag = nav.eng.eval("h.fg_p", {"h": nav.eng.hearths[0]}).keys[0]
+    nav.inject(tag, "frozen")
+    nav.step(40)
+    assert nav.data_bad.get(tag) == "断数" and not nav.sug_paused and not nav.eng.degraded
+    row = next(r for r in nav.constraints if r["id"] == "LIMIT-03" and r["scope"].endswith("/A"))
+    assert row["degraded"] and row["n_bad"] == 1 and row["level"] != "unknown"
+
+
+def test_load_fallback_moves_back_to_block(db):
+    nav = run(NavSession("S1", db_path=db, persist=False, autopilot=True), until=lambda n: n.stage == "B")
+    n_a = len([s for s in nav.runner.segments if s.kind == "round" and s.parent == "A"])
+    nav.set_autopilot(False)
+    for h in nav.sim.cfg["hearths"]:
+        nav.dcs_write(nav.sim.tm.hearth[h]["feed_sp"], 10.0)    # 负荷回到 50%
+    run(nav, until=lambda n: n.stage == "A", max_s=nav.sim.t + 600)
+    assert nav.stage == "A"
+    fb = next(e for e in nav.events if e["kind"] == "fallback")
+    assert fb["from"] == "B" and fb["to"] == "A" and "回到 A" in fb["text"]
+    sfc = {s["code"]: s for s in nav.sfc_view()}
+    assert sfc["B"]["status"] == "fallback" and sfc["A"]["status"] == "active"
+    run(nav, until=lambda n: n.runner.round is not None, max_s=nav.sim.t + 1200, permit=False)
+    nav.dcs_write(nav.sim.tm.hearth["A"]["feed_sp"], 11.0)
+    nav.step(1)
+    assert nav.runner.round is None or nav.runner.round.code == f"A#{n_a + 1}"   # 轮号接着往下编
+
+
+def test_uncovered_state_gives_no_numeric_advice(db):
+    nav = run(NavSession("S5", db_path=db, persist=False, autopilot=True),
+              until=lambda n: (n.current_suggestion or {}).get("kind") == "loop")
+    s = nav.current_suggestion
+    assert s["coverage"]["status"] == "uncovered" and not s["actions"] and s["prediction"] is None
+    assert "请人工判断" in s["coverage"]["text"] and "RULE-A" in s["coverage"]["text"]   # 测试库无历史批次 → 无案例
+    assert any(e["kind"] == "no_advice" for e in nav.events)
+    assert nav.snapshot()["status"]["kind"] == "no_advice"
+
+
+def test_rule_conflict_and_feed_groups(db):
+    import copy
+    from backend.engine import advice
+    from backend.ontology.model import Obj
+    nav = run(NavSession("S1", db_path=db, persist=False, autopilot=True),
+              until=lambda n: (n.current_suggestion or {}).get("kind") == "loop")
+    nav.set_autopilot(False)
+    s = nav.current_suggestion
+    for hk in ("A", "B"):
+        g = [x for x in s["feed_groups"] if x["hearth"] == hk]
+        to = next(a["to"] for a in s["actions"] if a["role"] == "feed_sp" and a["hearth"] == hk)
+        assert len(g) == 4 and abs(sum(x["target"] for x in g) - to) < 0.03
+    assert len(s["feed_groups"]) == 8
+    o = copy.deepcopy(nav.onto)
+    r = o["RULE-A"]
+    o.add(Obj("RULE-A2", "Rule", "RULE-A2", dict(r.attrs, params=dict(r.attrs["params"], feed_step=3.0))))
+    o.rel("RULE-A2", "bound_to", "SFC:A")
+    res = advice.resolve(o, "A", {"hv_value": 1.0, "hv_level": "正常", "load_pct": 20}, nav.eng)
+    assert res.status == "conflict" and {x.id for x in res.rules} == {"RULE-A", "RULE-A2"}
+    o2 = copy.deepcopy(nav.onto)                              # 动作相同的两条规则不算冲突
+    o2.add(Obj("RULE-A2", "Rule", "RULE-A2", dict(r.attrs)))
+    o2.rel("RULE-A2", "bound_to", "SFC:A")
+    assert advice.resolve(o2, "A", {"hv_value": 1.0}, nav.eng).status == "ok"

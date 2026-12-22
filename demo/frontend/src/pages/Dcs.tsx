@@ -28,7 +28,7 @@ export default function DcsPage() {
   return (
     <div className="dcs">
       <div className="dcs-head">
-        <b>模拟 DCS · F-001</b>
+        <b>模拟 DCS · {snap.furnace}</b>
         <span>会话 #{snap.id} · {snap.scenario} {snap.scenario_name}</span>
         <span className="clock">{snap.ts.slice(11)} · {fmtSim(snap.t)} · {snap.speed}×{snap.paused ? ' · 暂停' : ''}</span>
         <span className="dcs-stage">导航：{snap.stage ?? '结束'}{snap.round ? ` · ${snap.round}` : ''}</span>
@@ -44,6 +44,7 @@ export default function DcsPage() {
           </section>
           <FieldBox snap={snap} id={id} setMsg={setMsg} />
           <AutoBox snap={snap} />
+          <InjectBox snap={snap} setMsg={setMsg} />
         </div>
         {groups.hearths.map(({ h, main, coils }) => (
           <div key={h} className="dcs-col">
@@ -93,7 +94,7 @@ function Control({ t, snap, write }: { t: DcsTag; snap: Snapshot; write: (tag: s
                     onClick={() => (label !== '停车' || confirm('全炉停车？')) && write(t.tag, v)}>{label}</button>
           ))}
         </span>
-        {pv !== undefined && <span className="pv">PV {pv.toFixed(1)}</span>}
+        {pv != null && <span className="pv">PV {pv.toFixed(1)}</span>}
       </div>
     )
   }
@@ -107,7 +108,7 @@ function Control({ t, snap, write }: { t: DcsTag; snap: Snapshot; write: (tag: s
              onChange={(e) => setEdit(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
       <button className="stepbtn" onClick={() => write(t.tag, +(cur + t.step).toFixed(3))}>+</button>
       <span className="unit">{t.unit}</span>
-      {pv !== undefined && <span className="pv">PV {pv.toFixed(d || 1)}</span>}
+      {pv != null && <span className="pv">PV {pv.toFixed(d || 1)}</span>}
     </div>
   )
 }
@@ -147,6 +148,37 @@ function AutoBox({ snap }: { snap: Snapshot }) {
         <button className="btn primary" onClick={() => apply(true)}>{a.on ? '更新设置' : '开启'}</button>
         {a.on && <button className="btn" onClick={() => apply(false)}>关闭</button>}
       </div>
+    </section>
+  )
+}
+
+/** 演示：数据异常注入（坏值 / 断数），验证导航的异常处理（v0.3 表 3-6）。 */
+function InjectBox({ snap, setMsg }: { snap: Snapshot; setMsg: (s: string | null) => void }) {
+  const [list, setList] = useState<{ tag: string; name: string; redundant: boolean }[]>([])
+  const [tag, setTag] = useState('')
+  useEffect(() => { online.measurements(snap.id).then((l) => { setList(l); setTag(l[0]?.tag ?? '') }) }, [snap.id])
+  const inj = snap.data_quality?.injected ?? {}
+  const go = async (kind: string | null, t = tag) => {
+    setMsg(null)
+    try { await online.inject(snap.id, t, kind) } catch (e: any) { setMsg(String(e.message)) }
+  }
+  return (
+    <section className="dcs-box inject">
+      <h4>数据异常注入（演示）</h4>
+      <p className="muted">坏值：DCS 显示 NaN；断数：数值冻结不再刷新。三取二测点坏一路时只降级表决。</p>
+      <div className="ctl">
+        <select value={tag} onChange={(e) => setTag(e.target.value)}>
+          {list.map((m) => <option key={m.tag} value={m.tag}>{m.tag} {m.name}{m.redundant ? '（冗余）' : ''}</option>)}
+        </select>
+      </div>
+      <div className="toolbar">
+        <button className="btn" onClick={() => go('bad')}>坏值</button>
+        <button className="btn" onClick={() => go('frozen')}>断数</button>
+        <button className="btn" onClick={() => go(null)}>恢复</button>
+      </div>
+      {Object.entries(inj).map(([t, k]) => (
+        <div key={t} className="ctl"><span className="mono">{t}</span> {k === 'bad' ? '坏值' : '断数'}
+          <button className="btn small" onClick={() => go(null, t)}>恢复</button></div>))}
     </section>
   )
 }

@@ -74,6 +74,10 @@ def load_sim_config(path: str | Path | None = None, overrides: dict | None = Non
         cfg = yaml.safe_load(f)
     if overrides:
         _deep_update(cfg, overrides)
+    # 按炉号覆盖联锁限值（如 F-002 的底部燃料气压力低低限值与 F-001 不同）
+    ov = (cfg.get("pfx_overrides") or {}).get(str(cfg["pfx"]), {})
+    for ilk in cfg["interlocks"]:
+        ilk.update(ov.get("interlocks", {}).get(ilk["id"], {}))
     return cfg
 
 

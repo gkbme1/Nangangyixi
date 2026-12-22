@@ -5,11 +5,16 @@ interlocks:
   - {id: ILK-VHS-HH,   name: 超高压蒸汽温度高高联锁, action: 全炉停车, protects: furnace, source: SRC-SIS-FULL}
   - {id: ILK-DRUM-LL,  name: 汽包液位低低联锁,       action: 全炉停车, protects: furnace, source: SRC-SIS-FULL}
   - {id: ILK-SCR-L,    name: SCR床层温度低联锁,      action: 切断注氨, protects: furnace, source: SRC-SIS-FULL}
+  - {id: ILK-PILOT-LL,  name: 常明线压力低低联锁,     action: "全炉停车（横跨段温度 < 650 ℃ 时）", protects: furnace, source: SRC-DESIGN-V03}
+  - {id: ILK-BFW-LL,    name: 锅炉给水流量低低联锁,   action: 全炉停车, protects: furnace, source: SRC-DESIGN-V03}
+  - {id: ILK-E001-HH,   name: E-001M出口温度高高联锁, action: 全炉停车, protects: furnace, source: SRC-DESIGN-V03}
+  - {id: ILK-M001-HH,   name: M-001出口温度高高联锁,  action: 全炉停车, protects: furnace, source: SRC-DESIGN-V03}
   - {id: ILK-OTHER-FEED-LL, name: 其他炉原料压力低低联锁, action: 该炉停车, protects: others(FeedHeader), source: SRC-PROC-5.1.3.8.1}
 
 constraints:
   - id: LIMIT-02
     name: 原料压力低低
+    first_out: 2          # SIS 首出代码（FRIST_TRIP_NUM）
     interlock: ILK-FEED-LL
     input: h.feed_p
     vote: low
@@ -21,17 +26,20 @@ constraints:
     source: SRC-SIS-PARTIAL
   - id: LIMIT-03
     name: 底部燃料气压力低低
+    first_out: 3          # SIS 首出代码（FRIST_TRIP_NUM）
     interlock: ILK-FG-LL
     input: h.fg_p
     vote: low
     op: le
     limit: 12              # kPa
+    limit_by_furnace: {F-002: 10}      # F-002 SIS 画面标注 10 kPa，待核实（概要设计 v0.3 表 3-5）
     delay_s: 0
     consequence_expr: "'全炉停车'"
     warn: {yellow: 15, red: 5}
     source: SRC-SIS-FULL
   - id: LIMIT-04
     name: 超高压蒸汽温度高高
+    first_out: 4          # SIS 首出代码（FRIST_TRIP_NUM）
     interlock: ILK-VHS-HH
     input: furnace.vhs
     vote: high
@@ -43,6 +51,7 @@ constraints:
     source: SRC-SIS-FULL
   - id: LIMIT-05
     name: 汽包液位低低
+    first_out: 5          # SIS 首出代码（FRIST_TRIP_NUM）
     interlock: ILK-DRUM-LL
     input: furnace.drum
     vote: low
@@ -54,6 +63,7 @@ constraints:
     source: SRC-SIS-FULL
   - id: LIMIT-06
     name: SCR床层温度低
+    first_out: 6          # SIS 首出代码（FRIST_TRIP_NUM）
     interlock: ILK-SCR-L
     input: furnace.scr
     vote: low
@@ -63,6 +73,55 @@ constraints:
     consequence_expr: "'切断注氨'"
     warn: {yellow_pct: 5, red_pct: 2}
     source: SRC-SIS-FULL
+  - id: LIMIT-07
+    name: 常明线压力低低
+    first_out: 7          # SIS 首出代码（FRIST_TRIP_NUM）
+    interlock: ILK-PILOT-LL
+    input: furnace.pilot_p
+    vote: low
+    op: le
+    limit: 30              # kPa
+    delay_s: 0
+    # 与横跨段温度组合判断：横跨段温度 ≥ 650 ℃ 时不动作【组合方式为假设】
+    consequence_expr: "'全炉停车' if v(furnace.crossover) < 650 else '不动作（横跨段温度 ≥ 650 ℃）'"
+    warn: {yellow_pct: 50, red_pct: 20}
+    source: SRC-DESIGN-V03
+  - id: LIMIT-08
+    name: 锅炉给水流量低低
+    first_out: 8          # SIS 首出代码（FRIST_TRIP_NUM）
+    interlock: ILK-BFW-LL
+    input: furnace.bfw
+    vote: low
+    op: le
+    limit: 13000           # kg/h
+    delay_s: 60
+    consequence_expr: "'全炉停车'"
+    warn: {yellow_pct: 20, red_pct: 8}
+    source: SRC-DESIGN-V03
+  - id: LIMIT-09
+    name: E-001M 出口温度高高
+    first_out: 9          # SIS 首出代码（FRIST_TRIP_NUM）
+    interlock: ILK-E001-HH
+    input: furnace.e001_out
+    vote: high
+    op: ge
+    limit: 340             # ℃
+    delay_s: 0
+    consequence_expr: "'全炉停车'"
+    warn: {yellow_pct: 5, red_pct: 2}
+    source: SRC-DESIGN-V03
+  - id: LIMIT-10
+    name: M-001 出口温度高高
+    first_out: 10          # SIS 首出代码（FRIST_TRIP_NUM）
+    interlock: ILK-M001-HH
+    input: furnace.m001_out
+    vote: high
+    op: ge
+    limit: 420             # ℃
+    delay_s: 0
+    consequence_expr: "'全炉停车'"
+    warn: {yellow_pct: 5, red_pct: 2}
+    source: SRC-DESIGN-V03
   - id: CROSS-01
     name: 其他炉原料压力余量（跨炉）
     interlock: ILK-OTHER-FEED-LL

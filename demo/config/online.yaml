@@ -63,3 +63,32 @@ autopilot:                 # §9.7 自动演示：模拟操作员按建议执行
   post_check_after_s: 120  # 投后：完成后 120 s 起逐项勾选人工核对项（到时间的）
 ui:
   reject_reasons: [COT 偏低先稳住, 压力余量不足, 现场条件不具备, 与班长意见不一致, 其他]
+
+# 数据坏值 / 断数（概要设计 v0.3 表 3-6）：受影响的判定降级为“需人工确认”，相关建议暂停
+quality:
+  stale_s: 30               # 有噪声的测量值 30 s 一点不变 → 断数
+  stale_skip_zero: true     # 恰为 0（无流量、量程下限截断）时不判断数
+  stale_roles: [cot_avg, feed_pv, fg_p, feed_p, coil_feed, coil_cot, coil_ds, o2, draft, nox, vhs, drum, scr,
+                header_p, pressure, pilot_p, crossover, bfw, e001_out, m001_out]
+  ranges:                   # 仪表量程【假设】，超出即坏值
+    cot_avg: [0, 1200]
+    coil_cot: [0, 1200]
+    feed_pv: [-1, 60]
+    fg_p: [-5, 400]
+    feed_p: [-0.1, 2.0]
+
+# 历史案例参照与兜底（概要设计 v0.3 §3.3.5）
+cases:
+  usage: [reference]        # 只用专家定为“参考”的批次
+  filter: [feed_type, charge_type]   # 先按原料、投料类型筛选（再按循环块、负荷进度对齐）
+  same_furnace: false       # 历史批次都来自 F-001；导航 F-002（同型炉）时也参照 F-001 的批次
+  load_tol: 15              # 轮开始时负荷相差不超过 15%
+  pre_s: 300                # 比较最近 5 分钟走势
+  post_s: 300               # 展示之后 5 分钟响应
+  step_s: 10
+  dtw_band: 6
+  scales: {hv: 0.05, fg_p: 15, feed_p: 0.05, cot: 5, load: 10, feed: 2, qic: 3}
+  weights: {cond: 1.0, trend: 1.0, load: 0.5}
+  top_k: 3
+  min_similarity: 0.2       # 低于此相似度不算“足够相似”
+  recheck_s: 60             # 无建议（兜底 / 冲突）时每 60 s 重新判断一次

@@ -265,3 +265,20 @@ table.grid.actions td { font-size: 12px; }
 .cond-line { font-size: 12px; margin: 2px 0 6px; }
 .summary-grid2 { display: grid; grid-template-columns: minmax(380px, 1fr) 1fr; gap: 18px; margin-top: 12px; }
 .summary-grid2 > div { min-width: 0; }
+
+/* v0.3 步骤 12：参照案例、8 组进料、数据异常 */
+.feed-groups, .cases { margin: 6px 0; }
+.link-btn { background: none; border: 0; padding: 2px 0; color: #2a6fdb; cursor: pointer; font-size: 13px; }
+.grid.compact td, .grid.compact th { padding: 3px 6px; font-size: 12px; }
+.cases { overflow-x: auto; }
+.cases-table { width: 100%; }
+table.grid.cases-table td { vertical-align: middle; white-space: normal; }
+table.grid.cases-table td:first-child, table.grid.cases-table td:nth-child(2) { white-space: nowrap; }
+.status-line.s-no_advice { border-left-color: #e09b00; background: #fff8e1; }
+.spark { display: block; }
+.dq-panel { border-left: 3px solid #e09b00; }
+.dq-confirm { margin-top: 6px; }
+.status-line.s-data_bad { border-left-color: #e09b00; background: #fff8e1; }
+.sfc-node.st-fallback { opacity: 0.8; }
+.dcs-box.inject select { max-width: 100%; }
+.btn.small { padding: 1px 6px; font-size: 12px; margin-left: 6px; }

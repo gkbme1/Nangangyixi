@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { EChart } from './EChart'
 import { online } from '../api'
-import type { ConstraintRow, NavAction, NavEvent, Prediction, SfcItem, Snapshot, Suggestion } from '../api'
+import type { ConstraintRow, FeedGroup, NavAction, NavEvent, Prediction, RefCase, SfcItem, Snapshot, Suggestion } from '../api'
 import { GRID, HEARTH_COLOR, TEXT2 } from '../lib/viz'
 import { LEVEL, SYMBOL_TEXT, fmtSim } from '../lib/useNav'
 
@@ -20,7 +20,7 @@ export function SfcPanel({ snap }: { snap: Snapshot }) {
         return (
           <div key={s.code} className={`sfc-node st-${s.status} ${loop ? 'loop' : ''}`}>
             <div className="sfc-node-head">
-              <span className="sfc-icon">{s.status === 'done' ? '✓' : s.status === 'active' ? '▶' : s.status === 'aborted' ? '✕' : '○'}</span>
+              <span className="sfc-icon">{s.status === 'done' ? '✓' : s.status === 'active' ? '▶' : s.status === 'aborted' ? '✕' : s.status === 'fallback' ? '↩' : '○'}</span>
               <b>{s.code}</b>
               <span className="sfc-name" title={s.name}>{s.name}</span>
             </div>
@@ -255,6 +255,7 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
       </div>
     )
   }
+  if (sug.coverage && sug.coverage.status !== 'ok') return <NoAdviceCard snap={snap} sug={sug} />
   const hasAlt = !!sug.alternative && sug.violations.length > 0
   const cur = view === 'alt' && hasAlt ? sug.alternative! : sug
   const active = ['shown', 'acked'].includes(sug.status)
@@ -295,6 +296,7 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
         </div>
       )}
       <ActionsTable actions={cur.actions} />
+      {(cur as any).feed_groups?.length > 0 && <FeedGroups groups={(cur as any).feed_groups} />}
       <div className="muted">
         本轮提量 {num(cur.feed_step ?? 0)} t/h{sug.wait_min ? ` · 稳定 ${sug.wait_min} min 后下一轮` : ''}
         {sug.confidence?.level === 'low' ? '' : cur.settle_s != null ? ` · 预计 ${cur.settle_s.toFixed(0)} s 回稳` : ' · 5 分钟内未回稳'}
@@ -302,6 +304,7 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
         {g?.params && Object.keys(g.ranges ?? {}).length > 0 && ` · 参数取经验中位数`}
       </div>
       {cur.prediction && <PredChart pred={cur.prediction} rows={snap.constraints} violations={cur.violations} />}
+      {sug.cases && <CasesPanel cases={sug.cases} />}
       {sug.risk_hits.length > 0 && (
         <div className="risk-box">! 历史风险提示：{sug.risk_hits.map((r) => <div key={r.id}><b>{r.id}</b> {r.message}</div>)}</div>
       )}
@@ -325,6 +328,110 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
       )}
       {sug.status === 'rejected' && <div className="muted">未采纳原因：{sug.reject_reason}</div>}
       {showTrace && <TracePanel sessionId={snap.id} sug={sug} />}
+    </div>
+  )
+}
+
+/** 进料按 8 组分配（v0.3 表 3-4）：各炉膛目标按当前各组流量比例分到 4 组炉管。 */
+function FeedGroups({ groups }: { groups: FeedGroup[] }) {
+  const [open, setOpen] = useState(false)
+  const hs = [...new Set(groups.map((g) => g.hearth))].sort()
+  return (
+    <div className="feed-groups">
+      <button className="link-btn" onClick={() => setOpen(!open)}>{open ? '▾' : '▸'} 进料按 {groups.length} 组分配</button>
+      {open && (
+        <table className="grid compact">
+          <thead><tr><th>炉膛</th><th>组</th><th>位号</th><th className="num">当前 t/h</th><th className="num">份额</th><th className="num">目标 t/h</th><th className="num">调整</th></tr></thead>
+          <tbody>{hs.flatMap((h) => groups.filter((g) => g.hearth === h).map((g) => (
+            <tr key={g.tag}><td>{h}</td><td>{g.coil}</td><td className="mono">{g.tag}</td><td className="num">{num(g.now ?? NaN, 2)}</td>
+              <td className="num">{(g.share * 100).toFixed(1)}%</td><td className="num"><b>{num(g.target, 2)}</b></td><td className="num">{signed(g.delta)}</td></tr>)))}</tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/** 小走势线：投料后 5 分钟 COT 相对轮开始的变化。 */
+function Spark({ ys }: { ys: number[] }) {
+  if (ys.length < 2) return null
+  const w = 90, h = 28, lo = Math.min(...ys, -1), hi = Math.max(...ys, 1)
+  const pts = ys.map((y, i) => `${(i / (ys.length - 1)) * w},${h - ((y - lo) / (hi - lo)) * h}`).join(' ')
+  const z = h - ((0 - lo) / (hi - lo)) * h
+  return (
+    <svg width={w} height={h} className="spark" aria-label="之后 5 分钟 COT 变化">
+      <line x1={0} x2={w} y1={z} y2={z} stroke="#c9ced6" strokeDasharray="2 2" />
+      <polyline points={pts} fill="none" stroke="#2a6fdb" strokeWidth={2} />
+    </svg>
+  )
+}
+
+/** 参照案例（v0.3 §3.3.5）：相似的历史片段——当时状态、内操做了什么、之后几分钟的响应。 */
+export function CasesPanel({ cases, fallback }: { cases: RefCase[]; fallback?: boolean }) {
+  const [open, setOpen] = useState(!!fallback)
+  return (
+    <div className="cases">
+      <button className="link-btn" onClick={() => setOpen(!open)}>{open ? '▾' : '▸'} 参照案例（{cases.length}）{fallback ? ' · 仅供参考' : ''}</button>
+      {open && (cases.length === 0 ? <div className="muted">没有足够相似的历史片段</div> : (
+        <table className="grid compact cases-table">
+          <thead><tr><th>批次 · 轮</th><th className="num">相似度</th><th>当时状态</th><th>内操做了什么</th><th>之后响应</th><th>COT 5 min</th></tr></thead>
+          <tbody>{cases.map((c) => (
+            <tr key={c.batch + c.round}>
+              <td><Link to={`/batches/${c.batch}?seg=${encodeURIComponent(c.round)}`} target="_blank">{c.batch} {c.round}</Link></td>
+              <td className="num">{Math.round(c.similarity * 100)}%</td>
+              <td>负荷 {num(c.state.load, 0)}% · 热值 {c.state.hv}（{c.state.hv_level}）· COT {c.state.cot}</td>
+              <td>{c.did.skeleton}{c.did.feed_step ? ` · 提量 ${c.did.feed_step} t/h` : ''}{c.did.fuel_delta ? ` · QIC ${signed(c.did.fuel_delta)}%` : ''}</td>
+              <td>COT 最大跌幅 {c.response.cot_drop_max ?? '—'} ℃ · {c.response.settle_min ?? '—'} min 回稳</td>
+              <td><Spark ys={c.response.post_cot} /></td>
+            </tr>))}</tbody>
+        </table>
+      ))}
+    </div>
+  )
+}
+
+/** 兜底 / 规则冲突：不给数值建议。 */
+function NoAdviceCard({ snap, sug }: { snap: Snapshot; sug: Suggestion }) {
+  const cov = sug.coverage!
+  const conflict = cov.status === 'conflict'
+  return (
+    <div className="panel sug-card">
+      <div className="sug-head">
+        <h3 className="card-title">第 {sug.round_no} 轮 · 循环块 {sug.step}</h3>
+        <span className="st st-sug-rejected">{conflict ? '规则冲突' : '无规则覆盖'}</span>
+        <span className="spacer" /><span className="muted">{sug.ts.slice(11)}</span>
+      </div>
+      <div className={conflict ? 'viol-box' : 'lowconf-box'}>
+        <b>{conflict ? '不给建议，请人工判断' : (sug.cases?.length ? '无数值建议 · 参照案例仅供参考' : '无规则与案例覆盖，请人工判断')}</b>
+        <div>{cov.text}</div>
+      </div>
+      <CasesPanel cases={sug.cases ?? []} fallback />
+      <div className="muted">系统每 1 分钟重新判断一次；工况回到范围内后恢复正常建议。约束面板仍实时监控。</div>
+      {snap.id > 0 && null}
+    </div>
+  )
+}
+
+/** 数据坏值 / 断数（v0.3 表 3-6）：受影响的判定降级为“需人工确认”，相关建议暂停。 */
+export function DataQualityPanel({ snap }: { snap: Snapshot }) {
+  const q = snap.data_quality
+  if (!q || (!q.bad.length && !q.degraded.length)) return null
+  const cur = q.degraded.filter((d) => d.current)
+  return (
+    <div className="panel dq-panel">
+      <h3 className="card-title">数据异常 {q.paused.length ? <span className="st st-sug-rejected">建议暂停</span> : <span className="muted">（有冗余测点，判定照常）</span>}</h3>
+      {q.bad.map((b) => <div key={b.tag}><b className="mono">{b.tag}</b> {b.name} · <b>{b.kind}</b></div>)}
+      {cur.length > 0 && (
+        <div className="dq-confirm">
+          <div className="muted">当前位置受影响的判定（不再自动判断，需人工确认）：</div>
+          {cur.map((d) => (
+            <div key={d.id} className="toolbar">
+              <span>{d.text}（{d.tags.join(', ')}）</span>
+              {d.manual ? <span className="ok-inline">已人工确认</span>
+                : <button className="btn" onClick={() => online.degradedConfirm(snap.id, d.id)}>人工确认：{d.text}成立</button>}
+            </div>))}
+        </div>
+      )}
+      {q.degraded.length > cur.length && <div className="muted">其他位置受影响的判定：{q.degraded.filter((d) => !d.current).map((d) => d.text).join('、')}</div>}
     </div>
   )
 }
@@ -392,6 +499,11 @@ export function ConstraintPanel({ rows }: { rows: ConstraintRow[] }) {
                 <div className="cons-bot muted">
                   {r.kind === 'interlock' ? `联锁值 ${f.lim}` : `限值 ${f.lim}`}
                   {r.n_inputs > 1 && ` · 越限测点 ${r.n_beyond}/${r.n_inputs}`}
+                  {!!r.delay_s && (r.delay_elapsed != null
+                    ? <span className="eta"> · 延时计时 {r.delay_elapsed}/{r.delay_s} s</span> : ` · 延时 ${r.delay_s} s`)}
+                  {r.degraded && <span className="eta"> · 坏值 {r.n_bad} 路，按 {r.n_inputs - (r.n_bad ?? 0)} 路表决</span>}
+                  {r.all_bad && <span className="eta"> · 测点全部坏值，需人工确认</span>}
+                  {r.limit_note && <span> · {r.limit_note}</span>}
                   {r.eta_s != null && <span className="eta"> · 预计 {fmtSim(r.eta_s)} 后触发</span>}
                   {r.consequence && <span> · 后果：<b className={r.consequence.includes('全炉') ? 'conseq-full' : ''}>{r.consequence}</b></span>}
                   {r.level === 'inactive' && ` · 适用于 ${r.applies_to.join('/')}`}
@@ -475,6 +587,9 @@ export function evText(e: NavEvent): string {
     case 'suggestion_reject': return `建议 #${e.suggestion} 不采纳：${e.reason}`
     case 'autopilot': return `自动演示${e.on ? `开启（延时 ${e.delay_s} s，幅度 ×${e.scale}）` : '关闭'}`
     case 'finished': return `导航结束：${e.result}`
+    case 'data_bad': return `数据异常：${e.tag} ${e.quality}`
+    case 'data_ok': return `${e.tag} 数据恢复`
+    case 'no_advice': return e.text + (e.cases?.length ? `（参照 ${e.cases.join('、')}）` : '')
     case 'session_start': return `开始导航：${e.furnace ?? ''} ${e.scenario} ${e.scenario_name}，锁定本体 ${e.onto_version}${e.other ? `；${e.other} 作为受影响对象` : ''}`
     case 'conditions': return `工况识别：${e.items.map((i: any) => `${i.name} ${i.value}`).join('，')}`
     case 'post_start': return e.text

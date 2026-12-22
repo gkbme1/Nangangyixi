@@ -8,6 +8,7 @@ segments by the §7.2 rules, and compare with the script's ground truth.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import json
 import sqlite3
 import time
@@ -153,6 +154,7 @@ def main(argv=None):
     ap.add_argument("--db")
     a = ap.parse_args(argv)
     con = store.connect(a.db)
+    ts_dir = Path(a.db).parent / "ts" if a.db else None     # 时序文件与数据库同目录（--db 指向别处时不读默认 data/ts）
     V.publish(con, note="识别前同步本体定义")       # 定义有变化才生成新版本
     onto = V.load_version(con)
     ids = [a.batch] if a.batch else [x["id"] for x in con.execute("SELECT id FROM batch ORDER BY start_ts")]
@@ -160,7 +162,7 @@ def main(argv=None):
     print(f"本体版本 {onto.version}")
     for bid in ids:
         t = time.time()
-        r = recognize_batch(con, bid, onto)
+        r = recognize_batch(con, bid, onto, ts_dir=ts_dir)
         save(con, r)
         c = compare(con, r)
         all_devs.append((c["mean_dev_s"], c["n"]))

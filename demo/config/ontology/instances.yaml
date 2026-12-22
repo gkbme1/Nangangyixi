@@ -10,4 +10,5 @@ derived:                                           # 派生量也是本体对象
   fg_p_vote:   {scope: hearth,  expr: "vote(h.fg_p, 'low')", unit: kPa}
   feed_p_vote: {scope: hearth,  expr: "vote(h.feed_p, 'low')", unit: MPa}
   ds_ratio:    {scope: hearth,  expr: "sum(h.coils.coil_ds) / (v(h.feed_pv) * 1000)"}
+  hv_value:    {scope: global,  expr: "v(FuelGas.hv)", unit: "-"}     # 规则适用范围、经验已确认范围用（不能与信号角色 hv 同名）
   hv_level:    {scope: global,  expr: "'低' if v(FuelGas.hv) < 0.93 else ('高' if v(FuelGas.hv) > 1.03 else '正常')"}

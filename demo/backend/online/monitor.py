@@ -40,8 +40,14 @@ class Monitor:
     def __init__(self, onto: Ontology, eng: Engine, cfg: dict):
         self.o, self.e, self.cfg = onto, eng, cfg
         self.groups: list[Group] = []
+        self.attrs: dict[str, dict] = {}
+        self._beyond_since: dict[tuple, float] = {}
         for c in onto.by_type("Constraint"):
-            a = c.attrs
+            a = dict(c.attrs)
+            lbf = a.get("limit_by_furnace") or {}
+            if eng.fid in lbf:                      # 按炉号的限值（如 F-002 底部燃料气压力低低 10 kPa，待核实）
+                a["limit_default"], a["limit"] = a["limit"], lbf[eng.fid]
+            self.attrs[c.id] = a
             if "for_each" in a:
                 for k in eng.eval(a["for_each"]).ids:
                     self._add(c.id, onto[k].name or k, k, {"k": k}, a["input"])
@@ -119,12 +125,20 @@ class Monitor:
         win = int(self.cfg["eta_window_s"])
         for g in self.groups:
             c = self.o[g.cid]
-            a = c.attrs
+            a = self.attrs[g.cid]
             vals = [values.get(k, np.nan) for k in g.keys]
+            n_bad = sum(1 for x in vals if x is None or np.isnan(x))
             v = _vote(vals, a.get("vote"))
             g.hist.append(v)
             m = self.margin(a, v)
             nb = self._beyond(a, vals)
+            # 联锁延时（如原料压力低低 7 s、锅炉给水 60 s）：表决值越限后计时
+            key = (g.cid, g.scope)
+            if a.get("delay_s") and m is not None and not np.isnan(m) and m <= 0:
+                self._beyond_since.setdefault(key, t)
+            else:
+                self._beyond_since.pop(key, None)
+            delay_el = round(t - self._beyond_since[key]) if key in self._beyond_since else None
             applies = [self.o[x].attrs["code"] for x in self.o.out(g.cid, "bound_to")]
             active = not applies or stage in applies
             eta = None
@@ -152,6 +166,9 @@ class Monitor:
                 "eta_s": eta, "consequence": cons, "interlock": ilk[0] if ilk else None,
                 "interlock_name": self.o[ilk[0]].name if ilk else None, "applies_to": applies,
                 "kind": "interlock" if a.get("interlock") else "procedure",
+                "delay_s": a.get("delay_s") or 0, "delay_elapsed": delay_el,
+                "n_bad": n_bad, "degraded": 0 < n_bad < len(g.keys), "all_bad": n_bad == len(g.keys) and len(g.keys) > 0,
+                "limit_note": f"{self.e.fid} 限值 {a['limit']}（其他炉 {a['limit_default']}），待核实" if "limit_default" in a else None,
             })
         return rows
 
@@ -166,7 +183,7 @@ class Monitor:
         cur = {(r["id"], r["scope"]): r for r in cur_rows}
         for g in self.groups:
             c = self.o[g.cid]
-            a = c.attrs
+            a = self.attrs[g.cid]
             role = a["input"].split(".")[-1]
             if role not in role_map:
                 continue

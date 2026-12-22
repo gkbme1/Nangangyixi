@@ -64,27 +64,65 @@ def rank_key(e: Obj, ctx: dict[str, Any], prefer: str | None = None):
             -e.attrs.get("effect", {}).get("batches", 0), e.id)
 
 
+def in_range(e: Obj, ctx: dict[str, Any]) -> bool:
+    """经验的已确认范围（证据批次覆盖的数值范围，如热值）：当前值超出则该经验不覆盖当前状态。"""
+    for k, (lo, hi) in (e.attrs.get("range") or {}).items():
+        x = ctx.get(k)
+        if x is not None and not lo <= float(x) <= hi:
+            return False
+    return True
+
+
 def candidates(onto: Ontology, code: str, ctx: dict[str, Any], eng: Engine | None = None,
                prefer: str | None = None) -> list[Obj]:
     eng = eng or Engine(onto)
-    exps = [e for e in bound(onto, code, "Experience", "published") if _cond(eng, e.attrs.get("conditions"), ctx)]
+    exps = [e for e in bound(onto, code, "Experience", "published")
+            if _cond(eng, e.attrs.get("conditions"), ctx) and in_range(e, ctx)]
     return sorted(exps, key=lambda o: rank_key(o, ctx, prefer))
+
+
+@dataclass
+class Resolution:
+    """候选选择的结果（概要设计 v0.3 §3.3.4、§3.3.5、表 3-6）。
+    status: ok（有建议）/ uncovered（无规则或经验覆盖 → 只给参照案例）/ conflict（规则冲突 → 不给建议）。"""
+    status: str
+    choice: Choice | None = None
+    rules: list[Obj] = field(default_factory=list)          # 冲突的规则，或超出范围的规则
+    text: str = ""
+
+
+def resolve(onto: Ontology, code: str, ctx: dict[str, Any], eng: Engine | None = None,
+            prefer: str | None = None) -> Resolution:
+    eng = eng or Engine(onto)
+    exps = candidates(onto, code, ctx, eng, prefer)
+    if exps:
+        return Resolution("ok", _exp_choice(exps[0]))
+    rules = bound(onto, code, "Rule")
+    ok = [r for r in rules if _cond(eng, r.attrs.get("applies_when"), ctx)]
+    if len(ok) > 1:
+        sig = lambda r: (tuple(r.attrs.get("skeleton") or []), tuple(sorted((r.attrs.get("params") or {}).items())))
+        if len({sig(r) for r in ok}) > 1:
+            return Resolution("conflict", None, ok, "规则冲突：" + "、".join(r.id for r in ok) + " 同时适用但动作不同")
+    if ok:
+        r = ok[0]
+        return Resolution("ok", Choice(r, "rule", dict(r.attrs.get("params", {})), {}, list(r.attrs.get("skeleton", []))))
+    if rules:
+        return Resolution("uncovered", None, rules, "当前状态超出规则与经验的已确认范围（" +
+                          "；".join(f"{r.id}：{r.attrs.get('applies_text') or r.attrs.get('applies_when')}" for r in rules) + "）")
+    return Resolution("uncovered", None, [], "本位置没有规则或经验")
+
+
+def _exp_choice(e: Obj) -> Choice:
+    p = e.attrs.get("params", {})
+    return Choice(e, "experience", {k: v["median"] for k, v in p.items() if v.get("median") is not None},
+                  {k: (v.get("p25"), v.get("p75")) for k, v in p.items()}, list(e.attrs.get("skeleton", [])))
 
 
 def select(onto: Ontology, code: str, ctx: dict[str, Any], eng: Engine | None = None,
            prefer: str | None = None) -> Choice | None:
     """1 取已发布且条件成立的经验；2 多条时按 做法一致 → 推荐级别 → 匹配程度 → 样本批次数 排序；3 无则默认规则；4 幅度取 median。"""
-    exps = candidates(onto, code, ctx, eng, prefer)
-    if exps:
-        e = exps[0]
-        p = e.attrs.get("params", {})
-        return Choice(e, "experience", {k: v["median"] for k, v in p.items() if v.get("median") is not None},
-                      {k: (v.get("p25"), v.get("p75")) for k, v in p.items()}, list(e.attrs.get("skeleton", [])))
-    rules = bound(onto, code, "Rule")
-    if rules:
-        r = rules[0]
-        return Choice(r, "rule", dict(r.attrs.get("params", {})), {}, list(r.attrs.get("skeleton", [])))
-    return None
+    r = resolve(onto, code, ctx, eng, prefer)
+    return r.choice
 
 
 def risk_hits(onto: Ontology, code: str, ctx: dict[str, Any], proposed: dict[str, float],

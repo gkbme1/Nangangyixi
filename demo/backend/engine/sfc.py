@@ -239,8 +239,9 @@ class SFCRunner:
                 self.events.append({"t": steady.since, "kind": "round_end", "round": self.round.code})
                 self.round = None
             else:
-                self._check_fallback(t)
-                return False
+                return self._check_fallback(t)
+        if self._check_fallback(t):
+            return True
         ex = self._res(f"CRIT:{self.code}:exit")
         if ex.ok:
             end = ex.since if ex.since is not None else t
@@ -251,16 +252,41 @@ class SFCRunner:
             return True
         return False
 
-    def _check_fallback(self, t: float) -> None:
+    def _check_fallback(self, t: float) -> bool:
+        """负荷回退（概要设计 v0.3 表 3-6）：负荷低于本块下限持续 fallback_load_s → 回退到负荷所在的循环块。
+        返回 True 表示已切换位置。"""
         rng = self.obj().attrs.get("range") or {}
         lo = rng.get("load_min", 0)
         if lo <= 0:
-            return
+            return False
         load = self.e.cur.get(f"DER:load_pct@{self.e.fid}")
-        if load is not None and load < lo - 1:
-            self._fallback_since = self._fallback_since or t
-            if t - self._fallback_since >= self.round_cfg.get("fallback_load_s", 60):
-                self.events.append({"t": t, "kind": "fallback", "from": self.code})
-                self._fallback_since = None
-        else:
+        if load is None or not load < lo - 1:
             self._fallback_since = None
+            return False
+        self._fallback_since = self._fallback_since or t
+        if t - self._fallback_since < self.round_cfg.get("fallback_load_s", 60):
+            return False
+        self._fallback_since = None
+        target = None
+        if self.round_cfg.get("fallback_move"):
+            for i in range(self.idx - 1, -1, -1):
+                ob = self.obj(i)
+                r = ob.attrs.get("range") or {}
+                if ob.type == "LoopBlock" and r.get("load_min", 0) - 1 <= load < r.get("load_max", 100):
+                    target = i
+                    break
+        frm = self.code
+        self.events.append({"t": t, "kind": "fallback", "from": frm, "load": round(float(load), 1),
+                            "to": self.obj(target).attrs["code"] if target is not None else None})
+        if target is None:
+            return False
+        if self.round:
+            self.round.end, self.round.note = t, "负荷回退"
+            self.round = None
+        self._close_cur(t, f"负荷回退 → {self.obj(target).attrs['code']}")
+        self._enter(target, t)
+        self.cur.note = f"由 {frm} 负荷回退"
+        code = self.code                       # 轮号接着该块已有的轮往下编（A#1…A#5 之后为 A#6）
+        self.round_no = sum(1 for s in self.segments if s.kind == "round" and s.parent == code)
+        self.e.runtime["round_no"] = self.round_no
+        return True

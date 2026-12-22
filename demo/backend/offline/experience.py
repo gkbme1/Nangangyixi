@@ -174,10 +174,20 @@ def _experience(onto, cfg, blk, hv, code, ci, level, core, rs, cond, pooled, oth
     return {
         "id": f"EXP-{blk}-{code}-{ci + 1}", "type": "Experience", "name": f"{blk} 热值{hv}：{say(skeleton)}",
         "attrs": {"bind_to": blk, "level_suggested": level, "level": None, "acts_on": _loop_kinds(onto, skeleton),
-                  "conditions": cond, "scope": _scope(cfg, rs),
+                  "conditions": cond, "scope": _scope(cfg, rs), "range": _range(cfg, rs),
                   "hv_level": hv, "pooled": bool(pooled), "skeleton": skeleton, "params": params, "effect": effect,
                   "evidence": [{"batch": b, "rounds": n} for b, n in ev.items()],
                   "text": text, "sources": _sources(onto, cfg, blk), "extracted_from": onto.version}}
+
+
+def _range(cfg: dict, rs: list[dict]) -> dict:
+    """已确认范围：证据轮覆盖的数值范围（如热值）加一点余量；在线超出则该经验不覆盖当前状态（v0.3 表 3-6）。"""
+    out = {}
+    for k, m in (cfg.get("range_margin") or {}).items():
+        xs = [float(r[k]) for r in rs if r.get(k) is not None]
+        if xs:
+            out[k] = [round(min(xs) - m, 3), round(max(xs) + m, 3)]
+    return out
 
 
 def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:

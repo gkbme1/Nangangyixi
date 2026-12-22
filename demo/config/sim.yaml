@@ -22,6 +22,12 @@ tags:
     vhs: ["TZT{pfx}094A", "TZT{pfx}094B", "TZT{pfx}094C"]
     drum: ["LZT{pfx}090", "LZT{pfx}091", "LZT{pfx}092"]
     scr: ["TZT{pfx}180A", "TZT{pfx}180B", "TZT{pfx}180C"]
+    # 概要设计 v0.3 表 3-5 补充的安全边界信号（位号除 PZT-01086、FZT-01090 外为【假设】）
+    pilot_p: ["PZT{pfx}086A", "PZT{pfx}086B", "PZT{pfx}086C"]     # 常明线压力
+    crossover: "TI{pfx}070"                                          # 横跨段温度
+    bfw: ["FZT{pfx}090A", "FZT{pfx}090B", "FZT{pfx}090C"]           # 锅炉给水流量
+    e001_out: ["TZT{pfx}111A", "TZT{pfx}111B", "TZT{pfx}111C"]      # E-001M 出口温度
+    m001_out: ["TZT{pfx}121A", "TZT{pfx}121B", "TZT{pfx}121C"]      # M-001 出口温度
   hearth:
     feed_sp: "FIC{pfx}000{h}.SP"
     feed_pv: "FIC{pfx}000{h}.PV"
@@ -83,6 +89,12 @@ model:
   scr: {base: 250.0, per_q: 1.2, tau: 300.0}
   nox: {base: 25.0, per_q: 0.15, per_nh3: -0.8, tau: 30.0}
   nh3_tau: 10.0
+  # v0.3 表 3-5 补充项【假设】：常明线压力基本恒定；横跨段温度跟随 COT；锅炉给水随热负荷与进料；E-001M / M-001 出口随进料与 COT
+  pilot_p: {base: 80.0, noise: 0.4}
+  crossover: {cot_offset: -115.0, tau: 120.0, noise: 0.5}
+  bfw: {base: 13500.0, per_q: 150.0, per_feed: 300.0, tau: 60.0, noise: 60.0}
+  e001_out: {base: 280.0, per_feed: 0.7, per_cot: 0.3, tau: 120.0, noise: 0.4}
+  m001_out: {base: 360.0, per_feed: 0.6, per_cot: 0.2, tau: 120.0, noise: 0.4}
   nh3_hot_standby: 6.0                # 热备时已投注氨，NOx 约 25
   # 原料总管：dP 由 F-001 进料变化率驱动，回复 τ=60 s。
   # 实现：d(dev)/dt = -gain × d(F_A+F_B)/dt[t/h/min] / 60 - dev/τ
@@ -105,6 +117,19 @@ interlocks:
      action: full}
   - {id: LIMIT-06, code: 6, name: SCR床层温度低, group: furnace.scr, vote: low, op: le, limit: 200.0, delay_s: 5,
      action: cut_nh3}
+  # 常明线压力低低：与横跨段温度组合判断（横跨段温度低于 650 ℃ 时才动作）【组合方式为假设】
+  - {id: LIMIT-07, code: 7, name: 常明线压力低低, group: furnace.pilot_p, vote: low, op: le, limit: 30.0, delay_s: 0,
+     action: full, requires: {role: furnace.crossover, op: lt, value: 650.0}}
+  - {id: LIMIT-08, code: 8, name: 锅炉给水流量低低, group: furnace.bfw, vote: low, op: le, limit: 13000.0, delay_s: 60,
+     action: full}
+  - {id: LIMIT-09, code: 9, name: E-001M出口温度高高, group: furnace.e001_out, vote: high, op: ge, limit: 340.0, delay_s: 0,
+     action: full}
+  - {id: LIMIT-10, code: 10, name: M-001出口温度高高, group: furnace.m001_out, vote: high, op: ge, limit: 420.0, delay_s: 0,
+     action: full}
+
+# 按炉号覆盖联锁限值：F-002 SIS 画面底部燃料气压力低低标注 10 kPa（F-001 为 12 kPa），待核实
+pfx_overrides:
+  "02": {interlocks: {LIMIT-03: {limit: 10.0}}}
 
 # ---------------- 报警（H/L） ----------------
 # 注：说明书写 COT > 810 报警，但循环块 D 的设计 COT 为 835，会持续报警；

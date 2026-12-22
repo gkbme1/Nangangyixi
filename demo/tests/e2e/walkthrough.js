@@ -181,6 +181,17 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
     `预测带置信区间（COT ±${(sug2.confidence?.ci?.cot_gain ?? 0) * 100}% 增益）；${sug2.option ? `可选做法 ${sug2.option.id}：${sug2.option.text}` : '无可选做法（同块只有一条经验）'}`)
 
   await page.getByRole('button', { name: '收起依据' }).click()
+  // 2b. 参照案例与 8 组进料（v0.3 §3.3.5、表 3-4）
+  await page.locator('.sug-card').getByRole('button', { name: /参照案例/ }).click()
+  await page.locator('.sug-card').getByRole('button', { name: /进料按 8 组分配/ }).click()
+  await sleep(400)
+  await shot('on2b_cases_groups', '.sug-card')
+  const nCases = await page.locator('.cases-table tbody tr').count()
+  const nGroups = (await st()).suggestion.feed_groups?.length
+  check('在线2b 参照案例与 8 组进料', nCases > 0 && nGroups === 8 && (await page.locator('.cases-table a[href*="/batches/"]').count()) === nCases,
+    `参照案例 ${nCases} 条（相似度 ${(await st()).suggestion.cases.map((c) => Math.round(c.similarity * 100) + '%').join('/')}，可跳批次详情）；进料按 ${nGroups} 组分配`)
+  await page.locator('.sug-card').getByRole('button', { name: /参照案例/ }).click()
+  await page.locator('.sug-card').getByRole('button', { name: /进料按 8 组分配/ }).click()
   await api(`/api/online/sessions/${sid}/control`, { action: 'resume' })
 
   // 3 / 5 / 6. 开自动演示（步 18 不点外操确认），跑完 A…21；途中抓 COT 预测越界与备选、步 18 推断
@@ -275,6 +286,57 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   check('在线8 导航 F-002', s2.furnace === 'F-002' && s2.other_furnace === 'F-001' && cr && /F-001/.test(cr.group),
     `会话炉号 ${s2.furnace}；跨炉约束对象“${cr?.group}”`)
   await api(`/api/online/sessions/${r2.id}/control`, { action: 'stop' })
+
+  // 附：数据异常注入（v0.3 表 3-6）——在 DCS 面板把炉膛 A 的 COT 平均注入坏值
+  const startAuto = async (scenario) => {
+    const r = await api('/api/online/sessions', { scenario, speed: 60, autopilot: true })
+    for (;;) {
+      const s = await api(`/api/online/sessions/${r.id}`)
+      if (s.permit && s.permit.auto.every((a) => a.ok)) {
+        for (const m of s.permit.manual) await api(`/api/online/sessions/${r.id}/permit`, { item: m.id, checked: true })
+        await api(`/api/online/sessions/${r.id}/enter_main`, {}); break
+      }
+      await sleep(300)
+    }
+    for (;;) {
+      const s = await api(`/api/online/sessions/${r.id}`)
+      if (s.suggestion?.kind === 'loop') break
+      await sleep(300)
+    }
+    await api(`/api/online/sessions/${r.id}/control`, { action: 'speed', speed: 5 })
+    return r.id
+  }
+  const r9 = await startAuto('S1')
+  await api(`/api/online/sessions/${r9}/autopilot`, { on: false })
+  await dcs.goto(`${B}/dcs/${r9}`)
+  await dcs.waitForSelector('.dcs-box.inject option', { state: 'attached' })
+  await dcs.locator('.dcs-box.inject select').selectOption('TIC01000A.PV')
+  await dcs.locator('.dcs-box.inject').getByRole('button', { name: '坏值' }).click()
+  await page.goto(`${B}/online/${r9}`)
+  await page.waitForSelector('.dq-panel button', { timeout: 30000 })
+  await shot('on9_bad_data', '.nav-center')
+  const s9 = await api(`/api/online/sessions/${r9}`)
+  await page.locator('.dq-panel').getByRole('button', { name: /稳态判定成立/ }).click()
+  await page.waitForSelector('.dq-panel .ok-inline', { timeout: 10000 })
+  check('在线9 数据坏值 → 判定降级、建议暂停', s9.status.kind === 'data_bad' && !s9.suggestion && s9.data_quality.paused.length === 1 &&
+    s9.data_quality.degraded.some((d) => d.current),
+    `${s9.status.text}；需人工确认：${s9.data_quality.degraded.filter((d) => d.current).map((d) => d.text).join('、')}`)
+  await dcs.locator('.dcs-box.inject').getByRole('button', { name: '恢复' }).first().click()
+  await page.waitForFunction(() => /数据恢复，建议恢复/.test(document.querySelector('.nav-bottom')?.textContent || ''), null, { timeout: 30000 })
+  check('在线9a 数据恢复', true, '恢复注入后事件流出现“数据恢复，建议恢复”')
+  await api(`/api/online/sessions/${r9}/control`, { action: 'stop' })
+
+  // 附：S5 热值超出规则范围 → 兜底（只给参照案例或提示人工判断）
+  const r10 = await startAuto('S5')
+  await page.goto(`${B}/online/${r10}`)
+  await page.waitForSelector('.sug-card .cases', { timeout: 30000 })
+  await sleep(600)
+  await shot('on10_fallback', '.nav-center')
+  const s10 = (await api(`/api/online/sessions/${r10}`)).suggestion
+  const t10 = await page.locator('.sug-card').innerText()
+  check('在线10 S5 兜底', s10.coverage.status === 'uncovered' && !s10.actions.length && /仅供参考|请人工判断/.test(t10),
+    `${s10.coverage.text}；参照案例 ${s10.cases.length} 条`)
+  await api(`/api/online/sessions/${r10}/control`, { action: 'stop' })
 
   check('浏览器控制台', errs.length === 0, errs.join(' | ') || '无报错')
   fs.writeFileSync(OUT + 'results.json', JSON.stringify(results, null, 1))

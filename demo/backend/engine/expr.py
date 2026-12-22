@@ -117,6 +117,11 @@ class Engine:
         self.results: dict[str, Held] = {}
         self.pending: dict[str, float] = {}          # 判据条件已成立、hold 未满：条件开始成立的时刻
         self.needed_tags = sorted(self._needed_tags())
+        # 数据坏值 / 断数（概要设计 v0.3 表 3-6）：受影响的判据降级为“需人工确认”
+        self.crit_tags = {c.id: self.map_tags(self.o.signals_closure([c.id])) for c in self.criteria}
+        self.bad: dict[str, str] = {}                # 位号 → 坏值 / 断数
+        self.degraded: dict[str, list[str]] = {}     # 判据 → 引起降级的位号
+        self.manual_ok: dict[str, float] = {}        # 判据 → 人工确认时刻
 
     # ------------------------------------------------------------- compile
     def compile(self, expr: str) -> ast.Expression:
@@ -142,7 +147,11 @@ class Engine:
 
     def _needed_tags(self) -> set[str]:
         ids = [c.id for c in self.criteria] + [d.id for d in self.derived.values()]
-        base = set(self.o.signals_closure(ids))
+        return self.map_tags(self.o.signals_closure(ids))
+
+    def map_tags(self, sigs) -> set[str]:
+        """本体关系推出的信号（按主炉）→ 本引擎所导航的炉的信号。"""
+        base = set(sigs)
         main = self.o.meta.get("main_furnace")
         if not main or main == self.fid:
             return base
@@ -190,6 +199,14 @@ class Engine:
             since = _since(r)
             if ok and since is None:                         # 无 hold 的判据：取本次连续成立的起点
                 since = prev.since if (prev and prev.ok and prev.since is not None) else t
+            hit = self._unusable(self.crit_tags.get(c.id, ())) if self.bad else []
+            if hit:                                          # 降级：不自动判定，等人工确认
+                self.degraded[c.id] = hit
+                tm = self.manual_ok.get(c.id)
+                ok, since = (True, tm) if tm is not None else (False, None)
+            else:
+                self.degraded.pop(c.id, None)
+                self.manual_ok.pop(c.id, None)
             res[c.id] = Held(ok, since if ok else None)
             self.results[c.id] = res[c.id]
             if not ok and since is not None:                 # hold 中：条件已成立、保持时间未到
@@ -197,6 +214,18 @@ class Engine:
             else:
                 self.pending.pop(c.id, None)
         return res
+
+    def _unusable(self, tags) -> list[str]:
+        """判据用到的坏值 / 断数位号中，无法由冗余测点替代的那些（三取二只坏一路仍可判定）。"""
+        out = []
+        for t in tags:
+            if t not in self.bad:
+                continue
+            red = self.o[t].attrs.get("redundancy") if t in self.o.objects else None
+            if red and sum(1 for r in red if r not in self.bad) >= 2:
+                continue
+            out.append(t)
+        return sorted(out)
 
     def hold_progress(self, cid: str) -> tuple[float, float]:
         """判据中 hold(...) 的进度：(已连续成立秒数，取各绑定最小值；要求秒数)。用于“已稳定 xx/90 s”。"""

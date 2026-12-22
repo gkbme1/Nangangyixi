@@ -6,4 +6,5 @@ sources:
   - {id: SRC-SIS-PARTIAL,    kind: SIS画面,  ref: "F-001部分停车联锁"}
   - {id: SRC-SIS-FULL,       kind: SIS画面,  ref: "F-001全部停车联锁一"}
   - {id: SRC-OPLOG,         kind: 操作记录, ref: "历史投料批次的 DCS 操作日志与时序数据（经验证据批次见各经验）"}
+  - {id: SRC-DESIGN-V03,     kind: 设计文档, ref: "裂解炉自动投料导航概要设计 v0.3 表 3-5（主要安全边界）"}
   - {id: SRC-INTERVIEW-01,   kind: 访谈,     ref: "内操班长访谈（Demo 假设）"}

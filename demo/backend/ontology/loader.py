@@ -219,6 +219,8 @@ class _Builder:
             attrs["acts_on_kinds"] = r.get("acts_on", [])
             self.o.add(Obj(r["id"], "Rule", r["id"], attrs))
             self.o.rel(r["id"], "bound_to", f"SFC:{r['bind_to']}")
+            if r.get("applies_when"):
+                self.uses(r["id"], r["applies_when"])
             for kind in r.get("acts_on", []):
                 for f in self.all_furnaces:
                     loops = self.o.loops_of_kind(f, kind)
@@ -297,5 +299,9 @@ def load_definitions(base: str | Path | None = None) -> Ontology:
     b.equipment()
     b.knowledge()
     onto = b.o
+    roles = {r for o in onto.objects.values() for r in (o.attrs.get("roles") or {})}
+    clash = sorted(set(b.derived) & roles)
+    if clash:                       # 派生量与信号角色同名时，x.role 会解析成派生量（曾导致 FuelGas.hv 被遮住）
+        raise ValueError(f"派生量与信号角色同名：{clash}")
     onto.meta = {"main_furnace": b.main_furnace, "symbols": b.symbols, "round": b.round_def}
     return onto

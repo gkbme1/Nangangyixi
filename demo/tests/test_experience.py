@@ -108,11 +108,12 @@ def test_validate_and_publish(lib):
     assert o[rec].status == "published" and "SFC:A" in o.out(rec, "bound_to") and o.out(rec, "acts_on")
     assert {s["onto_version"] for s in con.execute("SELECT onto_version FROM segment WHERE auto_or_manual='auto'")} == {ver}
     # §7.5 在线匹配：条件成立时用经验、幅度取中位数；风险经验按 proposed.* 命中
-    ch = advice.select(o, "A", {"hv_level": "正常", "load_pct": 30.0})
+    ch = advice.select(o, "A", {"hv_level": "正常", "hv_value": 1.0, "load_pct": 30.0})
     assert ch.kind == "experience" and ch.source.id == rec
     assert ch.params["feed_step"] == items[rec]["attrs"]["params"]["feed_step"]["median"]
-    assert advice.select(o, "A", {"hv_level": "正常", "load_pct": 80.0}).kind == "rule"     # 超出负荷范围
-    assert advice.select(o, "B", {"hv_level": "正常", "load_pct": 80.0}).kind == "rule"     # B 的经验未发布
+    assert advice.select(o, "A", {"hv_level": "正常", "hv_value": 1.0, "load_pct": 80.0}).kind == "rule"     # 超出负荷范围
+    assert advice.select(o, "B", {"hv_level": "正常", "hv_value": 1.0, "load_pct": 80.0}).kind == "rule"     # B 的经验未发布
+    assert advice.select(o, "A", {"hv_level": "低", "hv_value": 0.78, "load_pct": 30.0}) is None     # 超出规则与经验的已确认范围
     assert [r.id for r in advice.risk_hits(o, "A", {"hv_level": "正常"}, {"feed_step": 6.0})] == [trip_risk]
     assert not advice.risk_hits(o, "A", {"hv_level": "正常"}, {"feed_step": 1.5})
     # 驳回已发布经验 → 下一版本撤回
@@ -175,3 +176,30 @@ def test_practice_kept_and_option_line(lib):
     assert sorted([a, b], key=lambda o: advice.rank_key(o, ctx))[0].id == "b"
     assert sorted([a, b], key=lambda o: advice.rank_key(o, ctx, prefer="FEED_UP"))[0].id == "a"   # 已用做法优先
     assert advice.practice(a) == "FEED_UP" and advice.practice(b) == "FUEL_UP"
+
+
+def test_experience_confirmed_range_and_reference_cases(lib):
+    """经验带已确认范围（证据热值 ± 余量）；参照案例从参考批次检索（概要设计 v0.3 §3.3.5）。"""
+    import numpy as np
+    from backend.online.cases import CaseLibrary
+    from backend.predictor.fopdt import online_config
+    from backend.ontology.loader import load_definitions
+    from backend.engine import advice
+    d, con, _, items = lib
+    rec = next(i for i in items.values() if i["type"] == "Experience" and i["attrs"]["bind_to"] == "A"
+               and i["attrs"]["level_suggested"] == "推荐")
+    lo, hi = rec["attrs"]["range"]["hv_value"]
+    assert lo < 0.9 < hi and lo > 0.78
+    o = load_definitions()
+    lib_ = CaseLibrary.get(d / "demo.db", o, online_config()["cases"])
+    assert lib_.cases and {c["block"] for c in lib_.cases} >= {"A", "B", "C", "D"}
+    c0 = next(c for c in lib_.cases if c["block"] == "A")
+    now = {"load": c0["load"], "tags": dict(c0["tags"]), "cond": dict(c0["cond"]), "pre": c0["pre"]}
+    hit = lib_.search("A", now)
+    assert hit and hit[0]["batch"] == c0["batch"] and hit[0]["similarity"] > 0.95       # 同一片段最相似
+    assert all(h["block"] == "A" for h in hit) and len(hit) <= 3
+    far = lib_.search("A", {**now, "cond": {**now["cond"], "hv": 0.3}})
+    assert not far or far[0]["similarity"] < hit[0]["similarity"]
+    assert not lib_.search("A", {**now, "tags": {**now["tags"], "feed_type": "不存在的原料"}})
+    assert CaseLibrary.get(d / "demo.db", o, online_config()["cases"]) is lib_            # 按库 + 本体版本缓存
+    assert advice.in_range(type("E", (), {"attrs": rec["attrs"]})(), {"hv_value": 0.78}) is False

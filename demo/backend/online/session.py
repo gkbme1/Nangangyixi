@@ -29,9 +29,24 @@ from ..sim.model import FurnaceSim
 from ..store import db as store
 from .monitor import Monitor
 from .pilot import Pilot
+from .quality import DataQuality
+from .cases import CaseLibrary
 from .suggest import Builder, sig_value, trace
 
 SCENARIOS_FILE = "scenarios.yaml"
+
+
+def finite(x):
+    """NaN / inf → None（坏值注入后读数为 NaN，JSON 不能编码）。"""
+    if isinstance(x, float):
+        return x if np.isfinite(x) else None
+    if isinstance(x, np.floating):
+        return float(x) if np.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: finite(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [finite(v) for v in x]
+    return x
 
 
 def load_scenarios() -> dict:
@@ -79,6 +94,13 @@ class NavSession:
         self.builder = Builder(self.onto, self.eng, self.mon, self.cfg["suggestion"], full_cfg=self.cfg)
         self.builder.conditions = dict(self.sc.get("conditions", {}))     # 工况标签（原料、投料类型、另一台炉）
         self.pred_checks: list[dict] = []          # 每轮用实际动作回算的预测误差（置信度依据）
+        # 数据质量（概要设计 v0.3 表 3-6）：判据、约束、建议用到的位号
+        self._sug_tags = self.builder.input_tags()
+        q_tags = set(self.eng.needed_tags) | self._sug_tags | {k for g in self.mon.groups for k in g.keys}
+        self.dq = DataQuality(self.onto, sorted(q_tags), self.cfg["quality"])
+        self.data_bad: dict[str, str] = {}
+        self.sug_paused: list[str] = []            # 引起建议暂停的位号
+        self.first_out: dict | None = None
         self._prev_state = None
         self._round_rec: dict | None = None
         self.post: dict | None = None              # 投后核对（概要设计 v0.3 §3.4）
@@ -412,18 +434,21 @@ class NavSession:
                 self._event("unsteady_op", tag=e.tag, symbol=ev.symbol, stage=ev.stage,
                             text="未稳态操作：稳态成立前检测到操作，稳态重新计时")
         prev_ev = len(self.runner.events)
+        self._quality(t)
         self.eng.tick(t, sim.values)
         self.eng.cur.update(sim.values)            # 许可核对、约束后果等表达式也能读到其余位号的当前值
         self.runner.tick()
         for e in self.runner.events[prev_ev:]:
             self._runner_event(e)
-        self.constraints = self.mon.update(t, sim.values, self.runner.code)
+        vals = {**sim.values, **{k: float("nan") for k in self.data_bad}} if self.data_bad else sim.values
+        self.constraints = self.mon.update(t, vals, self.runner.code)      # 断数的测点按坏值参与表决
         for r in self.constraints:
             k = f"{r['id']}@{r['scope']}"
             if r["margin"] is not None and r["level"] != "inactive" and (k not in self.min_margin or r["margin"] < self.min_margin[k]["margin"]):
                 self.min_margin[k] = {"id": r["id"], "name": r["name"], "group": r["group"], "margin": r["margin"], "t": t}
         self._alarms_trips()
         self._track_round(prev_round)
+        self._degraded_events()
         self._suggestion_cycle(prev_stage, prev_round)
         if int(t) % self.cfg["session"]["trend_every_s"] == 0:
             self._trend_point()
@@ -451,9 +476,98 @@ class NavSession:
         elif k == "inferred":
             self._event("inferred", stage=e["stage"], text="系统推断，未人工确认")
         elif k == "abort":
-            self._event("abort", text="停车 / 进料切断，导航中止")
-        elif k in ("fallback",):
-            self._event(k, **{x: y for x, y in e.items() if x not in ("t", "kind")})
+            self.first_out = self._read_first_out()
+            fo = self.first_out
+            self._event("abort", first_out=fo,
+                        text="停车 / 进料切断，导航中止" + (f"；首出：{fo['name']}（{fo['constraint']} → {fo['interlock'] or '—'}）" if fo else
+                                                    "；无首出（如手动关切断阀）"))
+        elif k == "fallback":
+            txt = (f"负荷回退：{e['load']}% 低于块 {e['from']} 下限，回到 {e['to']}，按回退后的位置给建议" if e.get("to")
+                   else f"负荷回退：{e['load']}% 低于块 {e['from']} 下限")
+            self._event(k, **{x: y for x, y in e.items() if x not in ("t", "kind")}, text=txt)
+
+    def _read_first_out(self) -> dict | None:
+        """停车后读首出（FRIST_TRIP_NUM），按本体约束的 first_out 代码对应到约束与联锁。"""
+        try:
+            tag = self.onto.role(self.fid, "trip_first")
+        except KeyError:
+            return None
+        code = self.sim.values.get(tag)
+        if not code:
+            return None
+        for c in self.onto.by_type("Constraint"):
+            if c.attrs.get("first_out") == int(code):
+                ilk = self.onto.out(c.id, "implements")
+                return {"code": int(code), "constraint": c.id, "name": c.name, "tag": tag,
+                        "interlock": ilk[0] if ilk else None, "interlock_name": self.onto[ilk[0]].name if ilk else None}
+        return {"code": int(code), "constraint": None, "name": f"首出代码 {int(code)}（本体中无对应约束）", "tag": tag,
+                "interlock": None, "interlock_name": None}
+
+    # ------------------------------------------------ 数据坏值 / 断数（v0.3 表 3-6）
+    def _quality(self, t: float) -> None:
+        prev = self.data_bad
+        bad = self.dq.update(t, self.sim.values)
+        self.eng.bad = bad
+        for tag in sorted(set(bad) - set(prev)):
+            self._event("data_bad", tag=tag, quality=bad[tag], text=f"{tag} {bad[tag]}")
+        for tag in sorted(set(prev) - set(bad)):
+            self._event("data_ok", tag=tag, text=f"{tag} 数据恢复")
+        self.data_bad = dict(bad)
+
+    def _degraded_events(self) -> None:
+        cur = set(self.eng.degraded)
+        was = getattr(self, "_deg_was", set())
+        rel = set(self._stage_criteria())
+        for cid in sorted((cur - was) & rel):             # 只对当前位置用到的判定提示；全部列表见快照
+            self._event("degraded", criterion=cid, tags=self.eng.degraded[cid],
+                        text=f"判定降级为“需人工确认”：{self._crit_text(cid)}（{', '.join(self.eng.degraded[cid])}）")
+        self._deg_was = (was & cur) | ((cur - was) & rel)
+
+    def _crit_text(self, cid: str) -> str:
+        parts = cid.split(":")
+        if cid == "CRIT:steady":
+            return "稳态判定"
+        if len(parts) == 3:
+            kind = {"exit": "跳出判定", "done": "完成判定", "done_manual": "完成判定", "done_inferred": "推断判定"}.get(parts[2], parts[2])
+            return f"{parts[1]} {kind}"
+        return self.onto[cid].name if cid in self.onto.objects else cid
+
+    def _stage_criteria(self) -> list[str]:
+        code = self.runner.code
+        if not code:
+            return []
+        ids = ["CRIT:steady"] if self.runner.is_loop else []
+        ids += [c for c in (f"CRIT:{code}:exit", f"CRIT:{code}:done", f"CRIT:{code}:done_manual", f"CRIT:{code}:done_inferred")
+                if c in self.eng.crit_tags]
+        return ids
+
+    def degraded_status(self) -> list[dict]:
+        rel = set(self._stage_criteria())
+        return [{"id": cid, "text": self._crit_text(cid), "tags": tags, "current": cid in rel,
+                 "manual": cid in self.eng.manual_ok} for cid, tags in sorted(self.eng.degraded.items())]
+
+    def confirm_degraded(self, cid: str) -> None:
+        """数据异常时由人工确认受影响的判定（如“本轮已稳定”）。"""
+        with self.lock:
+            if cid not in self.eng.degraded:
+                raise KeyError(cid)
+            self.eng.manual_ok[cid] = self.sim.t
+            self._event("degraded_confirm", criterion=cid, text=f"人工确认：{self._crit_text(cid)}（数据异常期间）")
+
+    def inject(self, tag: str, kind: str | None) -> None:
+        """模拟 DCS 面板：注入坏值 / 断数（演示数据异常处理）。"""
+        with self.lock:
+            self.sim.inject(tag, kind)
+            self._event("inject", tag=tag, inject=kind, actor="演示",
+                        text=f"演示注入：{tag} {({'bad': '坏值', 'frozen': '断数'}).get(kind, '恢复')}")
+
+    def _pause_tags(self) -> list[str]:
+        """当前位置的建议依赖的位号中，坏值 / 断数且无冗余可替代的那些。"""
+        if not self.data_bad or not self.runner.is_loop:
+            return []
+        code = self.runner.code
+        rel = self.eng.map_tags(self.onto.related(f"SFC:{code}")["signals"]) | self._sug_tags
+        return self.eng._unusable(rel)
 
     def _alarms_trips(self) -> None:
         sim = self.sim
@@ -470,10 +584,20 @@ class NavSession:
         low = self.low_confidence() if self.runner.is_loop else []
         s = self.builder.build(self.runner.code, self.sim.values, self.constraints, self.runner.round_no, low)
         s.update(t=self.sim.t, ts=self.sim.ts.isoformat(sep=" "), status="shown", round=None)
+        if s["kind"] == "loop":
+            s["cases"] = self.find_cases(self.runner.code)
+            cov = s["coverage"]
+            if cov["status"] == "uncovered":
+                cov["text"] += ("。只展示参照案例，仅供参考" if s["cases"] else "。无规则与案例覆盖，请人工判断")
+            elif cov["status"] == "conflict":
+                cov["text"] += "。不给建议，请人工判断" + ("（参照案例仅供参考）" if s["cases"] else "")
         self._save_suggestion(s)
         self.suggestions.append(s)
         self.current_suggestion = s
         self._stay_next = self.sim.t + self.cfg["suggestion"]["stay_warn_min"] * 60
+        if s.get("coverage", {}).get("status", "ok") != "ok":
+            self._event("no_advice", suggestion=s["id"], status=s["coverage"]["status"], text=s["coverage"]["text"],
+                        cases=[c["batch"] + " " + c["round"] for c in s.get("cases", [])])
         self._event("suggestion", suggestion=s["id"], step=s["step"], round_no=s.get("round_no"),
                     generated_by=(s.get("generated_by") or {}).get("id"), violations=len(s.get("violations") or []),
                     risk_hits=[r["id"] for r in s.get("risk_hits") or []])
@@ -483,6 +607,46 @@ class NavSession:
                         alternative=(s.get("alternative") or {}).get("note"),
                         alternative_ok=bool(s.get("alternative")) and not s["alternative"]["violations"])
         return s
+
+    # ------------------------------------------------ 参照案例（v0.3 §3.3.5）
+    def find_cases(self, code: str) -> list[dict]:
+        c = self.cfg["cases"]
+        try:
+            lib = CaseLibrary.get(self.db_path, self.onto, c)
+        except Exception as e:                               # 案例库读不到（如无历史数据）：不影响导航
+            self._event("cases_error", text=f"参照案例不可用：{e}")
+            return []
+        if not lib.cases:
+            return []
+        step = int(c["step_s"])
+        t0 = self.sim.t - c["pre_s"]
+        pts = [p for p in self.trend if p["t"] >= t0]
+        hk = sorted(self.builder.H)
+        def ser(name, agg):
+            xs = []
+            for p in pts:
+                v = [p.get(f"{name}.{h}") for h in hk]
+                if any(x is None for x in v):
+                    continue
+                xs.append((p["t"], agg(v)))
+            out, nxt = [], None
+            for t, x in xs:                                    # 每 step_s 取一点
+                if nxt is None or t >= nxt:
+                    out.append(x)
+                    nxt = t + step
+            return out
+        vals = self.sim.values
+        b = lambda h: {"h": self.builder.H[h]}
+        now = {"load": self.eng.cur.get(f"DER:load_pct@{self.fid}"),
+               "tags": dict(self.builder.conditions),
+               "cond": {"hv": sig_value(self.eng, vals, "FuelGas.hv"),
+                        "fg_p": float(np.mean([sig_value(self.eng, vals, "h.fg_p", b(h), "vote") for h in hk])),
+                        "feed_p": float(np.mean([sig_value(self.eng, vals, "h.feed_p", b(h), "vote") for h in hk])),
+                        "cot": float(np.mean([sig_value(self.eng, vals, "h.cot_avg", b(h)) for h in hk]))},
+               "pre": {"cot": ser("cot_avg", np.mean), "feed": ser("feed_pv", np.sum), "qic": ser("qic_op", np.mean)}}
+        if now["load"] is not None:
+            now["load"] = float(now["load"])
+        return lib.search(code, now, self.fid)
 
     def _close_suggestion(self, status: str) -> None:
         s = self.current_suggestion
@@ -507,6 +671,19 @@ class NavSession:
                 self._new_suggestion()            # 普通步：显示默认规则的操作要点
             return
         if not code or not r.is_loop:
+            return
+        paused = self._pause_tags()
+        if paused != self.sug_paused:
+            if paused:
+                s0 = self.current_suggestion
+                if s0 and s0["status"] in ("shown", "acked"):
+                    self._close_suggestion("suspended")
+                self._event("suggestion_paused", tags=paused,
+                            text=f"数据异常（{', '.join(paused)}），相关建议暂停；受影响的判定需人工确认")
+            else:
+                self._event("suggestion_resumed", text="数据恢复，建议恢复")
+            self.sug_paused = paused
+        if paused:
             return
         s = self.current_suggestion
         steady = self.eng.results.get("CRIT:steady")
@@ -535,6 +712,9 @@ class NavSession:
             ex = f"CRIT:{code}:exit"
             if not (self.eng.results.get(ex) and self.eng.results[ex].ok) and ex not in self.eng.pending:
                 self._new_suggestion()                # 步完成判据已成立（保持中）时不再给下一轮建议
+        elif (s and s["status"] in ("shown", "acked") and s.get("coverage", {}).get("status", "ok") != "ok"
+              and self.sim.t - s["t"] >= self.cfg["cases"]["recheck_s"]):
+            self._close_suggestion("expired")                   # 无建议的卡片定期重新判断（工况可能回到范围内）
         elif s and s["status"] in ("shown", "acked") and self._stay_next and self.sim.t >= self._stay_next:
             mins = (self.sim.t - s["t"]) / 60
             self._event("stay", suggestion=s["id"], minutes=round(mins, 1), text=f"建议已停留 {mins:.0f} 分钟，尚未执行")
@@ -602,7 +782,8 @@ class NavSession:
             c = ob.attrs["code"]
             s = segs.get(c)
             st = "pending" if s is None else ("active" if s.end is None and not r.finished else
-                                              ("aborted" if s.note == "abort" else "done"))
+                                              ("aborted" if s.note == "abort" else
+                                               "fallback" if s.note.startswith("负荷回退") else "done"))
             out.append({"code": c, "name": ob.attrs.get("name"), "type": ob.type, "status": st,
                         "start": s.start if s else None, "end": s.end if s else None, "note": s.note if s else "",
                         "rounds": [{"code": x.code, "start": x.start, "end": x.end} for x in r.segments
@@ -610,6 +791,9 @@ class NavSession:
         return out
 
     def snapshot(self, since_event: int = 0, trend_since: float | None = None) -> dict:
+        return finite(self._snapshot(since_event, trend_since))
+
+    def _snapshot(self, since_event: int = 0, trend_since: float | None = None) -> dict:
         with self.lock:
             steady = self.eng.results.get("CRIT:steady")
             el, need = self.eng.hold_progress("CRIT:steady")
@@ -632,6 +816,10 @@ class NavSession:
                 "status": self._status(steady, el, need),
                 "furnace": self.fid, "other_furnace": self.other, "conditions": self.conditions,
                 "post": self.post, "post_active": self.post_active, "pred_checks": self.pred_checks[-5:],
+                "data_quality": {"bad": [{"tag": k, "kind": v, "name": self._tag_name(k)} for k, v in sorted(self.data_bad.items())],
+                                 "degraded": self.degraded_status(), "paused": self.sug_paused,
+                                 "injected": self.sim.injected},
+                "first_out": self.first_out,
             }
 
     def _last_done(self) -> dict | None:
@@ -651,6 +839,8 @@ class NavSession:
     def _status(self, steady, el, need) -> dict:
         """导航页当前状态一句话（§9.2 循环块逻辑）。"""
         r = self.runner
+        if self.sug_paused and not self.finished:
+            return {"kind": "data_bad", "text": f"数据异常（{', '.join(self.sug_paused)}）：建议暂停，受影响的判定需人工确认"}
         if self.finished and self.post_active:
             return {"kind": "post", "text": "投料完成，投后核对中"}
         if self.finished:
@@ -666,12 +856,26 @@ class NavSession:
         if not (steady and steady.ok):
             return {"kind": "wait_steady", "text": f"等待稳态（已稳定 {el:.0f}/{need:.0f} s），稳态前不出建议"}
         s = self.current_suggestion
+        cov = (s or {}).get("coverage", {}).get("status", "ok")
+        if s and s["status"] in ("shown", "acked") and cov != "ok":
+            return {"kind": "no_advice", "text": f"第 {r.round_no + 1} 轮：" + ("规则冲突，不给建议，请人工判断" if cov == "conflict" else
+                    "无规则与经验覆盖，" + ("参照案例仅供参考" if s.get("cases") else "请人工判断"))}
         if s and s["status"] in ("shown", "acked"):
             mins = (self.sim.t - s["t"]) / 60
             return {"kind": "suggest", "text": f"第 {r.round_no + 1} 轮建议已给出，等待执行（{mins:.0f} 分钟）"}
         if s and s["status"] == "rejected":
             return {"kind": "rejected", "text": "本轮建议未采纳，等待操作"}
         return {"kind": "steady", "text": "稳态"}
+
+    def _tag_name(self, tag: str) -> str:
+        """位号的说明：角色名（ui.yaml 的 role_names）+ 所测设备。"""
+        from ..offline.data import ui_config
+        if tag not in self.onto.objects:
+            return tag
+        role = self.onto[tag].attrs.get("role")
+        dev = (self.onto.out(tag, "measures") or [""])[0]
+        nm = ui_config().get("role_names", {}).get(role, role)
+        return f"{nm}（{self.onto[dev].name if dev in self.onto.objects else dev}）"
 
     def dcs_values(self) -> dict:
         return {t: (round(v, 3) if isinstance(v, float) else v) for t, v in self.sim.values.items() if not t.startswith("SIM.")}

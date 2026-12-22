@@ -37,6 +37,12 @@ furnace_roles:
   vhs: ["TZT{pfx}094A", "TZT{pfx}094B", "TZT{pfx}094C"]
   drum: ["LZT{pfx}090", "LZT{pfx}091", "LZT{pfx}092"]
   scr: ["TZT{pfx}180A", "TZT{pfx}180B", "TZT{pfx}180C"]
+  # 概要设计 v0.3 表 3-5 补充的安全边界信号（位号除 PZT-01086、FZT-01090 外为【假设】）
+  pilot_p: ["PZT{pfx}086A", "PZT{pfx}086B", "PZT{pfx}086C"]     # 常明线压力
+  crossover: "TI{pfx}070"                                          # 横跨段温度
+  bfw: ["FZT{pfx}090A", "FZT{pfx}090B", "FZT{pfx}090C"]           # 锅炉给水流量
+  e001_out: ["TZT{pfx}111A", "TZT{pfx}111B", "TZT{pfx}111C"]      # E-001M 出口温度
+  m001_out: ["TZT{pfx}121A", "TZT{pfx}121B", "TZT{pfx}121C"]      # M-001 出口温度
 role_units:
   feed_sp: t/h
   feed_pv: t/h
@@ -60,6 +66,11 @@ role_units:
   vhs: ℃
   drum: "%"
   scr: ℃
+  pilot_p: kPa
+  crossover: ℃
+  bfw: kg/h
+  e001_out: ℃
+  m001_out: ℃
   mode: "0=热备 1=运行 2=停车"
 # 回路：kind 用于动作符号映射（§7.2）与规则 acts_on 解析
 loops:

@@ -204,7 +204,7 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
             "cot_min": round(float(min(cot[h].loc[win].min() for h in cot)), 1) if cot else None,
             "fg_margin_min": round(float(min(fg[h].loc[win].min() for h in fg)) - lim_fg, 1) if fg else None,
             "load_start": round(float(load.loc[:st].iloc[-1]), 1) if load is not None else None,
-            "hv": b["hv"], "hv_level": b["hv_level"], "result": b["result"], "label": r.get("label"),
+            "hv": b["hv"], "hv_value": b["hv"], "hv_level": b["hv_level"], "result": b["result"], "label": r.get("label"),
             "n_ops": int(len(o)), "last_in_block": nxt is None,
             "usage": rv["usage"] if rv else None, "usage_reason": rv["reason"] if rv else None,   # 批次用途（专家确定）
             **{k: v for k, v in conds.items() if k not in ("hv", "hv_level")},              # 工况标签

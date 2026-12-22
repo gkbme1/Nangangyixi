@@ -108,7 +108,7 @@ def _changed_vs_stored(con, r) -> int:
 def _ctx(cfg: dict, r: dict) -> dict:
     """历史轮的匹配上下文：热值等级、负荷 + 工况标签。"""
     return {**{k: r.get(k) for k in cfg.get("scope_keys", []) if r.get(k) is not None},
-            "hv_level": r["hv_level"], "load_pct": r["load_start"] or 0.0}
+            "hv_level": r["hv_level"], "hv_value": r.get("hv"), "load_pct": r["load_start"] or 0.0}
 
 
 def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:

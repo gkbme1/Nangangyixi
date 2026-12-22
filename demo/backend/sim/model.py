@@ -130,6 +130,11 @@ class FurnaceSim:
         self.scr = 0.0
         self.nox = 0.0
         self.nh3 = 0.0
+        self.crossover = 0.0
+        self.bfw = 0.0
+        self.e001 = 0.0
+        self.m001 = 0.0
+        self._frozen: dict[str, float] = {}
         self._init_hot_standby(int(self.cfg.get("qic_mode_default", 1)) if qic_mode is None else qic_mode)
         self._publish()
 
@@ -173,6 +178,10 @@ class FurnaceSim:
         self.scr = m["scr"]["base"] + m["scr"]["per_q"] * q0
         self.nh3 = m["nh3_hot_standby"]
         self.nox = m["nox"]["base"] + m["nox"]["per_q"] * q0 + m["nox"]["per_nh3"] * self.nh3
+        self.crossover = m["cot"]["base"] + m["crossover"]["cot_offset"]
+        self.bfw = m["bfw"]["base"] + m["bfw"]["per_q"] * q0
+        self.e001 = m["e001_out"]["base"]
+        self.m001 = m["m001_out"]["base"]
 
     # --------------------------------------------------------------- helpers
     @property
@@ -229,6 +238,24 @@ class FurnaceSim:
 
     def inject_bad(self, tag: str, on: bool = True) -> None:
         (self._bad.add if on else self._bad.discard)(tag)
+
+    def inject(self, tag: str, kind: str | None) -> None:
+        """数据异常注入（演示用）：bad = 坏值（DCS 显示 NaN），frozen = 断数（数值冻结不再刷新），None = 恢复。"""
+        if tag not in self.values:
+            raise KeyError(f"无此位号 {tag}")
+        self._bad.discard(tag)
+        self._frozen.pop(tag, None)
+        if kind == "bad":
+            self._bad.add(tag)
+        elif kind == "frozen":
+            self._frozen[tag] = self.values[tag]
+        elif kind is not None:
+            raise ValueError(f"未知注入类型 {kind}")
+        self._publish()
+
+    @property
+    def injected(self) -> dict[str, str]:
+        return {**{t: "bad" for t in self._bad}, **{t: "frozen" for t in self._frozen}}
 
     def lit(self, h: str) -> int:
         return self.H[h].lit
@@ -299,6 +326,16 @@ class FurnaceSim:
         nx = m["nox"]
         nox_t = max(0.0, nx["base"] + nx["per_q"] * qm + nx["per_nh3"] * self.nh3)
         self.nox += (nox_t - self.nox) * dt / nx["tau"]
+        # 横跨段温度 / 锅炉给水 / E-001M / M-001 出口
+        cot_m = float(np.mean([st.cot_true for st in self.H.values()]))
+        cx = m["crossover"]
+        self.crossover += (cot_m + cx["cot_offset"] - self.crossover) * dt / cx["tau"]
+        bw = m["bfw"]
+        self.bfw += (bw["base"] + bw["per_q"] * qm + bw["per_feed"] * ftot - self.bfw) * dt / bw["tau"]
+        for attr, key in (("e001", "e001_out"), ("m001", "m001_out")):
+            p = m[key]
+            tgt = p["base"] + p["per_feed"] * ftot + p["per_cot"] * (cot_m - m["cot"]["base"])
+            setattr(self, attr, getattr(self, attr) + (tgt - getattr(self, attr)) * dt / p["tau"])
 
         self.t += dt
         self._publish()
@@ -326,6 +363,15 @@ class FurnaceSim:
             v[t] = m["drum"]["base"] + self.drum_dev + rng.normal(0, m["drum"]["noise"])
         for t in f["scr"]:
             v[t] = self.scr + rng.normal(0, 0.5)
+        for t in f["pilot_p"]:
+            v[t] = m["pilot_p"]["base"] + rng.normal(0, m["pilot_p"]["noise"])
+        v[f["crossover"]] = self.crossover + rng.normal(0, m["crossover"]["noise"])
+        for t in f["bfw"]:
+            v[t] = self.bfw + rng.normal(0, m["bfw"]["noise"])
+        for t in f["e001_out"]:
+            v[t] = self.e001 + rng.normal(0, m["e001_out"]["noise"])
+        for t in f["m001_out"]:
+            v[t] = self.m001 + rng.normal(0, m["m001_out"]["noise"])
         header = self.header_base + self.header_dev
         v[tm.shared["header_p"]] = header + rng.normal(0, m["header"]["noise"])
         v[tm.shared["hv"]] = self.hv
@@ -358,13 +404,25 @@ class FurnaceSim:
             v[f"SIM.{h}.Q"] = st.q
             v[f"SIM.{h}.Qreq"] = st.q_req
             v[f"SIM.{h}.cot_true"] = st.cot_true
+        self.true_values = {t: v[t] for t in (*self._bad, *self._frozen)}      # 真值（仅供验证）
+        for t, x in self._frozen.items():
+            v[t] = x
         for t in self._bad:
-            self.quality[t] = 1
+            v[t] = float("nan")
         for t in v:
-            self.quality.setdefault(t, 0)
+            self.quality[t] = 1 if t in self._bad else 0
 
     def _val(self, tag: str) -> float:
         return float("nan") if tag in self._bad else self.values[tag]
+
+    def _requires_ok(self, req: dict | None) -> bool:
+        """组合条件（如常明线压力低低须横跨段温度 < 650 ℃ 才动作）。"""
+        if not req:
+            return True
+        scope, role = req["role"].split(".")
+        tags = self.tm.furnace[role]
+        x = float(np.median([self.values[t] for t in (tags if isinstance(tags, list) else [tags])]))
+        return x < req["value"] if req["op"] == "lt" else x > req["value"]
 
     # ------------------------------------------------------------ interlocks
     def _groups(self, spec: str) -> list[tuple[Any, list[str]]]:
@@ -387,7 +445,7 @@ class FurnaceSim:
         for ilk in self.cfg["interlocks"]:
             for key, tags in self._groups(ilk["group"]):
                 val = self._voted(tags, ilk["vote"], ilk["op"])
-                beyond = val <= ilk["limit"] if ilk["op"] == "le" else val >= ilk["limit"]
+                beyond = (val <= ilk["limit"] if ilk["op"] == "le" else val >= ilk["limit"]) and self._requires_ok(ilk.get("requires"))
                 k = (ilk["id"], key)
                 is_nh3 = ilk["action"] == "cut_nh3"
                 armed = is_nh3 or (self.mode == MODE_RUN)

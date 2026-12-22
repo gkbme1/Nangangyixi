@@ -17,7 +17,7 @@ history:
     - {seed: 104, kind: normal,   hv: 1.03,  conditions: {charge_type: 烧焦后}, style: {strategy: feed_first}}
     - {seed: 105, kind: normal,   hv: 0.95,  conditions: {feed_type: C2C3}, style: {strategy: feed_first}}
     - {seed: 106, kind: mistake,  hv: 1.00,  style: {strategy: feed_first, feed_step: 2.0, fuel_ratio: 2.4,
-                                                   fuel_delay: 90, mistake_round: 3, mistake_factor: 2.8}}
+                                                   fuel_delay: 90, mistake_round: 3, mistake_factor: 3.0}}
     - {seed: 107, kind: normal,   hv: 1.05,  style: {strategy: fuel_first}}
     - {seed: 108, kind: normal,   hv: 0.99,  conditions: {charge_type: 烧焦后, other_furnace: 退料}, style: {strategy: feed_first}}
     - {seed: 109, kind: trip,     hv: 1.00,  header_base: 0.45, qic_mode: 0,
@@ -31,3 +31,4 @@ online:                          # 在线演示场景（步骤 7 使用）；工
   S2: {name: 低热值,       hv: 0.85}   # 按经验比例跟燃料不足 → 块 A 预测 COT 跌破 780
   S3: {name: 热值扰动,     hv: 1.00, disturbance: {at_load_pct: 40, hv: 0.95}}
   S4: {name: 总管压力偏低, hv: 1.00, header_base: 0.42}   # 默认 2 t/h 提量预测进入红区（余量 < 0.03 MPa）
+  S5: {name: 热值超出规则范围, hv: 0.78}   # 规则与经验都不覆盖 → 只给参照案例（仅供参考）或提示人工判断（概要设计 v0.3 §3.3.5）

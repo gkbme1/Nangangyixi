@@ -166,6 +166,23 @@ export type Suggestion = {
   /** 可选做法：最多一条，一句话说明差异 */
   option?: { id: string; level: string; batches: number | null; text: string; full_text?: string } | null
   practice?: { symbol: string | null; kept: boolean }
+  /** 覆盖情况（v0.3 §3.3.5、表 3-6）：uncovered = 无规则 / 经验覆盖（只给参照案例）；conflict = 规则冲突 */
+  coverage?: { status: 'ok' | 'uncovered' | 'conflict'; text?: string; rules?: { id: string; applies: string | null }[] }
+  cases?: RefCase[]
+  feed_groups?: FeedGroup[]
+}
+export type FeedGroup = { hearth: string; coil: number; tag: string; t_s: number; now: number | null; share: number; target: number; delta: number }
+export type RefCase = {
+  batch: string; round: string; block: string; no: number; segment_id: number; start_ts: string; similarity: number
+  state: { load: number; hv: number; hv_level: string; cot: number; fg_p: number; feed_p: number; [k: string]: any }
+  did: { skeleton: string; feed_step: number | null; fuel_delta: number | null; fuel_delay_s: number | null }
+  response: { cot_drop_max: number | null; cot_min: number | null; settle_min: number | null; post_cot: number[] }
+  distance: { cond: number; trend: number; load: number }
+}
+export type DataQuality = {
+  bad: { tag: string; kind: string; name: string }[]
+  degraded: { id: string; text: string; tags: string[]; current: boolean; manual: boolean }[]
+  paused: string[]; injected: Record<string, string>
 }
 export type CondItem = { name: string; value: any; key?: string; tag?: string; source: string }
 export type CheckItem = { id: string; text: string; ok: boolean; ready?: boolean; wait_s?: number; expr?: string }
@@ -175,6 +192,7 @@ export type ConstraintRow = {
   margin: number | null; level: string; n_beyond: number; n_inputs: number; eta_s: number | null; consequence: string | null
   interlock: string | null; interlock_name: string | null; applies_to: string[]; kind: string; yellow: number | null; red: number | null; bar_scale: number
   input: string; unit: string | null
+  delay_s?: number; delay_elapsed?: number | null; n_bad?: number; degraded?: boolean; all_bad?: boolean; limit_note?: string | null
 }
 export type NavEvent = { t: number; ts: string; kind: string; [k: string]: any }
 export type SfcItem = { code: string; name: string; type: string; status: string; start: number | null; end: number | null; note: string; rounds: { code: string; start: number; end: number | null }[] }
@@ -196,6 +214,8 @@ export type Snapshot = {
   status: { kind: string; text: string }
   furnace: string; other_furnace: string | null; conditions: CondItem[]
   post: PostStatus | null; post_active: boolean; pred_checks: { round: string; cot_err: number; t: number }[]
+  data_quality?: DataQuality
+  first_out?: { code: number; constraint: string | null; name: string; interlock: string | null; interlock_name: string | null } | null
   full?: boolean; error?: string
 }
 export type DcsTag = {
@@ -218,6 +238,9 @@ export const online = {
   control: (id: number, action: string, speed?: number) => send('POST', `${S(id)}/control`, { action, speed }),
   permit: (id: number, item: string, checked: boolean) => send('POST', `${S(id)}/permit`, { item, checked }),
   postCheck: (id: number, item: string, checked: boolean) => send('POST', `${S(id)}/post_check`, { item, checked }),
+  degradedConfirm: (id: number, item: string) => send('POST', `${S(id)}/degraded_confirm`, { item, checked: true }),
+  measurements: (id: number) => get<{ tag: string; name: string; redundant: boolean }[]>(`/api/dcs/${id}/measurements`),
+  inject: (id: number, tag: string, kind: string | null) => send('POST', `/api/dcs/${id}/inject`, { tag, kind }),
   enterMain: (id: number) => send('POST', `${S(id)}/enter_main`),
   confirmField: (id: number) => send('POST', `${S(id)}/confirm_field`),
   ack: (id: number, sid: number) => send('POST', `${S(id)}/suggestions/${sid}/ack`),
