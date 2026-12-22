@@ -1,0 +1,74 @@
+# 气体裂解炉模板（开发说明 §6.5）。{pfx} 炉号前缀；{h} 炉膛；{c} 炉管组
+template: GasFurnace
+params: [pfx]
+furnace:
+  id: "F-0{pfx}"
+  design_feed: 40            # t/h，两个炉膛合计【假设】
+  roles: {mode: "HZS{pfx}001", trip_first: "FRIST_TRIP_NUM{pfx}"}
+  hearths:
+    A: {coils: [1, 2, 3, 4], downstream: C-102, damper: ["HV{pfx}080", "HV{pfx}081"],
+        feed_p: ["PZT{pfx}010A", "PZT{pfx}010B", "PZT{pfx}010C"]}
+    B: {coils: [5, 6, 7, 8], downstream: C-101, damper: ["HV{pfx}082", "HV{pfx}083"],
+        feed_p: ["PZT{pfx}040A", "PZT{pfx}040B", "PZT{pfx}040C"]}
+hearth_roles:
+  feed_sp: "FIC{pfx}000{h}.SP"
+  feed_pv: "FIC{pfx}000{h}.PV"
+  cot_avg: "TIC{pfx}000{h}.PV"
+  qic_op: "QIC{pfx}081{h}.OP"
+  qic_mode: "QZY{pfx}081{h}"
+  fg_p: ["PZT{pfx}084{h}A", "PZT{pfx}084{h}B", "PZT{pfx}084{h}C"]
+  sec_valve: "HZSO_{pfx}084{h}"
+  sec_p: "PI{pfx}085{h}"
+  feed_valve: "XZSO_{pfx}010{h}"
+  tdic: "TDIC{pfx}000{h}.OP"
+coil_roles:
+  coil_feed: "FIC{pfx}01{c}.PV"
+  coil_ds_sp: "FIC{pfx}04{c}.SP"
+  coil_ds: "FIC{pfx}04{c}.PV"
+  coil_cot: "TY{pfx}01{c}.PV"
+furnace_roles:
+  o2: "AI{pfx}101O"
+  draft: "PIC{pfx}000.PV"
+  nox: "AI{pfx}101N"
+  nh3_sp: "FIC{pfx}951.SP"
+  nh3: "FIC{pfx}951.PV"
+  vhs: ["TZT{pfx}094A", "TZT{pfx}094B", "TZT{pfx}094C"]
+  drum: ["LZT{pfx}090", "LZT{pfx}091", "LZT{pfx}092"]
+  scr: ["TZT{pfx}180A", "TZT{pfx}180B", "TZT{pfx}180C"]
+role_units:
+  feed_sp: t/h
+  feed_pv: t/h
+  coil_feed: t/h
+  cot_avg: ℃
+  coil_cot: ℃
+  qic_op: "%"
+  qic_mode: "1=自动 0=手动"
+  fg_p: kPa
+  sec_p: kPa
+  feed_p: MPa
+  coil_ds: kg/h
+  coil_ds_sp: kg/h
+  damper: "%"
+  tdic: "%"
+  o2: "%"
+  draft: Pa
+  nox: mg/Nm³
+  nh3: kg/h
+  nh3_sp: kg/h
+  vhs: ℃
+  drum: "%"
+  scr: ℃
+  mode: "0=热备 1=运行 2=停车"
+# 回路：kind 用于动作符号映射（§7.2）与规则 acts_on 解析
+loops:
+  - {id: "FIC{pfx}000{h}", per: hearth, kind: feed,             pv: feed_pv, sp: feed_sp}
+  - {id: "QIC{pfx}081{h}", per: hearth, kind: heat,             op: qic_op, mode: qic_mode}
+  - {id: "HV{pfx}-{h}",    per: hearth, kind: damper,           op: damper}
+  - {id: "HIC{pfx}084{h}", per: hearth, kind: secondary_burner, op: sec_valve, pv: sec_p}
+  - {id: "TDIC{pfx}000{h}", per: hearth, kind: cot_balance,     op: tdic}
+  - {id: "FIC{pfx}04{c}",  per: coil,   kind: ds,               pv: coil_ds, sp: coil_ds_sp}
+  - {id: "FIC{pfx}951",    per: furnace, kind: nh3,             pv: nh3, sp: nh3_sp}
+valves:
+  - {id: "XZSO_{pfx}010{h}", per: hearth, role: feed_valve, name: 进料切断阀}
+  - {id: "HZSO_{pfx}084{h}", per: hearth, role: sec_valve,  name: 二级喷枪切断阀}
+burners: {per_hearth: 24}

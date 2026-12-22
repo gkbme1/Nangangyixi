@@ -1,0 +1,83 @@
+# SFC：步、循环块、判据（开发说明 §7.3）。阈值为【假设】
+steady:
+  expr: >-
+    both(hold(abs(slope(h.cot_avg,60)) < 1.0 and std(h.cot_avg,120) < 2.0
+         and abs(slope(h.feed_pv,60)) < 0.3 and abs(slope(h.fg_p_vote,60)) < 2.0, 90))
+  source: SRC-PROC-5.1.3.8.2
+  note: 规程“平稳后”；阈值【假设】
+steps:
+  - id: PREP
+    name: 投料准备完成（步序1–12）
+    std_min: 1
+    done: v(furnace.mode) == 1 and both(v(h.feed_valve) == 1)
+    source: SRC-PROC-5.1.3.8.1
+  - id: "13"
+    name: 开进料阀通料
+    std_min: 1
+    done: all(v(furnace.hearths.coils.coil_feed) > 0.1)
+    source: SRC-PROC-5.1.3.8.1
+  - id: A
+    type: loop
+    name: 提量·跟燃料·调风门（步序13–15）
+    leading: [FEED_UP, FUEL_UP]
+    range: {load_min: 0, load_max: 70}
+    exit: steady and load_pct >= 70
+    source: SRC-PROC-5.1.3.8.2
+  - id: "17"
+    name: 维持DS 2880
+    std_min: 1
+    done: all(abs(v(furnace.hearths.coils.coil_ds) - 2880) < 100) and hold(abs(slope(FeedHeader.pressure,60)) < 0.005, 60)
+    source: SRC-PROC-5.1.3.8.2
+  - id: "18"
+    name: 投用二级喷枪（外操）
+    actor: field
+    std_min: 10
+    gate: v(furnace.mode) == 1
+    done_manual: confirmed('EXT-01')
+    done_inferred: both(v(h.sec_valve) == 1 and v(h.sec_p) > 40) and (slope(h.cot_avg,120) > 0.5 or next_leading_detected())
+    source: SRC-PROC-5.1.3.8.2
+  - id: B
+    type: loop
+    name: 提量·跟燃料（目标90%）
+    leading: [FEED_UP, FUEL_UP]
+    range: {load_min: 70, load_max: 90}
+    exit: steady and load_pct >= 90
+    source: SRC-PROC-5.1.3.8.2
+  - id: "19"
+    name: DS降至2000
+    std_min: 1
+    done: all(abs(v(furnace.hearths.coils.coil_ds) - 2000) < 100)
+    source: SRC-PROC-5.1.3.8.2
+  - id: C
+    type: loop
+    name: 提量·跟燃料（目标100%）
+    leading: [FEED_UP, FUEL_UP]
+    range: {load_min: 90, load_max: 100}
+    exit: steady and load_pct >= 99.5
+    source: SRC-PROC-5.1.3.8.2
+  - id: D
+    type: loop
+    name: 调稀释比·升COT（步序20）
+    leading: [COT_UP]
+    exit: steady and both(v(h.cot_avg) >= cot_design - 2 and abs(h.ds_ratio - 0.3) < 0.03)
+    source: SRC-PROC-5.1.3.8.2
+  - id: "21"
+    name: 调偏差·控NOx
+    std_min: 2
+    done: max(v(furnace.hearths.coils.coil_cot)) - min(v(furnace.hearths.coils.coil_cot)) < 8 and v(furnace.nox) <= 30
+    source: SRC-PROC-5.1.3.8.2
+params:
+  cot_design: {value: 835, unit: ℃}      # 【假设】
+# 动作符号：由日志 + 回路类型映射（§7.2）
+symbols:
+  - {loop_kind: feed,             direction: up,   symbol: FEED_UP}
+  - {loop_kind: feed,             direction: down, symbol: FEED_DOWN}
+  - {loop_kind: heat,             direction: up,   symbol: FUEL_UP, in_block: [A, B, C]}
+  - {loop_kind: heat,             direction: down, symbol: FUEL_DOWN}
+  - {loop_kind: heat,             direction: up,   symbol: COT_UP, in_block: [D]}
+  - {loop_kind: damper,           direction: any,  symbol: DAMPER}
+  - {loop_kind: ds,               direction: any,  symbol: DS_ADJ}
+  - {loop_kind: secondary_burner, direction: up,   symbol: SEC_OPEN}
+round:                                     # “轮”的口径（§7.2）
+  merge_window_s: 60
+  fallback_load_s: 60                      # 负荷低于下限持续 60 s → 回退

@@ -79,6 +79,15 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     return con
 
 
+BATCH_TABLES = ("batch", "op_log", "alarm", "trip_event", "truth_segment", "segment", "annotation")
+
+
+def clear_batches(con: sqlite3.Connection) -> None:
+    for t in BATCH_TABLES:
+        con.execute(f"DELETE FROM {t}")
+    con.commit()
+
+
 def _ts(x):
     return None if x is None else str(x)
 

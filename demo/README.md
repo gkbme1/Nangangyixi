@@ -8,10 +8,31 @@
 |---|---|---|
 | 1 | 模拟器 + 联锁 + 报警；命令行跑一次投料并画图 | ✅ |
 | 2 | 模拟操作员（风格/剧本）+ 12 个历史批次 + 存储（SQLite/Parquet）+ 真值 | ✅ |
-| 3 | 轻量本体（类型、模板实例化、关系、版本）+ 本体浏览 | 待做 |
+| 3 | 轻量本体（类型、模板实例化、关系、版本）+ 本体浏览 | ✅ |
 | 4 | 表达式引擎 + SFC + 离线批次识别（对照真值） | 待做 |
 | 5–6 | 离线页面、经验提取与发布 | 待做 |
 | 7–8 | 在线导航、预测、约束面板、模拟 DCS | 待做 |
+
+## 轻量本体与本体浏览（步骤 3）
+
+```bash
+cd demo
+python -m backend.ontology check                 # 校验 config/ontology（未定义的角色 / 函数 / 名字直接报错）
+python -m backend.ontology publish --note "说明"  # 有变化才生成新版本 vN，记录与上一版的差异
+cd frontend && npm install && npm run build && cd ..
+uvicorn backend.api.main:app --port 8000         # 打开 http://localhost:8000/ontology
+```
+
+开发前端时可另开 `cd frontend && npm run dev`（5173 端口，/api 代理到 8000）。
+
+- `config/ontology/`：`types.yaml`、`templates/gas_furnace.yaml`（F-001 由模板按 pfx=01 实例化）、
+  `instances.yaml`（公用系统、F-002、派生量）、`process/{sfc,constraints,rules,sources}.yaml`。
+- 加载后是 networkx 对象图：231 个对象、458 条关系。`uses` 关系**由表达式自动解析**（ast），
+  步 / 循环块的“相关回路与信号”、信号被谁使用、跨炉约束的受影响炉，都由关系推出，没有手写清单。
+- 版本存 SQLite（`onto_object` / `onto_relation` / `onto_version`）。离线经验先以 `working` 存放，
+  `confirmed` 的随下一次发布进入新版本并变为 `published`；旧版本不受影响（在线会话锁定版本用）。
+- 本体浏览页：对象 / 关系图（按类型筛选、悬停高亮相邻）、SFC 条、步 / 循环块详情（判据、规则、
+  经验、约束、自动推出的相关回路与信号）、信号反查、版本差异表。
 
 ## 生成历史批次（步骤 2）
 
@@ -57,6 +78,10 @@ demo/
 ├─ backend/operator_bot/  按 SFC 推进的模拟操作员，记录真值边界
 ├─ config/scenarios.yaml  历史批次剧本 + 在线场景 S1–S4
 ├─ backend/store/         SQLite 表结构与写入、Parquet 长表读写
+├─ config/ontology/       轻量本体定义态
+├─ backend/ontology/      加载、对象图查询、表达式引用解析、版本与发布
+├─ backend/api/           FastAPI（目前：本体只读接口）
+├─ frontend/              React + TS + Vite + ECharts
 ├─ backend/tools/run_once.py      单次运行 + 趋势图
 ├─ backend/tools/gen_history.py   一条命令生成历史批次
 └─ tests/
@@ -74,4 +99,6 @@ demo/
 - **轮间 COT 修正**：模拟操作员在每轮“跟燃料”时顺带修正 COT 累积偏差（不额外产生主导动作，
   不影响轮次切分）；否则燃料比例偏低的风格会一路漂到 750 ℃ 以下。
 - **调过头批次**：为保证 COT 跌破 760 ℃，该批次提量倍数用 2.8（说明书 2.5），可在剧本中改。
+- **本体 v0.2 样例的小调整**：模式用数值（0 热备 / 1 运行 / 2 停车）代替字符串“运行”；回路 id 补全
+  （风门 `HV01-A/B`、TDIC、注氨）；表达式里的 `furnace.mode == '运行'` 写成 `== 1`。
 - **热备注氨**：热备时 NOx 正好在 30 附近，模拟器默认热备已注氨（NOx≈25），操作员在轮间按需加注氨。

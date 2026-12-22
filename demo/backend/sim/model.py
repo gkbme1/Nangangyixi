@@ -331,6 +331,7 @@ class FurnaceSim:
         v[tm.shared["hv"]] = self.hv
         for t in tm.affected["f002_feed_p"]:
             v[t] = header - m["f002_drop"] + rng.normal(0, n)
+        v[tm.affected["f002_mode"]] = MODE_RUN
         for h, st in self.H.items():
             r = tm.hearth[h]
             for role in ("feed_sp", "qic_op", "qic_mode", "sec_valve", "feed_valve", "tdic"):

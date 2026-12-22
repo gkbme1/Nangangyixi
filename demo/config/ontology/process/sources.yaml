@@ -1,0 +1,8 @@
+# 来源（开发说明 §6.3 Source）：规程条款、SIS 画面、访谈
+sources:
+  - {id: SRC-PROC-5.1.3.8.1, kind: 规程,     ref: "5.1.3.8.1 投料前准备与充压", quote: "充压要缓慢……严重时触发其他炉原料压力低低联锁"}
+  - {id: SRC-PROC-5.1.3.8.2, kind: 规程,     ref: "5.1.3.8.2 投料与提负荷",     quote: "平稳后逐步提量，同时跟进燃料"}
+  - {id: SRC-PROC-ENV,       kind: 规程,     ref: "环保操作规程（NOx 排放）"}
+  - {id: SRC-SIS-PARTIAL,    kind: SIS画面,  ref: "F-001部分停车联锁"}
+  - {id: SRC-SIS-FULL,       kind: SIS画面,  ref: "F-001全部停车联锁一"}
+  - {id: SRC-INTERVIEW-01,   kind: 访谈,     ref: "内操班长访谈（Demo 假设）"}

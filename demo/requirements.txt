@@ -4,4 +4,7 @@ pyyaml>=6.0
 pyarrow>=14
 matplotlib>=3.8
 pytest>=8
-# 后续步骤：fastapi, uvicorn, networkx
+networkx>=3.2
+fastapi>=0.110
+uvicorn>=0.29
+httpx>=0.27     # FastAPI TestClient

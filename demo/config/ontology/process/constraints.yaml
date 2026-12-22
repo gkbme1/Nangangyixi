@@ -1,0 +1,95 @@
+# 约束与联锁（开发说明 §7.4）。warn 为余量阈值【假设】
+interlocks:
+  - {id: ILK-FEED-LL,  name: 原料压力低低联锁,       action: "自动：部分停车；手动：全炉停车", protects: furnace, source: SRC-SIS-PARTIAL}
+  - {id: ILK-FG-LL,    name: 底部燃料气压力低低联锁, action: 全炉停车, protects: furnace, source: SRC-SIS-FULL}
+  - {id: ILK-VHS-HH,   name: 超高压蒸汽温度高高联锁, action: 全炉停车, protects: furnace, source: SRC-SIS-FULL}
+  - {id: ILK-DRUM-LL,  name: 汽包液位低低联锁,       action: 全炉停车, protects: furnace, source: SRC-SIS-FULL}
+  - {id: ILK-SCR-L,    name: SCR床层温度低联锁,      action: 切断注氨, protects: furnace, source: SRC-SIS-FULL}
+  - {id: ILK-F002-FEED-LL, name: F-002原料压力低低联锁, action: F-002 停车, protects: F-002, source: SRC-PROC-5.1.3.8.1}
+
+constraints:
+  - id: LIMIT-02
+    name: 原料压力低低
+    interlock: ILK-FEED-LL
+    input: h.feed_p
+    vote: low
+    op: le
+    limit: 0.35            # MPa
+    delay_s: 7
+    consequence_expr: "'部分停车' if both(v(h.qic_mode) == 1) else '全炉停车'"
+    warn: {yellow: 0.08, red: 0.03}
+    source: SRC-SIS-PARTIAL
+  - id: LIMIT-03
+    name: 底部燃料气压力低低
+    interlock: ILK-FG-LL
+    input: h.fg_p
+    vote: low
+    op: le
+    limit: 12              # kPa
+    delay_s: 0
+    consequence_expr: "'全炉停车'"
+    warn: {yellow: 15, red: 5}
+    source: SRC-SIS-FULL
+  - id: LIMIT-04
+    name: 超高压蒸汽温度高高
+    interlock: ILK-VHS-HH
+    input: furnace.vhs
+    vote: high
+    op: ge
+    limit: 535             # ℃
+    delay_s: 0
+    consequence_expr: "'全炉停车'"
+    warn: {yellow_pct: 5, red_pct: 2}
+    source: SRC-SIS-FULL
+  - id: LIMIT-05
+    name: 汽包液位低低
+    interlock: ILK-DRUM-LL
+    input: furnace.drum
+    vote: low
+    op: le
+    limit: 12              # %
+    delay_s: 0
+    consequence_expr: "'全炉停车'"
+    warn: {yellow_pct: 5, red_pct: 2}
+    source: SRC-SIS-FULL
+  - id: LIMIT-06
+    name: SCR床层温度低
+    interlock: ILK-SCR-L
+    input: furnace.scr
+    vote: low
+    op: le
+    limit: 200             # ℃
+    delay_s: 5
+    consequence_expr: "'切断注氨'"
+    warn: {yellow_pct: 5, red_pct: 2}
+    source: SRC-SIS-FULL
+  - id: CROSS-01
+    name: 其他炉原料压力余量（跨炉）
+    interlock: ILK-F002-FEED-LL
+    for_each: others(FeedHeader)          # 由 supplies 关系推出 F-002
+    input: k.feed_p
+    vote: low
+    op: le
+    limit: 0.35
+    warn: {yellow: 0.08, red: 0.03}
+    source: SRC-PROC-5.1.3.8.1
+  # 规程限值（非联锁）
+  - id: PROC-COT
+    name: COT 规程范围（循环块 A/B/C）
+    applies_to: [A, B, C]
+    input: h.cot_avg
+    op: range
+    limit: [780, 800]
+    source: SRC-PROC-5.1.3.8.2
+  - id: PROC-NOX
+    name: NOx ≤ 30 mg/Nm³
+    input: furnace.nox
+    op: le_ok
+    limit: 30
+    source: SRC-PROC-ENV
+  - id: PROC-O2
+    name: O2 1%～3%
+    input: furnace.o2
+    op: range
+    limit: [1.0, 3.0]
+    source: SRC-PROC-5.1.3.8.2

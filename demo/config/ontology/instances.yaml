@@ -1,0 +1,14 @@
+# 实例（开发说明 §6.5）
+furnaces:
+  - {template: GasFurnace, pfx: "01"}             # F-001，全量建模
+affected_furnaces:                                 # 只作为受影响对象
+  - {id: F-002, roles: {feed_p: ["PZT02010A", "PZT02010B", "PZT02010C"], mode: "HZS02001"}}
+shared:
+  - {id: FeedHeader, name: 原料总管,   roles: {pressure: "PIC00010.PV"}, supplies: [F-001, F-002]}
+  - {id: FuelGas,    name: 燃料气系统, roles: {hv: "AI93001"},           supplies: [F-001, F-002]}
+derived:                                           # 派生量也是本体对象
+  load_pct:    {scope: furnace, expr: "sum(furnace.hearths.feed_pv) / furnace.design_feed * 100", unit: "%"}
+  fg_p_vote:   {scope: hearth,  expr: "vote(h.fg_p, 'low')", unit: kPa}
+  feed_p_vote: {scope: hearth,  expr: "vote(h.feed_p, 'low')", unit: MPa}
+  ds_ratio:    {scope: hearth,  expr: "sum(h.coils.coil_ds) / (v(h.feed_pv) * 1000)"}
+  hv_level:    {scope: global,  expr: "'低' if v(FuelGas.hv) < 0.93 else ('高' if v(FuelGas.hv) > 1.03 else '正常')"}

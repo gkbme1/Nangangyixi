@@ -1,0 +1,22 @@
+# 默认操作规则（开发说明 §7.5），经验不足时使用。参数为【假设】
+rules:
+  - id: RULE-A
+    bind_to: A
+    acts_on: [feed, heat, damper]
+    skeleton: [FEED_UP, FUEL_UP, DAMPER]
+    params: {feed_step: 2.0, fuel_ratio: 2.4, fuel_delay_s: 30, wait_min: 3}
+    damper_rule: "O2 < 2.0 → 风门 +3%；O2 > 3.0 → 风门 −3%"
+    source: [SRC-PROC-5.1.3.8.2, SRC-INTERVIEW-01]
+  - {id: RULE-B,  bind_to: B,    acts_on: [feed, heat], skeleton: [FEED_UP, FUEL_UP],
+     params: {feed_step: 2.0, fuel_ratio: 2.4, fuel_delay_s: 30, wait_min: 3}, source: [SRC-PROC-5.1.3.8.2]}
+  - {id: RULE-C,  bind_to: C,    acts_on: [feed, heat], skeleton: [FEED_UP, FUEL_UP],
+     params: {feed_step: 1.0, fuel_ratio: 2.4, fuel_delay_s: 30, wait_min: 3}, source: [SRC-PROC-5.1.3.8.2]}
+  - {id: RULE-D,  bind_to: D,    acts_on: [heat, ds],   skeleton: [COT_UP, DS_ADJ],
+     params: {cot_step: 5, wait_min: 4}, source: [SRC-PROC-5.1.3.8.2]}
+  - {id: RULE-17, bind_to: "17", acts_on: [ds],  action: "各组DS维持2880 kg/h", source: [SRC-PROC-5.1.3.8.2]}
+  - {id: RULE-18, bind_to: "18", acts_on: [secondary_burner, heat],
+     action: "打开HIC-01084A/B；通知外操按点火顺序投用二级喷枪", hint: "随喷枪投用逐步减小QIC输出",
+     source: [SRC-PROC-5.1.3.8.2, SRC-INTERVIEW-01]}
+  - {id: RULE-19, bind_to: "19", acts_on: [ds, heat], action: "各组DS降至2000 kg/h", source: [SRC-PROC-5.1.3.8.2]}
+  - {id: RULE-21, bind_to: "21", acts_on: [cot_balance, nh3], action: "调整TDIC缩小COT组间偏差；调注氨使NOx≤30",
+     source: [SRC-PROC-5.1.3.8.2, SRC-PROC-ENV]}

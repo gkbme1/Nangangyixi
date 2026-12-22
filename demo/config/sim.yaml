@@ -44,6 +44,7 @@ tags:
     hv: "AI93001"
   affected:                           # F-002 只作为受影响对象
     f002_feed_p: ["PZT02010A", "PZT02010B", "PZT02010C"]
+    f002_mode: "HZS02001"             # F-002 运行中（=1）
 
 # 可写位号（角色）及其操作日志动作类型
 writable:

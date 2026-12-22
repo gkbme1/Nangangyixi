@@ -168,12 +168,14 @@ def main(argv=None):
     with ProcessPoolExecutor(max_workers=a.workers, mp_context=multiprocessing.get_context("spawn")) as ex:
         results = list(ex.map(run_one, jobs))
     dbp = data / "demo.db"
-    if dbp.exists():
-        dbp.unlink()
     con = store.connect(dbp)
+    store.clear_batches(con)                      # 只清批次相关数据，保留本体版本与经验
     for r in results:
         store.save_batch(con, r["batch"], r["op_log"], r["alarms"], r["trips"], r["truth"])
     overview_plot(results, data / "history_overview.png")
+    from ..ontology.versions import publish
+    ver, created = publish(con, note="初始版本（由 config/ontology 加载）")
+    con.close()
 
     print(f"生成 {len(results)} 个批次，用时 {time.time() - t:.0f} s → {dbp}")
     for r in results:
@@ -182,6 +184,7 @@ def main(argv=None):
               f"{b['style']['strategy']:10s} {s['total_min']:6.1f} min  轮 {s['rounds']}  "
               f"COTmin {s['cot_min']}  Pmin {s['feed_p_min']}  报警 {s['alarms']}  日志 {s['op_logs']}"
               + (f"  停车: {b['trip_cause']}" if b["trip_cause"] else ""))
+    print(f"本体版本：{ver}" + ("（新发布）" if created else "（无变化）"))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,38 @@
+# 对象类型（开发说明 §6.3）。category: equipment 设备 / knowledge 知识 / runtime 运行
+types:
+  Furnace:      {category: equipment, label: 炉,       attrs: [pfx, roles, design_feed]}
+  Hearth:       {category: equipment, label: 炉膛,     attrs: [hearth, downstream, roles]}
+  Coil:         {category: equipment, label: 炉管组,   attrs: [coil, roles]}
+  Burner:       {category: equipment, label: 燃烧器,   attrs: [no, ignition_order]}
+  ControlLoop:  {category: equipment, label: 回路,     attrs: [tag, kind, pv, sp, op, mode]}
+  Valve:        {category: equipment, label: 阀门,     attrs: [tag, feedback]}
+  SharedSystem: {category: equipment, label: 公用系统, attrs: [roles]}
+  Signal:       {category: equipment, label: 信号,     attrs: [tag, role, unit, redundancy]}
+  Derived:      {category: knowledge, label: 派生量,   attrs: [expr, scope]}
+  Step:         {category: knowledge, label: 步,       attrs: [code, name, actor, std_min]}
+  LoopBlock:    {category: knowledge, label: 循环块,   attrs: [code, name, leading, range]}
+  Criterion:    {category: knowledge, label: 判据,     attrs: [expr, purpose]}
+  Constraint:   {category: knowledge, label: 约束,     attrs: [input, vote, op, limit, delay_s, consequence_expr, warn]}
+  Interlock:    {category: knowledge, label: 联锁,     attrs: [name, action]}
+  Rule:         {category: knowledge, label: 默认规则, attrs: [skeleton, params, conditions]}
+  Experience:   {category: knowledge, label: 操作经验, attrs: [conditions, skeleton, params, effect, evidence, text, status]}
+  RiskPattern:  {category: knowledge, label: 风险经验, attrs: [trigger, message, evidence, status]}
+  Source:       {category: knowledge, label: 来源,     attrs: [kind, ref]}
+  Param:        {category: knowledge, label: 参数,     attrs: [value, unit]}
+
+# 关系（§6.4）
+relations:
+  contains:      {label: 包含}
+  measures:      {label: 测量}
+  has_signal:    {label: 信号}
+  controls:      {label: 作用于}
+  supplies:      {label: 供给}
+  next:          {label: 下一步}
+  has_criterion: {label: 判据}
+  uses:          {label: 使用}
+  acts_on:       {label: 作用回路}
+  bound_to:      {label: 绑定}
+  protects:      {label: 保护}
+  input:         {label: 输入}
+  derived_from:  {label: 依据}
+  implements:    {label: 实现联锁}
