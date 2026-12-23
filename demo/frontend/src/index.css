@@ -96,11 +96,28 @@ tr.cur td { background: var(--accent-soft) !important; }
 .round-row { display: flex; flex-wrap: wrap; max-width: 260px; }
 .chip sup { color: #b26a00; font-size: 10px; margin-left: 2px; }
 .chip.lab-over { border-color: #c62828; } .chip.lab-under { border-color: #b26a00; } .chip.lab-normal { border-color: #00794d; }
-.sel-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.sel-bar { min-height: 30px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .label-btns { white-space: nowrap; }
+.seg-col > .chip { border-top: 3px solid var(--c); }
+.seg-col .chip.on { background: var(--c); border-color: var(--c); color: #fff; }
+.seg-col .chip.on small { color: #fff; }
+/* 左趋势、右日志，等高各自滚动；窄屏时上下排 */
+.detail-main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px; align-items: start; }
 .trend-box { padding: 4px; }
-.logs-grid { display: grid; grid-template-columns: 1fr 420px; gap: 10px; }
-.logs-grid > .panel { max-height: 480px; overflow: auto; }
+.trend-wrap { position: relative; }
+.trend-legend { display: flex; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; gap: 10px; font-size: 11px; padding: 2px 6px 4px; }
+.trend-legend .ln { display: inline-block; width: 14px; margin-right: 3px; vertical-align: 3px; }
+.log-cursor { display: none; position: absolute; top: 50px; bottom: 44px; width: 0; border-left: 1.5px solid #1f2328; pointer-events: none; }
+.log-cursor span { position: absolute; top: -2px; left: 3px; font-size: 10px; background: #1f2328; color: #fff; padding: 0 4px; border-radius: 3px; }
+.logs-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; box-sizing: border-box; }
+.log-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.log-scroll { flex: 1; overflow: auto; }
+.rel-loops { font-size: 11px; margin-bottom: 4px; max-height: 32px; overflow: auto; }
+.alarm-list { max-height: 28%; overflow: auto; flex: none; }
+table.logs td { vertical-align: top; }
+table.logs .chip.small { padding: 1px 4px; margin-right: 2px; font-size: 11px; }
+table.logs tr.in td { background: #fff7e0; }
+@media (max-width: 1280px) { .detail-main { grid-template-columns: 1fr; } }
 table.logs tr.irr td { color: #8a909a; }
 table.logs tr.rel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .batch-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }

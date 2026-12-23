@@ -46,6 +46,7 @@ export const fmtSim = (t: number) => {
 
 export const SYMBOL_TEXT: Record<string, string> = {
   FEED_UP: '提量', FUEL_UP: '跟燃料', DAMPER: '调风门', COT_UP: '升 COT', DS_ADJ: '调 DS',
+  FEED_DOWN: '减量', FUEL_DOWN: '减燃料', SEC_OPEN: '投二级喷枪',
 }
 
 export const LEVEL: Record<string, { text: string; icon: string; color: string }> = {

@@ -2,13 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { offline, USAGE_TEXT, type BatchRow } from '../api'
 import { EChart } from '../components/EChart'
-import { RESULT_LABEL, SERIES, TEXT2, GRID } from '../lib/viz'
+import { RESULT_LABEL, STAGE_COLOR, TEXT2, GRID, textW } from '../lib/viz'
 import { getStages, stepLabel } from '../lib/steps'
 
-const STAGE_COLOR: Record<string, string> = { green: SERIES[2], blue: SERIES[0], purple: SERIES[6], orange: SERIES[1], gray: '#7d8594' }
-
-/** 10px 字号下的大致文字宽度：汉字 10，其余 5.6 */
-const textW = (s: string) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 10 : 5.6), 0)
 
 const COND_TEXT = (c: Record<string, string>) => [c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`].filter(Boolean).join(' · ')
 
@@ -58,7 +54,7 @@ export default function BatchesPage() {
       if (!parts.length) return
       const rounds = r.segments.filter((s) => s.kind === 'round' && g.codes.includes(s.code.split('#')[0])).length
       data.push({ value: [ys.indexOf(r.id), Math.min(...parts.map((s) => s.s)), Math.max(...parts.map((s) => s.e))],
-        itemStyle: { color: STAGE_COLOR[g.color] }, stage: g, parts, rounds })
+        itemStyle: { color: STAGE_COLOR[g.color] }, stage: g, parts, rounds, batch: r.id, seg: (parts.find((s) => s.kind === 'loop') ?? parts[0]).code })
     }))
     return {
       animation: false,
@@ -123,12 +119,12 @@ export default function BatchesPage() {
       </div>
       {msg && <p className="ok">{msg}</p>}
       <div className="panel" style={{ height: 40 + shown.length * 30 }}>
-        <EChart option={gantt} onClick={(p) => nav(`/batches/${shown.slice().reverse()[p.value[0]].id}`)} />
+        <EChart option={gantt} onClick={(p) => nav(`/batches/${p.data.batch}?seg=${encodeURIComponent(p.data.seg)}`)} />
       </div>
       <div className="legend-row muted">
         <span>规程步序：</span>
         {getStages().map((g) => <span key={g.no + g.name} title={g.note}><i className="swatch" style={{ background: STAGE_COLOR[g.color] }} />{g.no} {g.name}</span>)}
-        <span>悬停看各步用时，点击色条进入批次详情</span>
+        <span>悬停看各步用时，点击色条进入批次详情并选中该段</span>
       </div>
       <div className="panel">
         <table className="grid">

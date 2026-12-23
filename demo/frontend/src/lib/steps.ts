@@ -12,6 +12,7 @@ export async function loadSteps() {
   stages = d.stages; codes = d.codes
 }
 export const getStages = () => stages
+export const stageOf = (c: string) => stages.find((s) => s.codes.includes(c))
 export const stepNo = (c: string) => codes[c]?.no ?? c
 export const stepName = (c: string) => codes[c]?.name ?? c
 /** “13–16 负荷 0–70%” */

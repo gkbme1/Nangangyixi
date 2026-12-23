@@ -1,19 +1,22 @@
-import { roundLabel, stepLabel, stepNo } from '../lib/steps'
+import { roundLabel, stageOf, stepLabel, stepNo } from '../lib/steps'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { offline, USAGE_TEXT, type Alarm, type LogRow, type Segment, type Trend } from '../api'
 import { UsageTag } from './Batches'
-import { EChart } from '../components/EChart'
-import { bandColor, fmtTime, GRID, HEARTH_COLOR, RESULT_LABEL, TEXT2 } from '../lib/viz'
+import { BatchTrend, TrendLegend, type Range } from '../components/BatchTrend'
+import { SYMBOL_TEXT } from '../lib/useNav'
+import { fmtTime, RESULT_LABEL, STAGE_COLOR } from '../lib/viz'
 
 // 标注标签（概要设计 v0.3 表 3-1）
 const LOG_LABELS: [string, string][] = [['direct', '直接影响'], ['response', '响应操作'], ['irrelevant', '不相关'], ['unsure', '不确定']]
 const SEG_LABELS: [string, string][] = [['normal', '正常'], ['over', '调整过量'], ['under', '调整不足']]
 
-const TREND_H = 760
 const parse = (s: string) => new Date(s.replace(' ', 'T'))
 const pad = (n: number) => String(n).padStart(2, '0')
 const fmt = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+
+/** 趋势 / 日志区高度：窗口高度减去上方工具栏、步序条 */
+const boxHeight = () => Math.max(580, window.innerHeight - 350)
 
 /** 批次详情（§8.3）：步骤色带 + 趋势分组 + 时间窗日志 + 标注 + 边界修正。 */
 export default function BatchDetailPage() {
@@ -42,11 +45,12 @@ export default function BatchDetailPage() {
   const sel = segs.find((s) => s.id === selId) ?? null
   // ?seg=A#3：从经验证据跳转过来时直接定位到该轮
   const [sp] = useSearchParams()
+  const urlUsed = useRef(false)
   useEffect(() => {
     const code = sp.get('seg')
-    if (!code || selId !== null) return
+    if (!code || selId !== null || urlUsed.current) return
     const s = segs.find((x) => x.code === code)
-    if (s) { setSelId(s.id); selKey.current = `${s.kind}:${s.code}` }
+    if (s) { urlUsed.current = true; setSelId(s.id); selKey.current = `${s.kind}:${s.code}` }
   }, [segs]) // eslint-disable-line react-hooks/exhaustive-deps
   // 选中段被人工修正后 id 会变：按 (kind, code) 找回
   useEffect(() => {
@@ -57,66 +61,35 @@ export default function BatchDetailPage() {
   }, [segs, sel])
 
   const loadLogs = useCallback(() => {
-    if (!sel) { setLogs(null); return }
-    offline.logs(id, { segment_id: sel.id, pre_min: pre, post_min: post }).then(setLogs).catch((e) => setErr(String(e)))
+    offline.logs(id, sel ? { segment_id: sel.id, pre_min: pre, post_min: post } : {}).then(setLogs).catch((e) => setErr(String(e)))
   }, [id, sel?.id, pre, post]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadLogs() }, [loadLogs])
 
-  const t0 = trend ? parse(trend.t0) : null
+  const t0 = useMemo(() => (trend ? parse(trend.t0) : null), [trend])
   const toMin = useCallback((ts: string) => (t0 ? (parse(ts).getTime() - t0.getTime()) / 60000 : 0), [t0])
+  const clock = useCallback((m: number) => (t0 ? fmtTime(fmt(new Date(t0.getTime() + m * 60000))) : ''), [t0])
+  // 选中段后定位到该段前后；“看全程”保留高亮但显示整个批次
+  const [whole, setWhole] = useState(false)
+  const zoom = useMemo<Range | null>(() => (sel?.end_ts && !whole ? [toMin(sel.start_ts) - pre, toMin(sel.end_ts) + post] : null), [sel, whole, pre, post, toMin])
 
-  const option = useMemo(() => {
-    if (!trend || !t0) return {}
-    const groups = trend.groups
-    const n = groups.length
-    const top = 22, gap = 30, bottom = 40
-    const h = (TREND_H - top - bottom - gap * (n - 1)) / n
-    const xs = Array.from({ length: trend.n }, (_, i) => +(i * trend.step_s / 60).toFixed(3))
-    const bands: any[] = []
-    let ri = 0
-    for (const s of segs) {
-      if (!s.end_ts || s.code === 'PREP') continue
-      const on = sel && s.id === sel.id
-      bands.push([{ xAxis: toMin(s.start_ts), itemStyle: { color: on ? 'rgba(37,125,224,0.16)' : bandColor(s.kind, s.kind === 'round' ? ri++ : 0) } },
-        { xAxis: toMin(s.end_ts) }])
-    }
-    const grids = groups.map((_, i) => ({ left: 64, right: 150, top: top + (h + gap) * i, height: h }))
-    const series: any[] = []
-    groups.forEach((g, gi) => {
-      g.series.forEach((s, si) => {
-        series.push({
-          name: `${g.name} · ${s.name}`, type: 'line', xAxisIndex: gi, yAxisIndex: gi, showSymbol: false, sampling: 'lttb',
-          data: s.data.map((v, i) => [xs[i], v]),
-          lineStyle: { width: s.dashed ? 1 : 2, type: s.dashed ? 'dashed' : 'solid' },
-          color: s.constraint ? ['#257de0', '#f47230', '#00b894', '#6a4ce2', '#ec4647'][si % 5] : HEARTH_COLOR[s.hearth] ?? TEXT2,
-          endLabel: { show: true, formatter: s.name, color: TEXT2, fontSize: 10 },
-          ...(si === 0 ? {
-            markArea: { silent: true, data: bands },
-            markLine: { silent: true, symbol: 'none', lineStyle: { color: '#1f2328', width: 1 }, label: { show: false },
-              data: [...(cursor ? [{ xAxis: toMin(cursor) }] : []), ...(g.bands ?? []).map((y) => ({ yAxis: y, lineStyle: { color: '#c62828', type: 'dotted' } }))] },
-          } : {}),
-        })
-      })
-    })
-    return {
-      animation: false,
-      grid: grids,
-      axisPointer: { link: [{ xAxisIndex: 'all' }] },
-      tooltip: { trigger: 'axis', valueFormatter: (v: any) => (v == null ? '—' : Number(v).toFixed(2)) },
-      xAxis: groups.map((_, i) => ({ type: 'value', gridIndex: i, min: 0, max: xs[xs.length - 1],
-        axisLabel: { show: i === n - 1, color: TEXT2, formatter: (v: number) => fmtTime(fmt(new Date(t0.getTime() + v * 60000))) },
-        splitLine: { show: false } })),
-      yAxis: groups.map((g, i) => ({ type: 'value', gridIndex: i, scale: true, name: `${g.name}（${g.unit}）`, nameTextStyle: { color: TEXT2, align: 'left' },
-        nameGap: 6, splitNumber: 2, axisLabel: { color: TEXT2, fontSize: 10 }, splitLine: { lineStyle: { color: GRID } } })),
-      dataZoom: [{ type: 'inside', xAxisIndex: groups.map((_, i) => i) }, { type: 'slider', xAxisIndex: groups.map((_, i) => i), height: 18, bottom: 6 }],
-      brush: editing ? { xAxisIndex: 'all', brushLink: 'all', brushMode: 'single', transformable: true, brushStyle: { color: 'rgba(244,114,48,0.15)', borderColor: '#f47230' } } : undefined,
-      toolbox: { show: false },
-      series,
-    }
-  }, [trend, segs, sel, cursor, editing, toMin]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 趋势与日志等高，尽量占满一屏
+  const [boxH, setBoxH] = useState(() => boxHeight())
+  useEffect(() => { const f = () => setBoxH(boxHeight()); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f) }, [])
+
+  // 点曲线 → 右侧滚动到时间最近的一条日志
+  const logBox = useRef<HTMLDivElement>(null)
+  const pickLog = (min: number) => {
+    const trs = [...(logBox.current?.querySelectorAll<HTMLTableRowElement>('tr[data-ts]') ?? [])]
+    if (!trs.length) return
+    const gap = (tr: HTMLTableRowElement) => Math.abs(toMin(tr.dataset.ts!) - min)
+    const best = trs.reduce((a, b) => (gap(b) < gap(a) ? b : a))
+    setCursor(best.dataset.ts!)
+    best.scrollIntoView({ block: 'center' })
+  }
+  const inSel = (ts: string) => !!sel?.end_ts && ts >= sel.start_ts && ts <= sel.end_ts
 
   const zoomTo = (s: Segment) => {
-    setSelId(s.id); selKey.current = `${s.kind}:${s.code}`; setBrush(null); setEditing(false); setMsg('')
+    setSelId(s.id); selKey.current = `${s.kind}:${s.code}`; setBrush(null); setEditing(false); setMsg(''); setWhole(false); setCursor(null)
   }
 
   const saveBoundary = async () => {
@@ -158,7 +131,7 @@ export default function BatchDetailPage() {
 
       <div className="seg-strip panel">
         {steps.map((s) => (
-          <div key={s.id} className="seg-col">
+          <div key={s.id} className="seg-col" style={{ '--c': STAGE_COLOR[stageOf(s.code)?.color ?? 'gray'] } as React.CSSProperties}>
             <button data-code={s.code} className={`chip ${s.kind === 'loop' ? 'loop' : ''} ${sel?.id === s.id ? 'on' : ''}`} title={s.name} onClick={() => zoomTo(s)}>
               {stepLabel(s.code)}{s.auto_or_manual === 'manual' && <sup>人工</sup>}
               <small className="muted"> {((parse(s.end_ts!).getTime() - parse(s.start_ts).getTime()) / 60000).toFixed(1)}′</small>
@@ -182,6 +155,8 @@ export default function BatchDetailPage() {
             {SEG_LABELS.map(([v, t]) => <button key={v} className={`chip small ${sel.label === v ? 'on' : ''}`} onClick={() => label({ segment_id: sel.id }, sel.label, v)}>{t}</button>)}
           </span>}
           <span className="spacer" />
+          <button className="btn" onClick={() => setWhole(!whole)}>{whole ? '定位到选中段' : '看全程'}</button>
+          <button className="btn" onClick={() => { setSelId(null); selKey.current = null; setEditing(false); setBrush(null) }}>取消选中</button>
           {!editing && <button className="btn" onClick={() => { setEditing(true); setBrush(null) }}>调整边界</button>}
           {editing && <>
             <span className="muted">在趋势图上拖出新的时间范围</span>
@@ -191,76 +166,62 @@ export default function BatchDetailPage() {
           {sel.auto_or_manual === 'manual' && <button className="btn" onClick={async () => { await offline.revertSegment(sel.id); reload() }}>恢复自动结果</button>}
         </div>
       )}
+      {!sel && <div className="sel-bar panel muted">点步序、轮次或趋势图顶部的色带选中一段：曲线中该段加深描边，右侧只看该段前后的日志</div>}
       {msg && <p className="ok">{msg}</p>}
 
-      <div className="panel trend-box" style={{ height: TREND_H }}>
-        {trend ? <TrendChart option={option} editing={editing} onBrush={setBrush}
-          zoom={sel?.end_ts ? [toMin(sel.start_ts) - pre, toMin(sel.end_ts) + post] : null} /> : <p className="muted">加载趋势…</p>}
-      </div>
+      <div className="detail-main">
+        <div className="panel trend-box">
+          {trend ? <>
+            <TrendLegend trend={trend} />
+            <BatchTrend trend={trend} segs={segs} sel={sel} toMin={toMin} clock={clock} zoom={zoom} cursor={cursor} editing={editing}
+              onSelect={zoomTo} onPick={pickLog} onBrush={setBrush} height={boxH - 34} />
+          </> : <p className="muted">加载趋势…</p>}
+        </div>
 
-      {sel && logs && (
-        <div className="logs-grid">
-          <div className="panel">
+        <div className="logs-side" style={{ height: boxH + 10 }}>
+          <div className="panel log-list">
             <div className="toolbar small">
               <b>操作日志</b>
-              <span className="muted">时间窗：段前 <input type="number" value={pre} min={0} onChange={(e) => setPre(+e.target.value)} /> min，
-                段后 <input type="number" value={post} min={0} onChange={(e) => setPost(+e.target.value)} /> min</span>
-              <label><input type="checkbox" checked={onlyRel} onChange={(e) => setOnlyRel(e.target.checked)} /> 只看相关</label>
-              <span className="muted">相关回路（本体推出）：{logs.related.loops.join('、') || '—'}</span>
+              {sel ? <>
+                <span className="muted">段前 <input type="number" value={pre} min={0} onChange={(e) => setPre(+e.target.value)} /> min，
+                  段后 <input type="number" value={post} min={0} onChange={(e) => setPost(+e.target.value)} /> min</span>
+                <label><input type="checkbox" checked={onlyRel} onChange={(e) => setOnlyRel(e.target.checked)} /> 只看相关</label>
+              </> : <span className="muted">整个批次</span>}
             </div>
-            <table className="grid logs">
-              <thead><tr><th>时间</th><th>位号</th><th>动作</th><th className="num">旧值</th><th className="num">新值</th><th>来源</th><th>符号</th><th>标注</th></tr></thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.id} className={`${r.relevant ? 'rel' : 'irr'} ${cursor === r.ts ? 'cur' : ''}`} onMouseEnter={() => setCursor(r.ts)}>
-                    <td>{fmtTime(r.ts)}</td>
-                    <td title={r.loop ?? ''}>{r.tag}{r.note && <span className="muted"> {r.note}</span>}</td>
-                    <td>{r.action}</td>
-                    <td className="num">{r.old ?? ''}</td>
-                    <td className="num">{r.new ?? ''}</td>
-                    <td>{r.source}</td>
-                    <td>{r.symbol && <span className="tag">{r.symbol}</span>}</td>
-                    <td className="label-btns">{LOG_LABELS.map(([v, t]) => (
-                      <button key={v} className={`chip small ${r.label === v ? 'on' : ''}`} onClick={() => label({ op_log_id: r.id }, r.label, v)}>{t}</button>))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {!rows.length && <p className="muted">时间窗内没有日志</p>}
+            {sel && logs && <div className="muted rel-loops">相关回路（本体推出）：{logs.related.loops.join('、') || '—'}；底色为段内操作</div>}
+            <div className="log-scroll" ref={logBox}>
+              <table className="grid logs">
+                <thead><tr><th>时间</th><th>位号</th><th>动作</th><th className="num">旧值 → 新值</th><th>标注</th></tr></thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.id} data-ts={r.ts} className={`${sel ? (r.relevant ? 'rel' : 'irr') : ''} ${inSel(r.ts) ? 'in' : ''} ${cursor === r.ts ? 'cur' : ''}`} onMouseEnter={() => setCursor(r.ts)}>
+                      <td>{fmtTime(r.ts)}</td>
+                      <td title={r.loop ?? ''}>{r.tag}{r.note && <div className="muted">{r.note}</div>}</td>
+                      <td title={`来源：${r.source}`}>{r.action}{r.source !== 'DCS' && <span className="muted"> {r.source}</span>}{r.symbol && <div><span className="tag" title={r.symbol}>{SYMBOL_TEXT[r.symbol] ?? r.symbol}</span></div>}</td>
+                      <td className="num">{r.old ?? ''}{(r.old ?? r.new) != null && ' → '}{r.new ?? ''}</td>
+                      <td className="label-btns">{LOG_LABELS.map(([v, t]) => (
+                        <button key={v} className={`chip small ${r.label === v ? 'on' : ''}`} onClick={() => label({ op_log_id: r.id }, r.label, v)}>{t}</button>))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {logs && !rows.length && <p className="muted">时间窗内没有日志</p>}
+            </div>
           </div>
-          <div className="panel">
+          <div className="panel alarm-list">
             <b>报警</b>
-            {logs.alarms.length ? (
+            {logs?.alarms.length ? (
               <table className="grid">
                 <thead><tr><th>出现</th><th>消失</th><th>位号</th><th>类型</th><th className="num">限值</th><th className="num">值</th></tr></thead>
                 <tbody>{logs.alarms.map((a) => (
                   <tr key={a.id} onMouseEnter={() => setCursor(a.ts_on)}><td>{fmtTime(a.ts_on)}</td><td>{a.ts_off ? fmtTime(a.ts_off) : '—'}</td>
                     <td>{a.tag}</td><td>{a.type}</td><td className="num">{a.limit_value}</td><td className="num">{a.value?.toFixed(2)}</td></tr>))}</tbody>
-              </table>) : <p className="muted">时间窗内无报警</p>}
+              </table>) : <span className="muted">　{sel ? '时间窗内' : '本批次'}无报警</span>}
           </div>
         </div>
-      )}
-      {!sel && <p className="muted">点击上方步骤或轮次，查看该段前后时间窗内的日志并标注。</p>}
+      </div>
     </div>
   )
-}
-
-/** 趋势图：缩放到选中段；调整边界时开启横向刷选。 */
-function TrendChart({ option, editing, onBrush, zoom }: { option: any; editing: boolean; onBrush: (r: [number, number] | null) => void
-  zoom: [number, number] | null }) {
-  const full = useMemo(() => {
-    if (!zoom) return option
-    const dz = (option.dataZoom ?? []).map((d: any) => ({ ...d, startValue: Math.max(0, zoom[0]), endValue: zoom[1] }))
-    return { ...option, dataZoom: dz }
-  }, [option, zoom])
-  return <EChart option={full} style={{ height: '100%' }} onReady={(c) => {
-    c.off('brushEnd')
-    c.on('brushEnd', (p: any) => {
-      const r = p.areas?.[0]?.coordRange
-      onBrush(r ? [Math.min(r[0], r[1]), Math.max(r[0], r[1])] : null)
-    })
-    if (editing) c.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'lineX', brushMode: 'single' } })
-  }} />
 }
 
 /** 批次用途（概要设计 v0.3 §3.2.3）：系统初筛意见 → 专家确定（参考 / 异常 / 排除 / 待确定），记录确定人、时间、理由。 */
