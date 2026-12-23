@@ -12,6 +12,7 @@ import argparse
 import json
 import logging
 import multiprocessing
+import os
 import time
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
@@ -23,6 +24,7 @@ import yaml
 from ..operator_bot.bot import OperatorBot, Style, load_operator_config, run_batch
 from ..sim.config import CONFIG_DIR
 from ..sim.model import FurnaceSim
+from ..procs import pool_worker_init
 from ..store import db as store
 from ..store.timeseries import write_batch
 
@@ -153,32 +155,43 @@ def overview_plot(results: list[dict], path: Path) -> None:
     plt.close(fig)
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--data", default=str(store.DATA_DIR))
-    ap.add_argument("--workers", type=int, default=4)
-    a = ap.parse_args(argv)
-    data = Path(a.data)
+def generate(data: Path, workers: int = 4, progress=None) -> tuple[list[dict], str, bool]:
+    """跑全部历史批次并写库，发布初始本体版本。progress(已完成, 总数)。返回 (批次结果, 本体版本, 是否新发布)。"""
+    data = Path(data)
     data.mkdir(parents=True, exist_ok=True)
     hist = load_scenarios()["history"]
     dates = plan_dates(hist)
     used: set[str] = set()
     jobs = [(_batch_id(d, used), spec, d, hist, data / "ts") for spec, d in zip(hist["batches"], dates)]
 
-    t = time.time()
-    with ProcessPoolExecutor(max_workers=a.workers, mp_context=multiprocessing.get_context("spawn")) as ex:
-        results = list(ex.map(run_one, jobs))
-    dbp = data / "demo.db"
-    con = store.connect(dbp)
+    results = []
+    with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
+                             initializer=pool_worker_init, initargs=(os.getpid(),)) as ex:
+        for r in ex.map(run_one, jobs):
+            results.append(r)
+            if progress:
+                progress(len(results), len(jobs))
+    con = store.connect(data / "demo.db")
     store.clear_batches(con)                      # 只清批次相关数据，保留本体版本与经验
     for r in results:
         store.save_batch(con, r["batch"], r["op_log"], r["alarms"], r["trips"], r["truth"])
-    overview_plot(results, data / "history_overview.png")
     from ..ontology.versions import publish
     ver, created = publish(con, note="初始版本（由 config/ontology 加载）")
     con.close()
+    return results, ver, created
 
-    print(f"生成 {len(results)} 个批次，用时 {time.time() - t:.0f} s → {dbp}")
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default=str(store.DATA_DIR))
+    ap.add_argument("--workers", type=int, default=4)
+    a = ap.parse_args(argv)
+    data = Path(a.data)
+    t = time.time()
+    results, ver, created = generate(data, a.workers)
+    overview_plot(results, data / "history_overview.png")
+
+    print(f"生成 {len(results)} 个批次，用时 {time.time() - t:.0f} s → {data / 'demo.db'}")
     for r in results:
         b, s = r["batch"], r["batch"]["stats"]
         print(f"  {b['id']:12s} {b['scenario_kind']:8s} {b['result']:8s} HV={b['hv']:.2f}({b['hv_level']}) "

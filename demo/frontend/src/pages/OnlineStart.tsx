@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { online } from '../api'
 import type { OnlineConfig } from '../api'
+import { useCanOperate } from '../lib/conn'
 
 /** 在线首页：选场景、倍速、是否自动演示，启动导航；历史会话。 */
 export default function OnlineStartPage() {
@@ -14,6 +15,7 @@ export default function OnlineStartPage() {
   const [auto, setAuto] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const nav = useNavigate()
+  const can = useCanOperate()
   useEffect(() => {
     online.config().then((c) => { setCfg(c); setFur(c.furnaces[0]?.id ?? ''); setProf(c.profiles.find((p) => p.default)?.name ?? '') })
     online.sessions().then(setSessions)
@@ -52,7 +54,7 @@ export default function OnlineStartPage() {
           <label>倍速 <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
             {cfg?.speeds.map((s) => <option key={s} value={s}>{s}×</option>)}</select></label>
           <label><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> 自动演示（模拟操作员按建议执行，可在 DCS 面板随时开关）</label>
-          <button className="btn primary" onClick={start} disabled={!cfg}>开始导航</button>
+          <button className="btn primary" onClick={start} disabled={!cfg || !can} title={can ? undefined : '取得操作权后才能启动'}>开始导航</button>
           {err && <span className="error">{err}</span>}
         </div>
       </div>
@@ -62,7 +64,7 @@ export default function OnlineStartPage() {
           <thead><tr><th>#</th><th>炉号</th><th>参数组</th><th>场景</th><th>开始</th><th>结束</th><th>结果</th><th>本体版本</th><th /></tr></thead>
           <tbody>{sessions.map((s) => (
             <tr key={s.id}><td>{s.id}</td><td>{s.furnace ?? 'F-001'}</td><td>{s.profile ?? '标准'}</td><td>{s.scenario}</td><td>{s.start_ts}</td><td>{s.end_ts ?? ''}</td><td>{s.result ?? (s.live ? '进行中' : '')}</td><td>{s.onto_version}</td>
-              <td><Link to={`/online/${s.id}`}>{s.live ? '进入导航' : '查看记录'}</Link>{s.live && <> · <a href={`/dcs/${s.id}`} target={`dcs-${s.id}`}>DCS 面板</a></>}</td></tr>))}</tbody>
+              <td><Link to={`/online/${s.id}`}>{s.live ? '进入导航' : '查看记录'}</Link>{s.live && <> · <a href={`#/dcs/${s.id}`} target={`dcs-${s.id}`}>DCS 面板</a></>}</td></tr>))}</tbody>
         </table>
       </div>
     </div>

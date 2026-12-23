@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from ..offline import data as D
 from ..offline import review as RV
 from ..store.timeseries import read_wide
+from .access import actor
 
 router = APIRouter(prefix="/api")
 
@@ -89,7 +90,7 @@ def review_batch(bid: str, r: ReviewIn):
     """专家确定批次用途（参考 / 异常 / 排除 / 待确定），记录确定人、时间、理由和当时的初筛意见。"""
     con = _con()
     try:
-        return RV.set_review(con, bid, r.usage, r.reason, r.reviewer)
+        return RV.set_review(con, bid, r.usage, r.reason, actor(r.reviewer))
     except KeyError:
         raise HTTPException(404, f"无批次 {bid}")
     except ValueError as e:
@@ -103,7 +104,7 @@ def accept_prescreen():
     """按初筛意见批量确定尚未确定的批次（参考 / 异常）；初筛为“待确定”的仍需逐个判断。"""
     con = _con()
     try:
-        return RV.accept_prescreen(con)
+        return RV.accept_prescreen(con, actor())
     finally:
         con.close()
 
@@ -233,7 +234,7 @@ def annotate(a: Ann):
         con.execute(f"DELETE FROM annotation WHERE {col}=?", (val,))
         if a.label:
             con.execute(f"INSERT INTO annotation ({col}, label, note, user, ts) VALUES (?,?,?,?,?)",
-                        (val, a.label, a.note, "demo", datetime.now().isoformat(timespec="seconds")))
+                        (val, a.label, a.note, actor("demo"), datetime.now().isoformat(timespec="seconds")))
         con.commit()
         return {"ok": True}
     finally:
@@ -419,7 +420,7 @@ class StatusIn(BaseModel):
 def experience_status(oid: str, s: StatusIn):
     con = _con()
     try:
-        X.set_status(con, oid, s.status, level=s.level)
+        X.set_status(con, oid, s.status, user=actor("工艺工程师"), level=s.level)
         return {"ok": True}
     except KeyError:
         raise HTTPException(404, f"无此经验 {oid}")

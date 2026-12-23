@@ -11,7 +11,9 @@ from pathlib import Path
 
 import yaml
 
-CONFIG = Path(__file__).resolve().parents[1] / "config" / "profiles.yaml"
+from . import paths
+
+CONFIG = paths.config_dir() / "profiles.yaml"
 
 
 def load_profiles(path: str | Path | None = None) -> dict:

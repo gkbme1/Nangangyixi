@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'" />
+<link rel="stylesheet" href="local.css" />
+<link rel="stylesheet" href="stopped.css" />
+<title>服务已停止</title>
+</head>
+<body>
+<div class="box">
+<h2>服务已停止</h2>
+<p class="muted">后端程序意外退出。重新启动后可继续使用，未结束的导航会话不能恢复。</p>
+<button class="primary" id="restart">重新启动服务</button>
+<button id="logs">打开日志目录</button>
+</div>
+<script src="stopped.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'" />
+<link rel="stylesheet" href="local.css" />
+<link rel="stylesheet" href="lan.css" />
+<title>局域网访问</title>
+</head>
+<body>
+<label class="line"><input type="checkbox" id="enabled" /> 允许局域网通过浏览器访问</label>
+<label class="row"><span>端口</span><input id="port" type="number" min="1024" max="65535" /></label>
+<label class="row"><span>访问口令</span><input id="passcode" type="password" autocomplete="new-password" /></label>
+<p class="muted" id="hint"></p>
+<div id="addr"></div>
+<p class="error" id="err"></p>
+<div class="foot"><button id="cancel">关闭</button><button class="primary" id="save">保存</button></div>
+<script src="lan.js"></script>
+</body>
+</html>

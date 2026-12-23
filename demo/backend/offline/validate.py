@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import multiprocessing as mp
+import os
 import sqlite3
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -33,20 +34,12 @@ from ..engine import advice
 from ..engine.expr import Engine
 from ..ontology import versions as V
 from ..ontology.model import Ontology
+from ..procs import pool_worker_init
 from ..store import db as store
 from ..store import timeseries
 from . import data as D
 from . import experience as X
-from .recognize import compare, recognize_batch, save
-
-
-def _work(args):
-    db_path, bid, onto, ts_dir = args
-    con = store.connect(db_path)
-    try:
-        return recognize_batch(con, bid, onto, ts_dir=ts_dir)
-    finally:
-        con.close()
+from .recognize import compare, recognize_batch, recognize_in_worker, save
 
 
 def replay(con: sqlite3.Connection, onto: Ontology, db_path=None, workers: int = 4) -> list[dict]:
@@ -55,8 +48,9 @@ def replay(con: sqlite3.Connection, onto: Ontology, db_path=None, workers: int =
     if workers <= 1:
         return [recognize_batch(con, b, onto, ts_dir=ts_dir) for b in ids]
     try:
-        with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as ex:
-            return list(ex.map(_work, [(db_path, b, onto, ts_dir) for b in ids]))
+        with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn"),
+                                 initializer=pool_worker_init, initargs=(os.getpid(),)) as ex:
+            return list(ex.map(recognize_in_worker, [(db_path, b, onto, ts_dir) for b in ids]))
     except BrokenProcessPool:                  # 宿主进程不允许再启子进程时退回串行
         return [recognize_batch(con, b, onto, ts_dir=ts_dir) for b in ids]
 

@@ -11,7 +11,9 @@ from typing import Any
 
 import yaml
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+from .. import paths
+
+CONFIG_DIR = paths.config_dir()
 
 
 def _fmt(tpl: Any, **kw) -> Any:

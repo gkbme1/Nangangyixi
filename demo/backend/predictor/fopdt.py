@@ -12,14 +12,14 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 import yaml
 
+from .. import paths
 from ..sim.config import load_sim_config
 
-ONLINE_CFG = Path(__file__).resolve().parents[2] / "config" / "online.yaml"
+ONLINE_CFG = paths.config_dir() / "online.yaml"
 
 
 @lru_cache(maxsize=1)

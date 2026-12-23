@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { online } from '../api'
 import type { OnlineConfig, Snapshot } from '../api'
+import { notify, useCanOperate } from '../lib/conn'
 import { SYMBOL_TEXT, fmtSim, useNav } from '../lib/useNav'
 import {
   ConditionsPanel, ConstraintPanel, DataQualityPanel, EventFeed, LastDone, PermitPanel, PostPanel, SfcPanel, SuggestionCard, SummaryPanel, TrendPanel,
@@ -13,6 +14,7 @@ export default function NavigatePage() {
   const id = Number(useParams().id)
   const { snap, error, connected } = useNav(id)
   const [cfg, setCfg] = useState<OnlineConfig | null>(null)
+  const can = useCanOperate()
   useEffect(() => { online.config().then((c) => { Object.assign(SYMBOL_TEXT, c.symbol_text); setCfg(c) }) }, [])
   if (error) return <RecordView id={id} note={error} />
   if (!snap) return <div className="page muted">连接导航会话 #{id}…</div>
@@ -35,7 +37,7 @@ export default function NavigatePage() {
           {!snap.suggestion && snap.confirm_pending && (
             <div className="panel confirm-box">
               <b>{snap.confirm_pending.text}</b>
-              <button className="btn primary" onClick={() => online.confirmField(snap.id)}>外操确认</button>
+              <button className="btn primary" disabled={!can} onClick={() => online.confirmField(snap.id).catch(notify)}>外操确认</button>
             </div>
           )}
           <LastDone snap={snap} />
@@ -51,6 +53,8 @@ export default function NavigatePage() {
 }
 
 function TopBar({ snap, cfg, connected }: { snap: Snapshot; cfg: OnlineConfig | null; connected: boolean }) {
+  const can = useCanOperate()
+  const ctl = (a: string, v?: number) => { online.control(snap.id, a, v).catch(notify) }
   return (
     <div className="nav-top">
       <b>导航 #{snap.id}</b>
@@ -63,14 +67,14 @@ function TopBar({ snap, cfg, connected }: { snap: Snapshot; cfg: OnlineConfig | 
       {snap.autopilot.on && <span className="st st-published">自动演示中</span>}
       {(!snap.finished || snap.post_active) && <>
         <label className="muted">倍速
-          <select value={snap.speed} onChange={(e) => online.control(snap.id, 'speed', Number(e.target.value))}>
+          <select value={snap.speed} disabled={!can} onChange={(e) => ctl('speed', Number(e.target.value))}>
             {(cfg?.speeds ?? [1, 5, 10, 30, 60]).map((s) => <option key={s} value={s}>{s}×</option>)}
           </select>
         </label>
-        <button className="btn" onClick={() => online.control(snap.id, snap.paused ? 'resume' : 'pause')}>{snap.paused ? '继续' : '暂停'}</button>
-        <button className="btn" onClick={() => confirm(snap.finished ? '结束投后阶段？' : '结束本次导航？') && online.control(snap.id, 'stop')}>{snap.finished ? '结束投后' : '结束导航'}</button>
+        <button className="btn" disabled={!can} onClick={() => ctl(snap.paused ? 'resume' : 'pause')}>{snap.paused ? '继续' : '暂停'}</button>
+        <button className="btn" disabled={!can} onClick={() => confirm(snap.finished ? '结束投后阶段？' : '结束本次导航？') && ctl('stop')}>{snap.finished ? '结束投后' : '结束导航'}</button>
       </>}
-      <button className="btn primary" onClick={() => window.open(`/dcs/${snap.id}`, `dcs-${snap.id}`, 'width=1280,height=900')}>模拟 DCS 面板 ↗</button>
+      <button className="btn primary" onClick={() => window.open(`#/dcs/${snap.id}`, `dcs-${snap.id}`, 'width=1280,height=900')}>模拟 DCS 面板 ↗</button>
       <span className={`dot ${connected ? 'on' : ''}`} title={connected ? '已连接' : '连接中断，正在重连'} />
     </div>
   )

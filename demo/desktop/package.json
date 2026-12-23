@@ -1,0 +1,48 @@
+{
+  "name": "feednav-demo",
+  "productName": "FeedNavDemo",
+  "version": "0.3.0",
+  "description": "FeedNavDemo desktop client",
+  "author": "FeedNavDemo",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.example.feednavdemo",
+    "productName": "FeedNavDemo",
+    "directories": { "output": "release" },
+    "files": ["main.js", "backend.js", "preload.js", "local/**", "renderer/**"],
+    "extraResources": [
+      { "from": "resources-src/backend", "to": "backend" },
+      { "from": "resources-src/default-config", "to": "default-config" }
+    ],
+    "asar": true,
+    "publish": null,
+    "electronLanguages": ["zh-CN", "en-US"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "投料导航Demo",
+      "uninstallDisplayName": "投料导航Demo",
+      "artifactName": "FeedNavDemo-Setup-${version}.exe",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

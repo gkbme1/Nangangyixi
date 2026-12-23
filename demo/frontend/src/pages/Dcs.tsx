@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { online } from '../api'
 import type { DcsTag, Snapshot } from '../api'
+import { notify, useCanOperate } from '../lib/conn'
 import { HEARTH_COLOR } from '../lib/viz'
 import { SYMBOL_TEXT, fmtSim, useNav } from '../lib/useNav'
 
@@ -13,6 +14,7 @@ export default function DcsPage() {
   const { snap, error } = useNav(id)
   const [tags, setTags] = useState<DcsTag[]>([])
   const [msg, setMsg] = useState<string | null>(null)
+  const can = useCanOperate()
   useEffect(() => { online.dcsTags(id).then(setTags).catch((e) => setMsg(String(e.message))) }, [id])
   useEffect(() => { online.config().then((c) => Object.assign(SYMBOL_TEXT, c.symbol_text)) }, [])
   const groups = useMemo(() => {
@@ -37,7 +39,7 @@ export default function DcsPage() {
         {msg && <span className="dcs-msg">{msg}</span>}
       </div>
       <Readings snap={snap} />
-      <div className="dcs-body">
+      <fieldset className="dcs-body" disabled={!can}>
         <div className="dcs-col">
           <section className="dcs-box">
             <h4>全炉</h4>
@@ -60,7 +62,7 @@ export default function DcsPage() {
           </div>
         ))}
         <OpsBox snap={snap} />
-      </div>
+      </fieldset>
     </div>
   )
 }
@@ -124,7 +126,7 @@ function FieldBox({ snap, id, setMsg }: { snap: Snapshot; id: number; setMsg: (s
           <span className="lit"><i style={{ width: `${(snap.lit[h] / snap.burners) * 100}%`, background: HEARTH_COLOR[h] }} /></span>
           <span className="pv">{snap.lit[h]}/{snap.burners}</span>
           <button className="btn" disabled={snap.lit[h] >= snap.burners}
-                  onClick={async () => { const r = await online.dcsLight(id, h); setMsg(r.ok ? null : `炉膛 ${h} 无法点火：喷枪阀未开或压力未建立`) }}>点燃一支</button>
+                  onClick={async () => { const r = await online.dcsLight(id, h).catch(notify); if (r) setMsg(r.ok ? null : `炉膛 ${h} 无法点火：喷枪阀未开或压力未建立`) }}>点燃一支</button>
         </div>
       ))}
       <p className="muted">现场操作不进入操作日志的实时订阅；外操完成后在导航页点“外操确认”，或由系统推断。</p>
@@ -137,7 +139,7 @@ function AutoBox({ snap }: { snap: Snapshot }) {
   const [delay, setDelay] = useState(a.delay_s)
   const [scale, setScale] = useState(a.scale)
   const [cf, setCf] = useState(a.confirm_field)
-  const apply = (on: boolean) => online.autopilot(snap.id, { on, delay_s: delay, scale, confirm_field: cf })
+  const apply = (on: boolean) => online.autopilot(snap.id, { on, delay_s: delay, scale, confirm_field: cf }).catch(notify)
   return (
     <section className={`dcs-box auto ${a.on ? 'on' : ''}`}>
       <h4>自动演示 {a.on ? '· 运行中' : ''}</h4>

@@ -1,3 +1,5 @@
+import { api as request } from './lib/backend'
+
 export type Brief = { id: string; name: string; type: string; category: string; status?: string | null }
 export type Edge = { rel: string; rel_label: string } & Brief
 export type Obj = { id: string; type: string; name: string; attrs: Record<string, any>; status?: string }
@@ -33,11 +35,7 @@ export type ObjectDetail = {
 
 export type TypeInfo = { category: string; label: string; attrs: string[]; count: number }
 
-async function get<T>(url: string): Promise<T> {
-  const r = await fetch(url)
-  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
-  return r.json()
-}
+const get = <T,>(url: string) => request<T>(url)
 
 const q = (v?: string) => (v ? `version=${encodeURIComponent(v)}` : '')
 
@@ -85,11 +83,7 @@ export type RoundFeat = {
   fg_margin_min: number | null; hv: number; hv_level: string; result: string; label: string | null; n_ops: number
 }
 
-async function send<T>(method: string, url: string, body?: any): Promise<T> {
-  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
-  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`)
-  return r.json()
-}
+const send = <T,>(method: string, url: string, body?: unknown) => request<T>(url, method, body)
 
 export const offline = {
   batches: () => get<BatchRow[]>('/api/batches'),

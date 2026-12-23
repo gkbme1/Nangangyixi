@@ -1,0 +1,8 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.6 "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; color: #1f2933; }
+button { font: inherit; padding: 5px 14px; border: 1px solid #c8ced6; border-radius: 6px; background: #fff; cursor: pointer; }
+button.primary { background: #1f6fd6; border-color: #1f6fd6; color: #fff; }
+button:disabled { opacity: .5; }
+input { font: inherit; padding: 5px 8px; border: 1px solid #c8ced6; border-radius: 6px; }
+.muted { color: #667281; }
+.error { color: #b3261e; }

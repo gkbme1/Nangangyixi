@@ -1,24 +1,19 @@
-"""FastAPI app. Step 3: read-only ontology browsing (开发说明 §6.8).
+"""本体浏览接口（开发说明 §6.8），并汇总离线、在线接口。app 是开发命令用的免校验实例。
 
     uvicorn backend.api.main:app --reload        (from demo/)
 """
 from __future__ import annotations
 
-import mimetypes
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi import APIRouter, HTTPException, Query
 
 from ..ontology import versions as V
 from ..ontology.model import Ontology
 from ..store import db as store
 
-app = FastAPI(title="裂解炉投料导航 Demo")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+router = APIRouter()
 
 DB_PATH: Path | None = None        # tests may override
 
@@ -55,7 +50,7 @@ def brief(o: Ontology, oid: str) -> dict:
 
 
 # --------------------------------------------------------------------- routes
-@app.get("/api/ontology/versions")
+@router.get("/api/ontology/versions")
 def versions():
     c = con()
     try:
@@ -64,7 +59,7 @@ def versions():
         c.close()
 
 
-@app.get("/api/ontology/types")
+@router.get("/api/ontology/types")
 def types(version: str | None = None):
     o = onto(version)
     counts: dict[str, int] = {}
@@ -74,7 +69,7 @@ def types(version: str | None = None):
             "relations": o.types["relations"]}
 
 
-@app.get("/api/ontology/graph")
+@router.get("/api/ontology/graph")
 def graph(version: str | None = None, types: str | None = Query(None, description="逗号分隔的类型")):
     o = onto(version)
     keep = set(types.split(",")) if types else None
@@ -84,13 +79,13 @@ def graph(version: str | None = None, types: str | None = Query(None, descriptio
     return {"version": o.version, "nodes": nodes, "edges": edges}
 
 
-@app.get("/api/ontology/sfc")
+@router.get("/api/ontology/sfc")
 def sfc(version: str | None = None):
     o = onto(version)
     return {"version": o.version, "sequence": [brief(o, s) | {"attrs": o[s].attrs} for s in o.sfc_sequence()]}
 
 
-@app.get("/api/ontology/object/{oid:path}")
+@router.get("/api/ontology/object/{oid:path}")
 def obj(oid: str, version: str | None = None):
     o = onto(version)
     if oid not in o.objects:
@@ -129,7 +124,7 @@ def obj(oid: str, version: str | None = None):
     return out
 
 
-@app.get("/api/ontology/diff")
+@router.get("/api/ontology/diff")
 def version_diff(a: str | None = None, b: str = Query(...)):
     c = con()
     try:
@@ -141,10 +136,10 @@ def version_diff(a: str | None = None, b: str = Query(...)):
 from . import offline as _offline  # noqa: E402
 
 _offline.ctx.update(con=lambda: con(), onto=lambda v: onto(v), db_path=lambda: DB_PATH)
-app.include_router(_offline.router)
+router.include_router(_offline.router)
 
 
-@app.get("/api/display/steps")
+@router.get("/api/display/steps")
 def display_steps():
     """步序显示名（config/ui.yaml）：规程编号 + 名称，页面用它代替内部 SFC 代码。"""
     from ..offline.data import ui_config
@@ -155,18 +150,10 @@ def display_steps():
 from . import online as _online  # noqa: E402
 
 _online.ctx.update(con=lambda: con(), db_path=lambda: DB_PATH)
-app.include_router(_online.router)
+router.include_router(_online.router)
 
 
-# ------------------------------------------------------- built frontend (optional)
-# Windows 注册表可能把 .js 映射成 text/plain，浏览器会拒绝执行模块脚本（页面空白）
-mimetypes.add_type("text/javascript", ".js")
-mimetypes.add_type("text/css", ".css")
+# 开发命令 / 测试用：不校验令牌、不加操作权。正式启动见 backend/run_server.py
+from .app import create_app  # noqa: E402
 
-DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-if DIST.exists():
-    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
-
-    @app.get("/{path:path}")
-    def spa(path: str):
-        return FileResponse(DIST / "index.html")
+app = create_app(open_access=True)

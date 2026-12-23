@@ -17,9 +17,10 @@ from typing import Callable
 import numpy as np
 import yaml
 
+from .. import paths
 from ..sim.model import FurnaceSim, MODE_RUN, vote
 
-CONFIG = Path(__file__).resolve().parents[2] / "config" / "operator.yaml"
+CONFIG = paths.config_dir() / "operator.yaml"
 
 
 def load_operator_config(path: str | Path | None = None) -> dict:

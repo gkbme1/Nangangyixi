@@ -18,6 +18,53 @@ python -m uvicorn backend.api.main:app --port 8000     # 打开 http://127.0.0.1
 
 以后再启动只需最后一条。
 
+## 桌面客户端与局域网访问
+
+按 [`docs/投料导航Demo桌面化打包说明_v0.2.md`](../docs/投料导航Demo桌面化打包说明_v0.2.md) 实现。上面的启动方式是开发用的，仍然有效：只在本机用，不校验身份，数据在 `demo/data`。
+
+### 打安装包（Windows x64，Python 3.11 x64、Node 22.12+）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+```
+
+产物在 `desktop\release\`：`FeedNavDemo-Setup-<版本>.exe`（客户端安装包）和 `FeedNavDemo-Server-<版本>.zip`（服务器方式，部署步骤见包内 `server-tools\README.txt`）。版本号只在 `VERSION` 里改。
+
+### 不打包，直接用源码运行客户端
+
+```powershell
+npm --prefix frontend run build
+xcopy /E /I /Y frontend\dist desktop\renderer
+npm --prefix desktop install
+npm --prefix desktop start
+```
+
+数据目录是 `C:\ProgramData\FeedNavDemo`，可用环境变量 `FEEDNAV_DATA_DIR` 换；Python 不叫 `python` 时用 `FEEDNAV_PYTHON` 指定。
+改前端时设 `FEEDNAV_DEV=1` 并另开 `npm --prefix frontend run dev`，客户端直接加载 Vite 页面。
+
+### 后端启动入口
+
+`python backend/run_server.py --port 18080 --data-dir <目录> --token dev`，配合 `npm --prefix frontend run dev` 做网页开发（后端地址用 `VITE_BACKEND_URL` 改）。
+`--data-dir` 下是 `config/`、`ontology/`、`data/`、`logs/`；首次运行从 `demo/config` 复制配置并生成演示数据（约 1～2 分钟，有进度），以后不覆盖。
+**安装后改配置要改数据目录里的那份**，不是 `demo/config`。
+
+### 与说明文档不同的地方
+
+| 说明文档 | 实现 | 原因 |
+|---|---|---|
+| 用 `FeedNavBackend.exe` 设口令、重置数据 | 同目录多一个 `FeedNavBackendCli.exe` 做这些 | 无控制台的程序没法输入口令，也看不到报错 |
+| 令牌用 `--token` 传给后端 | 客户端用环境变量 `FEEDNAV_TOKEN` 传 | 命令行对本机其他用户可见 |
+| 禁止打开新窗口 | 只允许打开本应用自己的页面 | 模拟 DCS 面板本来就是独立窗口 |
+| 操作权条常驻 | 只在开启网页访问时出现 | 单机时没有别人可抢，多一步没有意义 |
+| 首次启动最多等 180 s | 进度 180 s 没有变化才算超时 | 慢电脑上只要还在推进就不该报失败 |
+| `--web` 未设口令时不生效 | 同时退回只监听 `127.0.0.1` | 避免没有口令却对局域网开着端口 |
+| Node.js 20 LTS | 22.12+ | 当前 Electron 版本的要求 |
+
+### 检查
+
+- `python -m pytest tests/test_server.py`：启动入口、令牌、口令登录、操作权、首次初始化与恢复、父进程消失后退出。
+- `DATA=<数据目录> node tests/e2e/desktop.js`：启动客户端走一遍（Linux；无显示器用 `xvfb-run`）。
+
 ## 进度
 
 | 步骤 | 内容 | 状态 |

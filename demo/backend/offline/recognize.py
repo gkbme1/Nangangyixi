@@ -10,9 +10,13 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import json
+import multiprocessing
+import os
 import sqlite3
 import time
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -22,6 +26,7 @@ from ..engine.expr import Engine
 from ..engine.sfc import SFCRunner
 from ..ontology import versions as V
 from ..ontology.model import Ontology
+from ..procs import pool_worker_init
 from ..store import db as store
 from ..store.timeseries import read_wide
 
@@ -148,6 +153,42 @@ def compare(con: sqlite3.Connection, r: dict) -> dict:
             "rounds_rec": sum(1 for k in rec if k[0] == "round")}
 
 
+def recognize_in_worker(args) -> dict:
+    """进程池任务：只读库，结果由主进程写。"""
+    db_path, bid, onto, ts_dir = args
+    con = store.connect(db_path)
+    try:
+        return recognize_batch(con, bid, onto, ts_dir=ts_dir)
+    finally:
+        con.close()
+
+
+def recognize_all(con, ts_dir=None, ids: list[str] | None = None, progress=None, db_path=None, workers: int = 4):
+    """识别并入库，按批次顺序逐个产出 (批次号, 识别结果)。多批次时并行识别。"""
+    V.publish(con, note="识别前同步本体定义")       # 定义有变化才生成新版本
+    onto = V.load_version(con)
+    ids = ids or [x["id"] for x in con.execute("SELECT id FROM batch ORDER BY start_ts")]
+    def finish(i, r):
+        save(con, r)
+        if progress:
+            progress(i, len(ids))
+        return ids[i - 1], r
+
+    done = 0
+    if workers > 1 and len(ids) > 1:
+        try:
+            with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
+                                     initializer=pool_worker_init, initargs=(os.getpid(),)) as ex:
+                for r in ex.map(recognize_in_worker, [(db_path, b, onto, ts_dir) for b in ids]):
+                    done += 1
+                    yield finish(done, r)
+            return
+        except BrokenProcessPool:                  # 不允许再启子进程时，剩下的退回串行
+            pass
+    for i in range(done + 1, len(ids) + 1):
+        yield finish(i, recognize_batch(con, ids[i - 1], onto, ts_dir=ts_dir))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--batch")
@@ -155,22 +196,17 @@ def main(argv=None):
     a = ap.parse_args(argv)
     con = store.connect(a.db)
     ts_dir = Path(a.db).parent / "ts" if a.db else None     # 时序文件与数据库同目录（--db 指向别处时不读默认 data/ts）
-    V.publish(con, note="识别前同步本体定义")       # 定义有变化才生成新版本
-    onto = V.load_version(con)
-    ids = [a.batch] if a.batch else [x["id"] for x in con.execute("SELECT id FROM batch ORDER BY start_ts")]
     all_devs = []
-    print(f"本体版本 {onto.version}")
-    for bid in ids:
-        t = time.time()
-        r = recognize_batch(con, bid, onto, ts_dir=ts_dir)
-        save(con, r)
+    t = time.time()
+    for bid, r in recognize_all(con, ts_dir, [a.batch] if a.batch else None, db_path=a.db):
         c = compare(con, r)
         all_devs.append((c["mean_dev_s"], c["n"]))
         b = r["batch"]
         print(f"  {bid:11s} {b['result']:8s} 策略 自动={r['strategy'] or '-':10s} 轮 {c['rounds_rec']:2d}/{c['rounds_truth']:2d}"
               f"  平均偏差 {c['mean_dev_s']:5.1f} s  最大 {c['max_dev_s']:5.0f} s ({c['worst']})"
               + (f"  缺 {c['missing']}" if c["missing"] else "") + (f"  多 {c['extra']}" if c["extra"] else "")
-              + ("  [中止]" if r["aborted"] else "") + f"  {time.time() - t:.1f}s")
+              + ("  [中止]" if r["aborted"] else ""))
+    print(f"用时 {time.time() - t:.0f} s")
     tot = sum(m * n for m, n in all_devs if m is not None) / max(1, sum(n for m, n in all_devs if m is not None))
     print(f"全部批次边界平均偏差 {tot:.2f} s（验收要求 < 60 s）")
 

@@ -9,6 +9,8 @@ import OnlineStartPage from './pages/OnlineStart'
 import NavigatePage from './pages/Navigate'
 import DcsPage from './pages/Dcs'
 import { online } from './api'
+import { ConnBar, LoginPage, WaitPage } from './components/ConnBar'
+import { useConn } from './lib/conn'
 
 function Home() {
   const items = [
@@ -24,7 +26,7 @@ function Home() {
       <p className="muted">F-001 · 模拟数据 · 按开发说明 v0.2 分步实现</p>
       <div className="tiles">
         {items.map((i) => (
-          <a key={i.t} className={`tile ${i.href ? '' : 'disabled'}`} href={i.href}>
+          <a key={i.t} className={`tile ${i.href ? '' : 'disabled'}`} href={`#${i.href}`}>
             <b>{i.t}</b>
             <span>{i.d}</span>
             <small className="muted">{i.s}</small>
@@ -33,7 +35,7 @@ function Home() {
       </div>
       <div className="panel home-live">
         <b>模拟器</b>{' '}
-        {live ? <>导航会话 #{live.id}（{live.scenario}，本体 {live.onto_version}）运行中 · <Link to={`/online/${live.id}`}>进入导航</Link> · <a href={`/dcs/${live.id}`} target={`dcs-${live.id}`}>模拟 DCS 面板</a></>
+        {live ? <>导航会话 #{live.id}（{live.scenario}，本体 {live.onto_version}）运行中 · <Link to={`/online/${live.id}`}>进入导航</Link> · <a href={`#/dcs/${live.id}`} target={`dcs-${live.id}`}>模拟 DCS 面板</a></>
           : <span className="muted">当前没有运行的导航会话 · <Link to="/online">选择场景启动</Link></span>}
       </div>
     </div>
@@ -42,8 +44,11 @@ function Home() {
 
 export default function App() {
   const loc = useLocation()
+  const { phase } = useConn()
+  if (phase === 'login') return <LoginPage />
+  if (phase !== 'ready') return <WaitPage />
   if (loc.pathname.startsWith('/dcs/')) {
-    return <Routes><Route path="/dcs/:id" element={<DcsPage />} /></Routes>   // 独立页面，扮演 DCS
+    return <><ConnBar /><Routes><Route path="/dcs/:id" element={<DcsPage />} /></Routes></>   // 独立页面，扮演 DCS
   }
   return (
     <div className="app">
@@ -56,6 +61,7 @@ export default function App() {
         <NavLink to="/online">在线</NavLink>
         <NavLink to="/ontology">本体浏览</NavLink>
       </header>
+      <ConnBar />
       <main>
         <Routes>
           <Route path="/" element={<Home />} />

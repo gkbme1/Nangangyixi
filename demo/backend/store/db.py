@@ -3,11 +3,12 @@ later steps (recognition, ontology, online) fill the ones still empty."""
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from pathlib import Path
 
-DATA_DIR = Path(os.environ.get("DEMO_DATA_DIR") or Path(__file__).resolve().parents[2] / "data")   # 可用环境变量换数据目录
+from .. import paths
+
+DATA_DIR = paths.data_dir()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS batch (
@@ -104,6 +105,13 @@ BATCH_TABLES = ("batch", "op_log", "alarm", "trip_event", "truth_segment", "segm
 def clear_batches(con: sqlite3.Connection) -> None:
     for t in BATCH_TABLES:
         con.execute(f"DELETE FROM {t}")
+    con.commit()
+
+
+def clear_all(con: sqlite3.Connection) -> None:
+    """清空全部业务数据（含标注、经验、本体版本、导航会话），表结构保留。"""
+    for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+        con.execute(f"DELETE FROM {r['name']}")          # 含 sqlite_sequence：编号从头开始
     con.commit()
 
 

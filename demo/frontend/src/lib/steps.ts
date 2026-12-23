@@ -1,4 +1,6 @@
 // 步序显示名：编号按规程“投料 21 项”，定义在 config/ui.yaml；内部 SFC 代码（A/B/C/D）不直接给用户看。
+import { api } from './backend'
+
 export interface StepName { no: string; name: string }
 export interface Stage extends StepName { codes: string[]; color: string; note: string }
 
@@ -6,9 +8,7 @@ let stages: Stage[] = []
 let codes: Record<string, StepName> = {}
 
 export async function loadSteps() {
-  const r = await fetch('/api/display/steps')
-  if (!r.ok) throw new Error(`读取步序显示名失败（${r.status}）`)
-  const d = await r.json()
+  const d = await api<{ stages: Stage[]; codes: Record<string, StepName> }>('/api/display/steps')
   stages = d.stages; codes = d.codes
 }
 export const getStages = () => stages

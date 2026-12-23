@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { NavEvent, Snapshot } from '../api'
+import { openSocket } from './backend'
 
 const MAX_TREND = 3600
 
@@ -14,9 +15,9 @@ export function useNav(id: number) {
     let ws: WebSocket | null = null
     let stop = false
     let retry: ReturnType<typeof setTimeout> | undefined
-    const open = () => {
-      const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-      ws = new WebSocket(`${proto}://${location.host}/ws/nav/${id}`)
+    const open = async () => {
+      ws = await openSocket(`/ws/nav/${id}`)
+      if (stop) { ws.close(); return }
       ws.onopen = () => { setConnected(true); setError(null) }
       ws.onmessage = (m) => {
         const s: Snapshot = JSON.parse(m.data)
@@ -32,7 +33,7 @@ export function useNav(id: number) {
         if (!stop) retry = setTimeout(open, 1500)
       }
     }
-    open()
+    void open()
     return () => { stop = true; clearTimeout(retry); ws?.close() }
   }, [id])
 

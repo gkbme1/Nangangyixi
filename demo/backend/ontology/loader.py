@@ -12,10 +12,11 @@ from typing import Any
 
 import yaml
 
+from .. import paths
 from .model import Obj, Ontology
 from .refs import NAV_BASES, NAV_HOPS, references
 
-ONTO_DIR = Path(__file__).resolve().parents[2] / "config" / "ontology"
+ONTO_DIR = paths.ontology_dir()
 
 # 表达式中可用的函数（§7.1）；引擎在步骤 4 实现，这里只用于校验
 FUNCTIONS = {"v", "slope", "std", "hold", "since", "vote", "count_beyond", "both", "sum", "min", "max", "all",

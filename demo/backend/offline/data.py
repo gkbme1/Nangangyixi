@@ -6,17 +6,17 @@ from __future__ import annotations
 import json
 import sqlite3
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import yaml
 
+from .. import paths
 from ..engine.expr import Engine, Sig
 from ..ontology.model import Ontology
 from ..store.timeseries import read_wide
 
-UI_CFG = Path(__file__).resolve().parents[2] / "config" / "ui.yaml"
+UI_CFG = paths.config_dir() / "ui.yaml"
 OFFLINE_CFG = UI_CFG.parent / "offline.yaml"
 
 

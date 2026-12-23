@@ -7,6 +7,9 @@
 const { chromium } = require('playwright')
 const fs = require('fs')
 const B = process.env.BASE || 'http://127.0.0.1:8000'
+// 路由在 # 后面，只改 # 不会重新加载页面；加一个变化的查询参数保证每次都重新打开
+let nGo = 0
+const go = (p, path) => p.goto(`${B}/?n=${++nGo}#${path}`)
 const OUT = (process.env.OUT || 'out/walk') + '/'
 fs.mkdirSync(OUT, { recursive: true })
 const api = (p, b) => fetch(B + p, b === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json())
@@ -25,7 +28,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
 
   // ================================================================ 离线
   // 1. 总览：12 个批次，1 停车 1 异常
-  await page.goto(B + '/batches')
+  await go(page, '/batches')
   await page.waitForSelector('canvas')
   const rows = await api('/api/batches')
   const n = (r) => rows.filter((x) => x.result === r).length
@@ -34,7 +37,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
 
   // 2. 正常批次：色带与轮次；点 A 第 2 轮 → 前后 10 min 日志，相关置顶、无关可折叠
   const normal = rows.find((r) => r.result === 'normal')
-  await page.goto(`${B}/batches/${normal.id}`)
+  await go(page, `/batches/${normal.id}`)
   await page.waitForSelector('.seg-strip .chip')
   const aCol = page.locator('.seg-col', { has: page.locator('button.chip.loop[data-code="A"]') })
   await aCol.locator('.round-row button').nth(1).click()
@@ -56,7 +59,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   check('离线3 预置标注', /已加载预置标注 \d+ 条/.test(msg3), msg3)
 
   // 3b. 批次用途（概要设计 v0.3 §3.2.3）：按初筛意见批量确定；初筛“待确定”的进入详情由专家判断
-  await page.goto(B + '/batches')
+  await go(page, '/batches')
   await page.waitForSelector('.usage-bar')
   await page.getByRole('button', { name: '按初筛意见批量确定' }).click()
   await page.waitForSelector('p.ok')
@@ -65,7 +68,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   let rows3 = await api('/api/batches')
   const pend = rows3.filter((r) => !r.review)
   for (const r of pend) {
-    await page.goto(`${B}/batches/${r.id}`)
+    await go(page, `/batches/${r.id}`)
     await page.waitForSelector('.review-box')
     await page.locator('.review-box textarea').fill('经核实：热值偏低时 COT 短时波动，操作正常')
     await page.locator('.review-box').getByRole('button', { name: '参考批次' }).click()
@@ -79,7 +82,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
 
   // 4. 对比页：A、5 个批次 → 两种骨架、不同提量
   const five = rows.filter((r) => r.result === 'normal').slice(0, 5).map((r) => r.id)
-  await page.goto(`${B}/compare?block=A&batches=${five.join(',')}`)
+  await go(page, `/compare?block=A&batches=${five.join(',')}`)
   await page.waitForSelector('canvas')
   await sleep(800)
   const body4 = await page.locator('.page').innerText()
@@ -90,7 +93,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   check('离线4 跨批次对比', heads.has('FEED_UP') && heads.has('FUEL_UP') && steps.size > 2 && /骨架/.test(body4), `骨架 ${cmp.skeletons.map((s) => s.skeleton).join(' / ')}；提量幅度 ${[...steps].sort().join(', ')}`)
 
   // 5. 经验库：一键提取 → 推荐 + 另一种 + 风险；确认两条 → 回放验证并发布
-  await page.goto(B + '/experiences')
+  await go(page, '/experiences')
   await page.waitForSelector('.toolbar')
   const v0 = (await api('/api/ontology/versions')).current
   await page.getByRole('button', { name: '一键提取' }).click()
@@ -116,7 +119,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
     `草稿 ${items.length} 条（推荐 ${rec?.id}，另一种 ${alt?.id}，风险 ${risk?.id}：${risk?.attrs.message?.slice(0, 30)}…）；确认 ${rec?.id}（推荐级别 ${lv}）、${risk?.id} → ${msg5}`)
 
   // 6. 本体浏览：循环块 A；原料总管供给 F-001、F-002
-  await page.goto(B + '/ontology')
+  await go(page, '/ontology')
   await page.waitForSelector('.sfc-strip .chip')
   await page.locator('.sfc-strip .chip[data-code="A"]').click()
   await page.waitForSelector('.detail .rel-row')
@@ -127,7 +130,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const hdr = await api(`/api/ontology/object/FeedHeader?version=${v1}`).catch(() => null)
   const sup = hdr ? (hdr.out || []).filter((r) => r.rel === 'supplies').map((r) => r.id) : []
   // 点“原料总管”（本体浏览支持 ?obj= 直接定位）
-  await page.goto(B + '/ontology?obj=FeedHeader')
+  await go(page, '/ontology?obj=FeedHeader')
   await page.waitForSelector('.detail .rel-row')
   await sleep(500)
   hdrText = await page.locator('.detail').innerText()
@@ -137,7 +140,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
 
   // ================================================================ 在线（S2）
   // 1. 选 S2 启动（10×）→ 许可：DCS 面板切运行、开切断阀；导航页勾人工项
-  await page.goto(B + '/online')
+  await go(page, '/online')
   await page.locator('.sc-cards >> text=S2').first().click()
   const furOpts = await page.locator('label', { hasText: '炉号' }).locator('option').allInnerTexts()
   await page.getByRole('button', { name: '开始导航' }).click()
@@ -146,7 +149,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const st = () => api(`/api/online/sessions/${sid}`)
   const dcs = await ctx.newPage()
   dcs.on('pageerror', (e) => errs.push('dcs pageerror: ' + e.message))
-  await dcs.goto(`${B}/dcs/${sid}`)
+  await go(dcs, `/dcs/${sid}`)
   await dcs.waitForSelector('.ctl')
   await dcs.locator('.ctl', { hasText: '全炉模式' }).getByRole('button', { name: '运行' }).click()
   for (const b of await dcs.locator('.ctl', { hasText: '切断阀' }).all()) await b.getByRole('button', { name: '开' }).click()
@@ -267,7 +270,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
     }
     await sleep(300)
   }
-  await page.goto(`${B}/online/${r4.id}`)
+  await go(page, `/online/${r4.id}`)
   await page.waitForSelector('.viol-box', { timeout: 300000 })
   await api(`/api/online/sessions/${r4.id}/control`, { action: 'pause' })
   await sleep(800)
@@ -278,7 +281,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
 
   // 附：导航 F-002（F-001 为受影响对象）
   const r2 = await api('/api/online/sessions', { scenario: 'S1', speed: 10, autopilot: false, furnace: 'F-002' })
-  await page.goto(`${B}/online/${r2.id}`)
+  await go(page, `/online/${r2.id}`)
   await page.waitForSelector('.panel:has-text("工况识别")', { timeout: 30000 })
   const s2 = await api(`/api/online/sessions/${r2.id}`)
   const cr = s2.constraints.find((r) => r.id === 'CROSS-01')
@@ -308,11 +311,11 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   }
   const r9 = await startAuto('S1')
   await api(`/api/online/sessions/${r9}/autopilot`, { on: false })
-  await dcs.goto(`${B}/dcs/${r9}`)
+  await go(dcs, `/dcs/${r9}`)
   await dcs.waitForSelector('.dcs-box.inject option', { state: 'attached' })
   await dcs.locator('.dcs-box.inject select').selectOption('TIC01000A.PV')
   await dcs.locator('.dcs-box.inject').getByRole('button', { name: '坏值' }).click()
-  await page.goto(`${B}/online/${r9}`)
+  await go(page, `/online/${r9}`)
   await page.waitForSelector('.dq-panel button', { timeout: 30000 })
   await shot('on9_bad_data', '.nav-center')
   const s9 = await api(`/api/online/sessions/${r9}`)
@@ -328,7 +331,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
 
   // 附：S5 热值超出规则范围 → 兜底（只给参照案例或提示人工判断）
   const r10 = await startAuto('S5')
-  await page.goto(`${B}/online/${r10}`)
+  await go(page, `/online/${r10}`)
   await page.waitForSelector('.sug-card .cases', { timeout: 30000 })
   await sleep(600)
   await shot('on10_fallback', '.nav-center')
@@ -339,7 +342,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await api(`/api/online/sessions/${r10}/control`, { action: 'stop' })
 
   // 附：快速参数组（概要设计 v0.3 §2.1：投料用时 20～30 min）——从在线首页选参数组启动，自动演示跑完
-  await page.goto(B + '/online')
+  await go(page, '/online')
   await page.locator('.sc-cards >> text=S1').first().click()
   await page.locator('label', { hasText: '参数组' }).locator('select').selectOption('快速')
   const profTxt = await page.locator('.toolbar', { hasText: '参数组' }).innerText()

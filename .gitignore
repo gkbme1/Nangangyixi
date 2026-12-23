@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 data/
+.venv/
+demo/backend/build/
+demo/backend/dist/

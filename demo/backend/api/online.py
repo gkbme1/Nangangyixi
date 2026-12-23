@@ -194,10 +194,7 @@ def control(sid: int, req: Control):
     elif req.action == "speed" and req.speed:
         nav.speed = float(req.speed)
     elif req.action == "stop":
-        with nav.lock:
-            if not nav.finished:
-                nav._finish("stopped")
-            nav.stop_post()
+        nav.stop()
     else:
         raise HTTPException(400, f"未知操作 {req.action}")
     return {"ok": True, "paused": nav.paused, "speed": nav.speed}

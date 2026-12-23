@@ -1,3 +1,4 @@
+import { notify, useCanOperate } from '../lib/conn'
 import { human, roundLabel, stepLabel, stepName, stepNo } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -50,6 +51,7 @@ export function SfcPanel({ snap }: { snap: Snapshot }) {
 
 // --------------------------------------------------------------- permit
 export function PermitPanel({ snap }: { snap: Snapshot }) {
+  const can = useCanOperate()
   const p = snap.permit!
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -71,15 +73,15 @@ export function PermitPanel({ snap }: { snap: Snapshot }) {
           <div className="section-title">人工项</div>
           {p.manual.map((m) => (
             <label key={m.id} className="permit-row">
-              <input type="checkbox" checked={isOn(m)}
-                     onChange={(e) => { setLocal({ ...local, [m.id]: e.target.checked }); online.permit(snap.id, m.id, e.target.checked) }} />
+              <input type="checkbox" checked={isOn(m)} disabled={!can}
+                     onChange={(e) => { setLocal({ ...local, [m.id]: e.target.checked }); online.permit(snap.id, m.id, e.target.checked).catch(notify) }} />
               {m.text}
             </label>
           ))}
         </div>
       </div>
       <div className="toolbar">
-        <button className="btn primary" disabled={!allOk || busy}
+        <button className="btn primary" disabled={!allOk || busy || !can}
                 onClick={async () => {
                   setBusy(true); setErr(null)
                   try { await online.enterMain(snap.id) } catch (e: any) { setErr(String(e.message)) } finally { setBusy(false) }
@@ -232,6 +234,7 @@ function TracePanel({ sessionId, sug }: { sessionId: number; sug: Suggestion }) 
 const SUG_STATUS: Record<string, string> = { shown: '待执行', acked: '已阅', executing: '执行中', done: '已执行', rejected: '未采纳', expired: '已过期' }
 
 export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: string[] }) {
+  const can = useCanOperate()
   const sug = snap.suggestion!
   const [view, setView] = useState<'orig' | 'alt'>('orig')
   const [showTrace, setShowTrace] = useState(false)
@@ -250,7 +253,7 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
           <div className="confirm-box">
             <div><b>{snap.confirm_pending.text}</b></div>
             <div className="muted">外操完成后点“外操确认”（这是确认，不是执行）。未确认时，若喷枪阀开、压力建立且检测到下一段提负荷的主导动作，系统会推断推进并标注“系统推断，未人工确认”。</div>
-            <button className="btn primary" onClick={() => online.confirmField(snap.id)}>外操确认</button>
+            <button className="btn primary" disabled={!can} onClick={() => online.confirmField(snap.id).catch(notify)}>外操确认</button>
           </div>
         )}
       </div>
@@ -310,8 +313,8 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
         <div className="risk-box">! 历史风险提示：{sug.risk_hits.map((r) => <div key={r.id}><b>{r.id}</b> {human(r.message)}</div>)}</div>
       )}
       <div className="toolbar">
-        <button className="btn" disabled={sug.status !== 'shown'} onClick={() => online.ack(snap.id, sug.id)}>已阅</button>
-        <button className="btn" disabled={!active} onClick={() => setRejecting(!rejecting)}>不采纳（原因）</button>
+        <button className="btn" disabled={sug.status !== 'shown' || !can} onClick={() => online.ack(snap.id, sug.id).catch(notify)}>已阅</button>
+        <button className="btn" disabled={!active || !can} onClick={() => setRejecting(!rejecting)}>不采纳（原因）</button>
         <button className="btn" onClick={() => setShowTrace(!showTrace)}>{showTrace ? '收起依据' : '依据'}</button>
         <span className="spacer" />
         <span className="muted">操作在模拟 DCS 面板完成，系统自动识别执行</span>
@@ -323,8 +326,8 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
             {reasons.map((r) => <option key={r}>{r}</option>)}
           </select>
           <input placeholder="补充说明（可选）" value={extra} onChange={(e) => setExtra(e.target.value)} />
-          <button className="btn primary" disabled={!reason}
-                  onClick={async () => { await online.reject(snap.id, sug.id, extra ? `${reason}：${extra}` : reason); setRejecting(false) }}>确定不采纳</button>
+          <button className="btn primary" disabled={!reason || !can}
+                  onClick={async () => { try { await online.reject(snap.id, sug.id, extra ? `${reason}：${extra}` : reason); setRejecting(false) } catch (e) { notify(e) } }}>确定不采纳</button>
         </div>
       )}
       {sug.status === 'rejected' && <div className="muted">未采纳原因：{sug.reject_reason}</div>}
@@ -414,6 +417,7 @@ function NoAdviceCard({ snap, sug }: { snap: Snapshot; sug: Suggestion }) {
 
 /** 数据坏值 / 断数（v0.3 表 3-6）：受影响的判定降级为“需人工确认”，相关建议暂停。 */
 export function DataQualityPanel({ snap }: { snap: Snapshot }) {
+  const can = useCanOperate()
   const q = snap.data_quality
   if (!q || (!q.bad.length && !q.degraded.length)) return null
   const cur = q.degraded.filter((d) => d.current)
@@ -428,7 +432,7 @@ export function DataQualityPanel({ snap }: { snap: Snapshot }) {
             <div key={d.id} className="toolbar">
               <span>{human(d.text)}（{d.tags.join(', ')}）</span>
               {d.manual ? <span className="ok-inline">已人工确认</span>
-                : <button className="btn" onClick={() => online.degradedConfirm(snap.id, d.id)}>人工确认：{human(d.text)}成立</button>}
+                : <button className="btn" disabled={!can} onClick={() => online.degradedConfirm(snap.id, d.id).catch(notify)}>人工确认：{human(d.text)}成立</button>}
             </div>))}
         </div>
       )}
@@ -685,6 +689,7 @@ export function ConditionsPanel({ snap, compact }: { snap: Snapshot; compact?: b
 
 /** 投后核对（v0.3 §3.4）：自动项由信号判断，人工项由内操勾选；完成后才结束会话。 */
 export function PostPanel({ snap }: { snap: Snapshot }) {
+  const can = useCanOperate()
   const p = snap.post
   if (!p) return null
   return (
@@ -700,8 +705,8 @@ export function PostPanel({ snap }: { snap: Snapshot }) {
           <div className="section-title">人工项</div>
           {p.manual.map((m) => (
             <label key={m.id} className="permit-row">
-              <input type="checkbox" checked={m.ok} disabled={!p.active || (!m.ready && !m.ok)}
-                     onChange={(e) => online.postCheck(snap.id, m.id, e.target.checked)} />
+              <input type="checkbox" checked={m.ok} disabled={!can || !p.active || (!m.ready && !m.ok)}
+                     onChange={(e) => online.postCheck(snap.id, m.id, e.target.checked).catch(notify)} />
               {m.text}{!m.ready && <span className="muted">（还需 {fmtSim(m.wait_s ?? 0)}）</span>}
             </label>))}
         </div>

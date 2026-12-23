@@ -302,3 +302,16 @@ table.grid.cases-table td:first-child, table.grid.cases-table td:nth-child(2) { 
 
 /* v0.3 步骤 13：快速参数组 */
 .tag.fast { background: #fff3e0; color: #a65f00; border-color: #f3c27a; }
+
+/* 连接状态、操作权、登录（桌面化） */
+.conn-bar { display: flex; align-items: center; gap: 8px; padding: 5px 20px; font-size: 13px; background: #eef0f3; border-bottom: 1px solid #d9dde3; color: #1f2933; }
+.conn-bar.mine { background: #e3f1ff; }
+.conn-bar.other { background: #fff4d6; }
+.conn-bar.lost { background: #fde2e0; color: #8f1d14; }
+.login { max-width: 360px; margin: 14vh auto 0; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+.login h2 { margin: 0; }
+.login label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.login input { padding: 7px 9px; font-size: 14px; }
+.login progress { width: 100%; }
+fieldset.dcs-body { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.dcs-body:disabled button, fieldset.dcs-body:disabled input, fieldset.dcs-body:disabled select { opacity: .5; cursor: not-allowed; }

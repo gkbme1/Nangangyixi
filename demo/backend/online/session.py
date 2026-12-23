@@ -971,6 +971,13 @@ class NavSession:
             self.summary["post"] = self.post
             self._event("post_end", text="投后核对全部完成", all_ok=True)
 
+    def stop(self) -> None:
+        """人工结束导航（含投后阶段），记录写库。"""
+        with self.lock:
+            if not self.finished:
+                self._finish("stopped")
+            self.stop_post()
+
     def stop_post(self) -> None:
         with self.lock:
             if self.post_active:
