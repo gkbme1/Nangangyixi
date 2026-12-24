@@ -300,7 +300,8 @@ def _row(con, oid):
 
 def save_drafts(con: sqlite3.Connection, items: list[dict]) -> dict:
     """新提取结果替换旧草稿；已确认 / 已发布 / 驳回的同编号条目保留不动。"""
-    con.execute("DELETE FROM onto_object WHERE version=? AND status='draft'", (V.WORKING,))
+    con.execute("DELETE FROM onto_object WHERE version=? AND status='draft' "
+                "AND COALESCE(json_extract(data_json, '$.attrs.origin'), '') != 'round'", (V.WORKING,))      # 单轮提炼的草稿不受影响
     created, kept = [], []
     for it in items:
         if _row(con, it["id"]):

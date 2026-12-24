@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { offline, STRATEGY_TEXT, type Alarm, type LogRow, type Segment, type Trend } from '../api'
 import { ReviewForm, UsageTag } from '../components/Review'
+import { DistillDialog } from '../components/Distill'
 import { BatchTrend, TrendLegend, type Range } from '../components/BatchTrend'
 import { SYMBOL_TEXT } from '../lib/useNav'
 import { fmtTime, RESULT_LABEL, STAGE_COLOR } from '../lib/viz'
@@ -33,6 +34,7 @@ export default function BatchDetailPage() {
   const [alarm, setAlarm] = useState<Alarm | null>(null)
   const [brush, setBrush] = useState<[number, number] | null>(null)
   const [editing, setEditing] = useState(false)
+  const [distilling, setDistilling] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
   const selKey = useRef<string | null>(null)
@@ -192,6 +194,7 @@ export default function BatchDetailPage() {
             {SEG_LABELS.map(([v, t]) => <button key={v} className={`chip small ${sel.label === v ? 'on' : ''}`} onClick={() => label({ segment_id: sel.id }, sel.label, v)}>{t}</button>)}
           </span>}
           <span className="spacer" />
+          {sel.kind === 'round' && <button className="btn primary" title="把这一轮的操作总结成一句话，再转成结构化规则" onClick={() => setDistilling(true)}>提炼成经验</button>}
           <button className="btn" onClick={() => setWhole(!whole)}>{whole ? '定位到选中段' : '看全程'}</button>
           <button className="btn" onClick={() => { setSelId(null); selKey.current = null; setEditing(false); setBrush(null); setAlarm(null) }}>取消选中</button>
           {!editing && <button className="btn" onClick={() => { setEditing(true); setBrush(null) }}>调整边界</button>}
@@ -205,6 +208,7 @@ export default function BatchDetailPage() {
       )}
       {!sel && <div className="sel-bar panel muted">点步序、轮次或趋势图顶部的色带选中一段：曲线中该段加深描边，右侧只看该段前后的日志</div>}
       {msg && <p className="ok">{msg}</p>}
+      {distilling && sel?.kind === 'round' && <DistillDialog key={sel.id} seg={sel} batch={b.id} onClose={() => setDistilling(false)} />}
 
       <div className="detail-main">
         <div className="panel trend-box">

@@ -84,6 +84,9 @@ def init(data_dir: str | Path) -> Path:
         _copy_new(h / "config", "ontology")
     if not (h / "ontology").exists():
         _copy_new(h / "ontology")
+    for f in resource_dir().glob("*.yaml"):          # 升级后新增的配置文件补上，已有的不动
+        if not (h / "config" / f.name).exists():
+            shutil.copyfile(f, h / "config" / f.name)
     return h
 
 

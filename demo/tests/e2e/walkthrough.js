@@ -39,6 +39,11 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const id0 = rows[1].id
   await page.locator(`.g-row[data-batch="${id0}"]`).hover()
   const linked = await page.locator('table.overview tr.hov').getAttribute('data-batch')
+  await page.getByRole('link', { name: '对比', exact: true }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('link', { name: '批次', exact: true }).click()
+  await page.waitForSelector('.g-bar')
+  const kept = await page.locator('.g-panel').count()                  // 切换页面后布局不变
   await page.getByRole('button', { name: '左右', exact: true }).click()
   const tr0 = page.locator(`table.overview tr[data-batch="${id0}"]`)
   await tr0.locator('.tag-btn').click()
@@ -47,7 +52,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await tr0.locator('button.link').click()
   await page.locator('.modal a').first().click()
   await page.waitForSelector('.detail h2, .detail h3')
-  check('离线1b 总览联动与链接', linked === id0 && usable === 4 && page.url().includes('/ontology?obj=SFC'), `悬停 ${id0} → 表格 ${linked}；用途可选 ${usable} 项；策略 → ${decodeURIComponent(page.url().split('obj=')[1] ?? '')}`)
+  check('离线1b 总览联动与链接', linked === id0 && kept === 1 && usable === 4 && page.url().includes('/ontology?obj=SFC'), `悬停 ${id0} → 表格 ${linked}；用途可选 ${usable} 项；策略 → ${decodeURIComponent(page.url().split('obj=')[1] ?? '')}`)
 
   // 2. 正常批次：色带与轮次；点 A 第 2 轮 → 前后 10 min 日志，相关置顶、无关可折叠
   const normal = rows.find((r) => r.result === 'normal')
@@ -106,12 +111,22 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const steps = new Set(cmp.rounds.map((r) => r.feed_step))
   check('离线4 跨批次对比', heads.has('FEED_UP') && heads.has('FUEL_UP') && steps.size > 2 && /骨架/.test(body4), `骨架 ${cmp.skeletons.map((s) => s.skeleton).join(' / ')}；提量幅度 ${[...steps].sort().join(', ')}`)
 
+  // 4b. 单轮提炼：总结 → 规则 → 草稿
+  await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#2')}`)
+  await page.getByRole('button', { name: '提炼成经验' }).click()
+  await page.waitForSelector('.distill-rule table')
+  const sum4 = await page.locator('.distill-text').inputValue()
+  await shot('off4_distill')
+  await page.getByRole('button', { name: '存为经验草稿' }).click()
+  const ok4 = await page.waitForSelector('.modal p.ok').then((e) => e.textContent())
+  check('离线4b 单轮提炼', /提量|加燃料/.test(sum4) && /已存为草稿 EXP-/.test(ok4), sum4)
+
   // 5. 经验库：一键提取 → 推荐 + 另一种 + 风险；确认两条 → 回放验证并发布
   await go(page, '/experiences')
   await page.waitForSelector('.toolbar')
   const v0 = (await api('/api/ontology/versions')).current
   await page.getByRole('button', { name: '一键提取' }).click()
-  await page.waitForSelector('.exp-card', { timeout: 120000 })
+  await page.waitForSelector('p.ok:has-text("提取完成")', { timeout: 120000 })
   const items = (await api("/api/experiences")).items
   const rec = items.find((i) => i.attrs.bind_to === 'A' && i.attrs.level_suggested === '推荐' && /低/.test(i.attrs.hv_level))
     || items.find((i) => i.attrs.bind_to === 'A' && i.attrs.level_suggested === '推荐')

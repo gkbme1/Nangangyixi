@@ -1,10 +1,10 @@
 import { human, roundLabel, stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { exp, type ExpItem, type Report, type Stat } from '../api'
 
 const STATUS: Record<string, string> = { draft: '草稿', confirmed: '已确认', published: '已发布', rejected: '驳回', withdrawn: '已撤回' }
-const PARAM: Record<string, string> = { feed_step: '每轮提量', fuel_ratio: '燃料跟进比例', fuel_delay_s: '燃料跟进延时', fuel_delta: 'QIC 调整量', wait_min: '轮后等待' }
+export const PARAM: Record<string, string> = { feed_step: '每轮提量', fuel_ratio: '燃料跟进比例', fuel_delay_s: '燃料跟进延时', fuel_delta: 'QIC 调整量', wait_min: '轮后等待' }
 const COND: Record<string, string> = { hv_level: '热值', feed_type: '原料', charge_type: '投料类型', other_furnace: '另一台炉' }
 const EFFECT: Record<string, string> = { cot_drop_max: 'COT 最大跌幅 ℃', settle_min: '回稳 min', fg_margin_min: '燃料气压力余量 kPa', rounds: '轮数', batches: '批次数' }
 
@@ -16,7 +16,7 @@ export default function ExperiencesPage() {
   const [levels, setLevels] = useState<string[]>(['推荐', '可选'])
   const [report, setReport] = useState<Report | null>(null)
   const [tab, setTab] = useState('all')
-  const [selId, setSelId] = useState<string | null>(null)
+  const [selId, setSelId] = useState<string | null>(useSearchParams()[0].get('id'))
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
@@ -82,6 +82,7 @@ export default function ExperiencesPage() {
                       <span className={`tag ${i.attrs.level ? 'lv-set' : ''}`} title={i.attrs.level ? '专家确定的推荐级别' : '系统初值，确认时由专家给定'}>
                         {i.attrs.level ?? `${i.attrs.level_suggested}?`}</span>}
                     {i.attrs.hv_level && <span className="muted">热值 {i.attrs.hv_level}</span>}
+                    {i.attrs.origin === 'round' && <span className="tag">单轮提炼</span>}
                     {i.attrs.edited && <span className="muted">已编辑</span>}
                   </div>
                   <div className="exp-text">{human(i.attrs.text ?? i.attrs.message)}</div>
@@ -136,7 +137,7 @@ function Detail({ item, levels, onChanged, setErr }: { item: ExpItem; levels: st
         <span className="muted"> 作用回路类型：{(a.acts_on ?? []).join('、')}</span>
       </div>}
       {!isRisk && <div className="section">
-        <div className="section-title">3 参数（全部参考批次的轮次：中位数 + 常见范围 P25～P75）</div>
+        <div className="section-title">{a.origin === 'round' ? '3 参数（取自单轮，样本 1，没有常见范围）' : '3 参数（全部参考批次的轮次：中位数 + 常见范围 P25～P75）'}</div>
         <table className="grid">
           <thead><tr><th>参数</th><th className="num">中位数</th><th className="num">P25</th><th className="num">P75</th><th>单位</th><th className="num">样本</th></tr></thead>
           <tbody>{Object.entries(params).map(([k, s]) => (
@@ -158,7 +159,7 @@ function Detail({ item, levels, onChanged, setErr }: { item: ExpItem; levels: st
             {e.rounds.map((n) => <Link key={n} className="chip small" to={`/batches/${e.batch}?seg=${a.bind_to}%23${n}`}>第 {n} 轮</Link>)}</div>))}
       </div>
       <div className="section">
-        <div className="section-title">文本（模板生成，可修改）</div>
+        <div className="section-title">{a.origin === 'round' ? '操作总结（可修改）' : '文本（模板生成，可修改）'}</div>
         <textarea rows={4} value={text} disabled={!editable} onChange={(e) => setText(e.target.value)} />
       </div>
       <div className="toolbar">

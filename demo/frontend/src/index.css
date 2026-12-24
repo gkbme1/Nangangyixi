@@ -359,3 +359,9 @@ table.overview a.g-bar, .g-row a.g-bar { color: #fff; text-decoration: none; }
 .modal textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .same { color: #00794d; font-size: 11px; }
 table.overview a .progress small { color: inherit; }
+.modal.wide { width: min(980px, 94vw); }
+.modal p { margin: 0; }
+.modal .distill-text { font-size: 14px; line-height: 1.6; }
+.distill-rule { border: 0; margin: 0; padding: 0; min-width: 0; }
+.distill-rule input { width: 90px; }
+.warn-text { color: #8a4b00; font-weight: 400; }

@@ -56,3 +56,35 @@ review:
 validate:
   max_mean_dev_s: 60                # 边界平均偏差 < 60 s 才允许发布
   workers: 4
+
+# 单轮提炼（批次详情 → 选中一轮 → 提炼成经验）
+distill:
+  level: 可选                       # 单轮证据少，推荐级别初值为“可选”，由专家确认时决定
+  # 文字 → 动作：按出现的先后排成骨架；前面带 negate 里的字则视为不做
+  keywords:
+    FEED_UP: [提量, 提进料, 提高进料, 加进料]
+    FUEL_UP: [跟燃料, 加燃料, 提燃料, 燃料跟进, 提高 QIC, 提高QIC]
+    COT_UP: [升 COT, 升COT, 提 COT, 提COT]
+    DAMPER: [风门]
+    DS_ADJ: [调 DS, 调DS, 降 DS, 降DS, 稀释蒸汽]
+  negate: [不, 无需, 没有, 别]
+  need:                             # 提量的阶段 / 不提量的阶段（升 COT）各需要哪些参数才能保存
+    feed: [feed_step, fuel_ratio]
+    heat: [fuel_delta]
+  bounds:                           # 合理范围，超出不能保存
+    feed_step: [0.1, 10]
+    fuel_ratio: [0.1, 10]
+    fuel_delay_s: [-900, 900]
+    fuel_delta: [0.1, 20]
+    wait_min: [0, 60]
+    feed_limit: [0.1, 10]
+  templates:
+    head: "{hv}{load}："
+    feed_first: "每炉膛提量 {feed_step} t/h，约 {delay} s 后跟燃料，按 {fuel_ratio} %/(t/h) 跟进"
+    fuel_first: "先加燃料，按 {fuel_ratio} %/(t/h) 折算，约 {delay} s 后每炉膛提量 {feed_step} t/h"
+    heat_only: "升 COT，QIC 调整 {fuel_delta} %"
+    damper: "，再微调风门"
+    ds: "，同时调 DS"
+    settle: "；约 {settle_min} 分钟回稳"
+    wait: "，稳定后等待 {wait_min} 分钟再进行下一轮"
+    risk: "{hv}单轮每炉膛提量超过 {feed_limit} t/h 有风险：本次提量 {feed_up} t/h，COT 最大跌幅 {cot_drop_max} ℃，最低 {cot_min} ℃{reason}。"

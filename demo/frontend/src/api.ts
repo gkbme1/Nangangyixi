@@ -125,8 +125,22 @@ export type ExpItem = {
     scope?: Record<string, Record<string, number>>; sources?: string[]
     skeleton?: string[]; params?: Record<string, Stat>; effect?: Record<string, number | null>
     evidence: { batch: string; rounds: number[] }[]; text?: string; trigger?: string; message?: string
-    observed?: Record<string, any>; extracted_from?: string; edited?: boolean; confirmed_by?: string
+    observed?: Record<string, any>; extracted_from?: string; origin?: string; edited?: boolean; confirmed_by?: string
   }
+}
+/** 单轮提炼：事实、总结、结构化规则 */
+export type DistillRule = { kind: 'experience' | 'risk'; hv_level: string | null; load?: [number, number] | null; skeleton?: string[]
+  params?: Record<string, number | null>; feed_limit?: number | null }
+export type DistillFacts = { batch: string; round: string; kind: 'experience' | 'risk'; blocked: string | null; measured: Record<string, number>
+  units: Record<string, string>; feed_up: number; feed_limit: number | null; n_ops: number; n_used: number; n_unlabeled: number
+  peers: { rounds: number; batches: number; params: Record<string, Stat | null> } }
+export type DistillSummary = { facts: DistillFacts; text: string; by: 'ai' | 'template'; warnings: string[]; ai: { enabled: boolean; model?: string; host?: string } }
+export type DistillResult = { rule: DistillRule; by?: 'ai' | 'template'; errors: string[]; warnings: string[]; text?: string | null }
+export const distill = {
+  summary: (sid: number) => send<DistillSummary>('POST', `/api/segments/${sid}/distill/summary`),
+  rule: (sid: number, text: string) => send<DistillResult>('POST', `/api/segments/${sid}/distill/rule`, { text }),
+  check: (sid: number, rule: DistillRule) => send<DistillResult>('POST', `/api/segments/${sid}/distill/check`, { rule }),
+  save: (sid: number, text: string, rule: DistillRule) => send<ExpItem>('POST', `/api/segments/${sid}/distill/save`, { text, rule }),
 }
 export type BlockAdvice = { param: string; candidate: Stat & { mae: number } | null; current: Stat & { mae: number } | null
   sources_candidate: Record<string, number>; sources_current: Record<string, number> }

@@ -5,6 +5,7 @@ import { Modal, ReviewForm, UsageTag } from '../components/Review'
 import { RESULT_LABEL, STAGE_COLOR, textW } from '../lib/viz'
 import { getStages, human, stepLabel, stepNo, stepName, type Stage } from '../lib/steps'
 import { SYMBOL_TEXT } from '../lib/useNav'
+import { useStored } from '../lib/stored'
 
 const COND_TEXT = (c: Record<string, string>) => [c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`].filter(Boolean).join(' · ')
 const onto = (id: string) => `/ontology?obj=${encodeURIComponent(id)}`
@@ -55,20 +56,23 @@ function Axis({ max, onWidth }: { max: number; onWidth: (w: number) => void }) {
 export default function BatchesPage() {
   const [rows, setRows] = useState<BatchRow[]>([])
   const [err, setErr] = useState('')
-  const [fRes, setFRes] = useState('')
-  const [fStrat, setFStrat] = useState('')
-  const [fHv, setFHv] = useState('')
-  const [fUse, setFUse] = useState('')
+  const [fRes, setFRes] = useStored('batches.result', '')
+  const [fStrat, setFStrat] = useStored('batches.strategy', '')
+  const [fHv, setFHv] = useStored('batches.hv', '')
+  const [fUse, setFUse] = useStored('batches.usage', '')
   const [msg, setMsg] = useState('')
-  const [sel, setSel] = useState<string[]>([])
+  const [sel, setSel] = useStored<string[]>('batches.picked', [])
   const [links, setLinks] = useState<OverviewLinks | null>(null)
   const [hov, setHov] = useState<string | null>(null)
   const [tip, setTip] = useState<Tip | null>(null)
   const [width, setWidth] = useState(0)
   const [dlg, setDlg] = useState<{ kind: 'usage' | 'strategy'; id: string } | null>(null)
-  const [wide, setWide] = useState(() => matchMedia(WIDE).matches)
+  // 布局：手动选过就一直用选的（关掉程序也记得），没选过按窗口宽度
+  const [layout, setLayout] = useStored<'' | 'side' | 'stack'>('batches.layout', '', true)
+  const [auto, setAuto] = useState(() => matchMedia(WIDE).matches)
+  const wide = layout ? layout === 'side' : auto
   useEffect(() => {
-    const m = matchMedia(WIDE), f = () => setWide(m.matches)
+    const m = matchMedia(WIDE), f = () => setAuto(m.matches)
     m.addEventListener('change', f)
     return () => m.removeEventListener('change', f)
   }, [])
@@ -116,7 +120,7 @@ export default function BatchesPage() {
         <label>用途 <select value={fUse} onChange={(e) => setFUse(e.target.value)}><option value="">全部</option>
           {[...Object.keys(USAGE_TEXT), 'unreviewed'].map((v) => <option key={v} value={v}>{USAGE_TEXT[v] ?? '未确定'}</option>)}</select></label>
         <span className="spacer" />
-        <span className="seg-btns"><button className={wide ? 'on' : ''} onClick={() => setWide(true)}>左右</button><button className={wide ? '' : 'on'} onClick={() => setWide(false)}>上下</button></span>
+        <span className="seg-btns"><button className={wide ? 'on' : ''} onClick={() => setLayout('side')}>左右</button><button className={wide ? '' : 'on'} onClick={() => setLayout('stack')}>上下</button></span>
         <span className="muted">已选 {sel.length} 个批次</span>
         <button className="btn primary" disabled={sel.length < 1}
           onClick={() => nav(`/compare?batches=${sel.join(',')}`)}>跨批次对比</button>

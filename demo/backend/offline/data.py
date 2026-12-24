@@ -20,19 +20,22 @@ UI_CFG = paths.config_dir() / "ui.yaml"
 OFFLINE_CFG = UI_CFG.parent / "offline.yaml"
 
 
-@lru_cache(maxsize=1)
-def ui_config() -> dict:
-    """页面配置。升级安装保留现场的 ui.yaml，其中没有的新配置项取出厂默认。"""
-    with open(paths.resource_dir() / "ui.yaml", encoding="utf-8") as f:
+def _load(path) -> dict:
+    """升级安装保留现场的配置文件，其中没有的新配置项（顶层）取出厂默认。"""
+    with open(paths.resource_dir() / path.name, encoding="utf-8") as f:
         base = yaml.safe_load(f)
-    with open(UI_CFG, encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         return {**base, **yaml.safe_load(f)}
 
 
 @lru_cache(maxsize=1)
+def ui_config() -> dict:
+    return _load(UI_CFG)
+
+
+@lru_cache(maxsize=1)
 def offline_config() -> dict:
-    with open(OFFLINE_CFG, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    return _load(OFFLINE_CFG)
 
 
 # ------------------------------------------------------------------ segments

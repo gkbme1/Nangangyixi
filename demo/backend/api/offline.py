@@ -491,3 +491,54 @@ def publish_experiences():
         return rep
     finally:
         con.close()
+
+
+# ------------------------------------------------------------- 单轮提炼成经验
+from ..offline import distill as DI          # noqa: E402
+from ..offline import llm as LLM             # noqa: E402
+
+
+class DistillIn(BaseModel):
+    text: str = ""
+    rule: dict = {}
+
+
+def _distill(sid: int, fn):
+    con = _con()
+    try:
+        onto = _onto()
+        return D.jsonable(fn(con, onto, DI.facts(con, onto, sid)))
+    except KeyError:
+        raise HTTPException(404, "没有这一段")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        con.close()
+
+
+@router.post("/segments/{sid}/distill/summary")
+def distill_summary(sid: int):
+    """本轮事实 + 一句操作总结。"""
+    return _distill(sid, lambda con, onto, f: {"facts": {k: v for k, v in f.items() if k != "_round"}, **DI.summarize(f), "ai": LLM.public()})
+
+
+@router.post("/segments/{sid}/distill/rule")
+def distill_rule(sid: int, d: DistillIn):
+    """按（可能修改过的）总结生成结构化规则。"""
+    return _distill(sid, lambda con, onto, f: DI.structure(d.text, f))
+
+
+@router.post("/segments/{sid}/distill/check")
+def distill_check(sid: int, d: DistillIn):
+    """手工改了规则后重新校验。"""
+    def run(con, onto, f):
+        rule = DI.normalize(d.rule, f)
+        errors, warnings = DI.check(rule, f)
+        return {"rule": rule, "errors": errors, "warnings": warnings, "text": DI.render(rule, f) if not errors else None}
+    return _distill(sid, run)
+
+
+@router.post("/segments/{sid}/distill/save")
+def distill_save(sid: int, d: DistillIn):
+    """存为经验草稿；仍需在经验库确认、回放验证后才发布。"""
+    return _distill(sid, lambda con, onto, f: DI.save(con, onto, f, d.text, d.rule, actor("工艺工程师")))

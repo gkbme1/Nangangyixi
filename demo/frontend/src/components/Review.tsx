@@ -49,11 +49,11 @@ export function ReviewForm({ id, review, prescreen: p, onSaved }: {
 }
 
 /** 弹窗：Esc、点空白处或“关闭”退出。 */
-export function Modal({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { ref.current?.showModal() }, [])
   return (
-    <dialog ref={ref} className="modal" onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose() }}>
+    <dialog ref={ref} className={`modal ${wide ? 'wide' : ''}`} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose() }}>
       <div className="modal-body">
         <div className="toolbar small"><b>{title}</b><span className="spacer" /><button className="btn small" onClick={onClose}>关闭</button></div>
         {children}
