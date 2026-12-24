@@ -88,7 +88,8 @@ def prescreen_all(con: sqlite3.Connection) -> dict[str, dict]:
             suggest, reason = "pending", ""
         else:
             suggest, reason = "reference", ""
-        out[b["id"]] = {"suggest": suggest, "reason": reason, "outcome": outcome, "process": process,
+        issue = first_down or (rounds[-1]["code"] if rounds and b["result"] == "trip" else None)
+        out[b["id"]] = {"suggest": suggest, "reason": reason, "issue_round": issue, "outcome": outcome, "process": process,
                         "group": dict(zip(c["group_by"], _group_key(b))), "group_median_min": med}
     return out
 

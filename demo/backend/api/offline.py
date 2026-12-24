@@ -45,6 +45,33 @@ def _arr(s: pd.Series, step: int) -> list:
 
 
 # ------------------------------------------------------------------ overview
+def _strategies(onto, segs: list[dict], ops: list[dict]) -> list[dict]:
+    """各循环块识别出的做法：每轮第一个主导动作（本体 leading）是什么，各有几轮。"""
+    out = []
+    for blk in (s for s in segs if s["kind"] == "loop" and s["instance_of"] in onto.objects):
+        leading = set(onto[blk["instance_of"]].attrs.get("leading", []))
+        n: dict[str, int] = {}
+        for r in (s for s in segs if s["kind"] == "round" and s["parent"] == blk["code"]):
+            first = next((o["symbol"] for o in ops if r["start_ts"] <= o["ts"] <= r["end_ts"] and o["symbol"] in leading), None)
+            if first:
+                n[first] = n.get(first, 0) + 1
+        out.append({"code": blk["code"], "firsts": n})
+    return out
+
+
+@router.get("/display/overview-links")
+def overview_links():
+    """总览页各列链接到的本体对象，全部由当前本体查出。"""
+    onto = _onto()
+    cfg = D.ui_config()["overview_links"]
+    steps = {o.attrs["code"]: o.id for o in onto.by_type("Step", "LoopBlock")}
+    refs = {code: [{"id": k, "type": onto[k].type, "name": onto[k].name, "skeleton": onto[k].attrs.get("skeleton") or []}
+                   for k in onto.inn(oid, "bound_to") if onto[k].type in ("Rule", "Experience")]
+            for code, oid in steps.items()}
+    return {"steps": steps, "refs": refs, "interlocks": {o.name.removesuffix("联锁"): o.id for o in onto.by_type("Interlock")},
+            "hv_level": cfg["hv_level"] if cfg["hv_level"] in onto.objects else None, "minimum": cfg["minimum"]}
+
+
 @router.get("/batches")
 def batches():
     con = _con()
@@ -56,6 +83,10 @@ def batches():
             "GROUP BY o.batch_id").fetchall())
         pre = RV.prescreen_all(con)
         rvs = RV.reviews(con)
+        onto = _onto()
+        ops: dict[str, list] = {}
+        for o in con.execute("SELECT batch_id, ts, symbol FROM op_log WHERE symbol IS NOT NULL ORDER BY ts, id"):
+            ops.setdefault(o["batch_id"], []).append(o)
         for b in con.execute("SELECT * FROM batch ORDER BY start_ts"):
             b = dict(b)
             st = json.loads(b["stats_json"] or "{}")
@@ -65,7 +96,7 @@ def batches():
             out.append({
                 "id": b["id"], "furnace": b["furnace"], "start_ts": b["start_ts"], "result": b["result"],
                 "trip_cause": b["trip_cause"], "hv": b["hv"], "hv_level": b["hv_level"],
-                "strategy": b["strategy_label"], "total_min": rec.get("total_min", st.get("total_min")),
+                "strategy": b["strategy_label"], "strategies": _strategies(onto, segs, ops.get(b["id"], [])), "total_min": rec.get("total_min", st.get("total_min")),
                 "rounds": sum(rec.get("rounds", {}).values()) if rec else None,
                 "cot_min": st.get("cot_min"), "feed_p_margin_min": st.get("feed_p_margin_min"),
                 "annotated": n_ann.get(b["id"], 0), "annotatable": n_logs.get(b["id"], 0),

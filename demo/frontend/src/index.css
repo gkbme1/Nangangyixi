@@ -88,7 +88,7 @@ tr.cur td { background: var(--accent-soft) !important; }
 .res-trip::before { content: '✕ '; color: #c62828; font-weight: 700; }
 .legend-row { display: flex; gap: 16px; align-items: center; }
 .legend-row .swatch, .batch-pick .swatch, td .swatch { margin-right: 4px; vertical-align: -1px; }
-.progress { display: inline-flex; align-items: center; gap: 6px; }
+.progress { display: inline-flex; vertical-align: middle; align-items: center; gap: 6px; }
 .progress::before { content: ''; }
 .progress i { display: inline-block; height: 6px; background: var(--accent); border-radius: 3px; min-width: 1px; max-width: 80px; }
 .seg-strip { display: flex; gap: 6px; overflow-x: auto; align-items: flex-start; }
@@ -326,3 +326,36 @@ table.grid.cases-table td:first-child, table.grid.cases-table td:nth-child(2) { 
 .login progress { width: 100%; }
 fieldset.dcs-body { border: 0; margin: 0; padding: 0; min-width: 0; }
 fieldset.dcs-body:disabled button, fieldset.dcs-body:disabled input, fieldset.dcs-body:disabled select { opacity: .5; cursor: not-allowed; }
+
+/* 批次总览：信息 + 步序色条 */
+.overview-box { overflow-x: auto; }
+table.overview td, table.overview th { padding: 5px 7px; }
+table.overview.wide { table-layout: auto; }
+table.overview.wide td:not(.g-cell), table.overview.wide th:not(.g-cell) { width: 1px; }
+table.overview th { vertical-align: bottom; }
+table.overview .g-cell { min-width: 420px; padding-right: 14px; }
+table.overview tr.picked td, .g-row.picked { background: var(--accent-soft); }
+table.overview tr.hov td, .g-row.hov { background: #cfe2f8; }
+table.overview tr.hov td:first-child, .g-row.hov { box-shadow: inset 3px 0 0 var(--accent); }
+table.overview a, .legend-row a, .g-row > a, .modal a, button.link { color: #1a5fae; text-decoration: none; }
+table.overview a:hover, .legend-row a:hover, .g-row > a:hover, .modal a:hover, button.link:hover { text-decoration: underline; }
+button.link, .tag-btn { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; }
+.tag-btn:hover .usage { border-color: var(--accent); }
+.g-track { position: relative; height: 18px; background: repeating-linear-gradient(90deg, #e3e6eb 0 1px, transparent 1px var(--step)); }
+.g-bar { position: absolute; top: 1px; height: 16px; border-radius: 3px; font-size: 10px; line-height: 16px; text-align: center; white-space: nowrap; overflow: hidden; }
+table.overview a.g-bar, .g-row a.g-bar { color: #fff; text-decoration: none; }
+.g-bar:hover { outline: 1.5px solid #1f2328; }
+.g-axis { position: relative; height: 16px; font-size: 10px; font-weight: 400; color: var(--text-2); }
+.g-axis span { position: absolute; transform: translateX(-50%); }
+.g-axis span:first-child { transform: none; }
+.g-row { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; padding: 3px 14px 3px 8px; font-size: 12px; }
+.g-tip { position: fixed; z-index: 20; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12px; line-height: 1.6; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+.seg-btns button { border: 1px solid var(--line); background: #fff; padding: 3px 10px; font: inherit; cursor: pointer; }
+.seg-btns button:first-child { border-radius: 6px 0 0 6px; } .seg-btns button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+.seg-btns button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.modal { border: 0; border-radius: 10px; padding: 0; width: min(820px, 92vw); box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+.modal::backdrop { background: rgba(20,28,40,.35); }
+.modal-body { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+.modal textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.same { color: #00794d; font-size: 11px; }
+table.overview a .progress small { color: inherit; }

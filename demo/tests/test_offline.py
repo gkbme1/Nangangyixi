@@ -118,3 +118,35 @@ def test_label_suggestions_are_not_stored_and_never_override_manual(client):
     client.post("/api/annotations", json={"op_log_id": up["id"], "label": None})
     row = next(r for r in client.get(url).json()["logs"] if r["id"] == up["id"])
     assert row["label"] is None and row["suggest"] == "direct"
+
+
+def test_overview_strategies_and_ontology_links(client):
+    """总览：每阶段的策略按轮统计，与批次策略一致；链接目标都在当前本体里。"""
+    rows = client.get("/api/batches").json()
+    lead = {"feed_first": "FEED_UP", "fuel_first": "FUEL_UP"}
+    for r in rows:
+        assert sum(sum(s["firsts"].values()) for s in r["strategies"]) == r["rounds"]
+        abc = [s["firsts"] for s in r["strategies"] if s["code"] in "ABC"]
+        other = lead["fuel_first" if r["strategy"] == "feed_first" else "feed_first"]
+        assert sum(f.get(lead[r["strategy"]], 0) for f in abc) >= sum(f.get(other, 0) for f in abc)
+    lk = client.get("/api/display/overview-links").json()
+    ids = [*lk["steps"].values(), *lk["interlocks"].values(), lk["hv_level"], *(x["id"] for v in lk["refs"].values() for x in v)]
+    assert all(client.get(f"/api/ontology/object/{i}").status_code == 200 for i in ids)
+    trip = next(r for r in rows if r["result"] == "trip")
+    assert trip["trip_cause"] in lk["interlocks"] and trip["prescreen"]["issue_round"]
+    trend = client.get(f"/api/batches/{trip['id']}/trend").json()["groups"]           # “最低点”链接能在趋势里找到
+    names = {g["name"] for g in trend} | {s.get("constraint") for g in trend for s in g["series"]}
+    assert all((m.get("group") or m.get("constraint")) in names for m in lk["minimum"].values())
+
+
+def test_old_ui_yaml_gets_new_defaults(tmp_path, monkeypatch):
+    """升级安装保留旧 ui.yaml：缺的配置项取出厂默认，已有的以现场为准。"""
+    from backend.offline import data as D
+    f = tmp_path / "ui.yaml"
+    f.write_text("log_window: {pre_min: 3, post_min: 4}\n", encoding="utf-8")
+    monkeypatch.setattr(D, "UI_CFG", f)
+    D.ui_config.cache_clear()
+    try:
+        assert D.ui_config()["log_window"]["pre_min"] == 3 and "overview_links" in D.ui_config()
+    finally:
+        D.ui_config.cache_clear()

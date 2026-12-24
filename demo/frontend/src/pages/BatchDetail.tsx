@@ -1,8 +1,8 @@
 import { roundLabel, stageOf, stepLabel, stepNo } from '../lib/steps'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { offline, USAGE_TEXT, type Alarm, type LogRow, type Segment, type Trend } from '../api'
-import { UsageTag } from './Batches'
+import { offline, STRATEGY_TEXT, type Alarm, type LogRow, type Segment, type Trend } from '../api'
+import { ReviewForm, UsageTag } from '../components/Review'
 import { BatchTrend, TrendLegend, type Range } from '../components/BatchTrend'
 import { SYMBOL_TEXT } from '../lib/useNav'
 import { fmtTime, RESULT_LABEL, STAGE_COLOR } from '../lib/viz'
@@ -28,6 +28,7 @@ export default function BatchDetailPage() {
   const [pre, setPre] = useState(10)
   const [post, setPost] = useState(10)
   const [onlyRel, setOnlyRel] = useState(false)
+  const [onlyTodo, setOnlyTodo] = useState(false)
   const [cursor, setCursor] = useState<string | null>(null)
   const [alarm, setAlarm] = useState<Alarm | null>(null)
   const [brush, setBrush] = useState<[number, number] | null>(null)
@@ -101,6 +102,32 @@ export default function BatchDetailPage() {
     setSelId(s.id); selKey.current = `${s.kind}:${s.code}`; setBrush(null); setEditing(false); setMsg(''); setWhole(false); setCursor(null); setAlarm(null)
   }
 
+  // 从总览跳转：?todo=1 只看待标注；?min=g:组名 / c:约束编号 定位到该量在投料过程中的最低点
+  useEffect(() => { if (sp.get('todo')) setOnlyTodo(true) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const minUsed = useRef(false)
+  useEffect(() => {
+    const q = sp.get('min')
+    const run = segs.filter((s) => s.code !== 'PREP' && s.end_ts)
+    if (!q || minUsed.current || !trend || !t0 || !run.length) return
+    minUsed.current = true
+    const key = q.slice(2)
+    const g = trend.groups.find((x) => (q[0] === 'g' ? x.name === key : x.series.some((s) => s.constraint === key)))
+    const lines = g?.series.filter((s) => (q[0] === 'g' ? !s.dashed : s.constraint === key)) ?? []
+    const from = Math.min(...run.map((s) => toMin(s.start_ts))), to = Math.max(...run.map((s) => toMin(s.end_ts!)))
+    let best: { m: number; v: number; name: string } | null = null
+    for (const s of lines) s.data.forEach((v, i) => {
+      const m = i * trend.step_s / 60
+      if (v != null && m >= from && m <= to && (!best || v < best.v)) best = { m, v, name: s.name }
+    })
+    const hit = best as { m: number; v: number; name: string } | null
+    if (!g || !hit) return
+    const at = run.filter((s) => toMin(s.start_ts) <= hit.m && toMin(s.end_ts!) >= hit.m)
+      .sort((a, b) => (toMin(a.end_ts!) - toMin(a.start_ts)) - (toMin(b.end_ts!) - toMin(b.start_ts)))[0]
+    if (at) zoomTo(at)
+    setCursor(fmt(new Date(t0.getTime() + hit.m * 60000)))
+    setMsg(`${g.name}最低点：${hit.name} ${hit.v.toFixed(1)}（${g.unit}），${clock(hit.m)}`)
+  }, [trend, info]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const saveBoundary = async () => {
     if (!sel || !brush || !t0) return
     const st = fmt(new Date(t0.getTime() + brush[0] * 60000)), en = fmt(new Date(t0.getTime() + brush[1] * 60000))
@@ -120,7 +147,7 @@ export default function BatchDetailPage() {
   const b = info.batch
   const steps = segs.filter((s) => s.kind !== 'round' && s.code !== 'PREP')
   const rounds = (code: string) => segs.filter((s) => s.kind === 'round' && s.parent === code)
-  const rows = (logs?.logs ?? []).filter((r) => !onlyRel || r.relevant)
+  const rows = (logs?.logs ?? []).filter((r) => (!sel || !onlyRel || r.relevant) && (!onlyTodo || (r.symbol && !r.label)))
 
   return (
     <div className="page">
@@ -129,7 +156,7 @@ export default function BatchDetailPage() {
         <h2>{b.id}</h2>
         <span className={`res res-${b.result}`}>{RESULT_LABEL[b.result] ?? b.result}</span>
         {b.trip_cause && <span className="error">{b.trip_cause}</span>}
-        <span className="muted">{b.start_ts.slice(0, 16)} · 热值 {b.hv_level} {b.hv} · 自动识别策略 {b.strategy_label ?? '—'}
+        <span className="muted">{b.start_ts.slice(0, 16)} · 热值 {b.hv_level} {b.hv} · 自动识别策略 {STRATEGY_TEXT[b.strategy_label] ?? '—'}
           · 本体 {segs[0]?.onto_version}</span>
         <span className="spacer" />
         <button className="btn" title="把本批次的系统建议一次确认下来；人工标过的不会被覆盖。剧本里标明调过头的轮同时标为“调整过量”"
@@ -137,7 +164,7 @@ export default function BatchDetailPage() {
           采纳全部建议</button>
       </div>
 
-      <ReviewPanel b={b} onSaved={(m) => { setMsg(m); reload() }} setErr={setErr} />
+      <ReviewPanel b={b} onSaved={(m) => { setMsg(m); reload() }} />
 
       <div className="seg-strip panel">
         {steps.map((s) => (
@@ -197,6 +224,7 @@ export default function BatchDetailPage() {
                   段后 <input type="number" value={post} min={0} onChange={(e) => setPost(+e.target.value)} /> min</span>
                 <label><input type="checkbox" checked={onlyRel} onChange={(e) => setOnlyRel(e.target.checked)} /> 只看相关</label>
               </> : <span className="muted">整个批次</span>}
+              <label title="只列出已识别、还没有确认标注的操作"><input type="checkbox" checked={onlyTodo} onChange={(e) => setOnlyTodo(e.target.checked)} /> 只看待标注</label>
               <span className="spacer" />
               <span className="muted label-key"><i className="chip small sug">系统建议</i><i className="chip small on">已确认</i></span>
             </div>
@@ -218,7 +246,7 @@ export default function BatchDetailPage() {
                   ))}
                 </tbody>
               </table>
-              {logs && !rows.length && <p className="muted">时间窗内没有日志</p>}
+              {logs && !rows.length && <p className="muted">{onlyTodo ? '没有待标注的日志' : '时间窗内没有日志'}</p>}
             </div>
           </div>
           <div className="panel alarm-list">
@@ -240,47 +268,19 @@ export default function BatchDetailPage() {
 }
 
 /** 批次用途（概要设计 v0.3 §3.2.3）：系统初筛意见 → 专家确定（参考 / 异常 / 排除 / 待确定），记录确定人、时间、理由。 */
-function ReviewPanel({ b, onSaved, setErr }: { b: any; onSaved: (m: string) => void; setErr: (s: string) => void }) {
-  const p = b.prescreen
-  const [reason, setReason] = useState<string>(b.review?.reason ?? '')
+function ReviewPanel({ b, onSaved }: { b: any; onSaved: (m: string) => void }) {
   const [open, setOpen] = useState(!b.review)
-  const save = async (usage: string) => {
-    try {
-      const r = reason || (usage === b.prescreen?.suggest ? b.prescreen?.reason ?? '' : '')
-      await offline.review(b.id, usage, r)
-      setOpen(false)
-      onSaved(`已确定为${USAGE_TEXT[usage]}`)
-    } catch (e) { setErr(String(e)) }
-  }
   const c = b.conditions ?? {}
   return (
     <div className="panel">
       <div className="toolbar small">
-        <b>批次用途</b> <UsageTag r={{ review: b.review, prescreen: p }} />
+        <b>批次用途</b> <UsageTag r={{ review: b.review, prescreen: b.prescreen }} />
         {b.review && <span className="muted">{b.review.reviewer} · {b.review.ts}{b.review.reason && ` · ${b.review.reason}`}</span>}
         <span className="muted">工况：{[c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`, c.hv_level && `热值${c.hv_level}`].filter(Boolean).join(' · ')}</span>
         <span className="spacer" />
         <button className="btn small" onClick={() => setOpen(!open)}>{open ? '收起' : b.review ? '修改用途' : '确定用途'}</button>
       </div>
-      {open && p && <div className="review-box">
-        <div>
-          <div className="section-title">系统初筛意见：{USAGE_TEXT[p.suggest]}{p.reason && `（${p.reason}）`}</div>
-          <div className="muted">结果：{p.outcome.length ? '' : '用时、COT、停车均无明显问题'}</div>
-          {p.outcome.length > 0 && <ul>{p.outcome.map((x: string) => <li key={x}>{x}</li>)}</ul>}
-          <div className="muted">过程：{p.process.length ? '' : '无返工、调整频次与响应正常'}</div>
-          {p.process.length > 0 && <ul>{p.process.map((x: string) => <li key={x}>{x}</li>)}</ul>}
-          <div className="muted">同工况组：{Object.values(p.group).join(' · ')}{p.group_median_min != null && `，正常批次用时中位 ${p.group_median_min.toFixed(0)} min`}</div>
-        </div>
-        <div>
-          <div className="section-title">专家确定</div>
-          <textarea rows={2} placeholder="理由（异常 / 排除必须写明经核实的原因；留空时采用初筛理由）" value={reason} onChange={(e) => setReason(e.target.value)} />
-          <div className="toolbar small">
-            {Object.entries(USAGE_TEXT).map(([k, t]) => (
-              <button key={k} className={`btn ${k === p.suggest ? 'primary' : ''}`} onClick={() => save(k)}>{t}</button>))}
-          </div>
-          <p className="muted">参考批次用于提取经验；异常批次（原因已核实）用于归纳风险经验；排除的批次两者都不用。</p>
-        </div>
-      </div>}
+      {open && <ReviewForm id={b.id} review={b.review} prescreen={b.prescreen} onSaved={(m) => { setOpen(false); onSaved(m) }} />}
     </div>
   )
 }

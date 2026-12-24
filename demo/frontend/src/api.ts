@@ -57,12 +57,18 @@ export type BatchRow = {
   id: string; furnace: string; start_ts: string; result: string; trip_cause: string | null
   hv: number; hv_level: string; strategy: string | null; total_min: number | null; rounds: number | null
   cot_min: number | null; feed_p_margin_min: number | null; annotated: number; annotatable: number
-  segments: SegBrief[]
+  segments: SegBrief[]; strategies: { code: string; firsts: Record<string, number> }[]
   conditions: Record<string, string>; prescreen: Prescreen | null; review: Review | null
 }
 /** 批次用途初筛（系统意见）与专家确定（概要设计 v0.3 §3.2.3） */
-export type Prescreen = { suggest: string; reason: string; outcome: string[]; process: string[]; group: Record<string, string>; group_median_min: number | null }
+export type Prescreen = { suggest: string; reason: string; outcome: string[]; process: string[]; group: Record<string, string>; group_median_min: number | null; issue_round?: string | null }
 export type Review = { batch_id: string; usage: string; reason: string; reviewer: string; ts: string; prescreen?: Prescreen | null }
+/** 总览页各列链接到的本体对象 */
+export type OverviewLinks = {
+  steps: Record<string, string>; refs: Record<string, { id: string; type: string; name: string; skeleton: string[] }[]>
+  interlocks: Record<string, string>; hv_level: string | null; minimum: Record<string, { group?: string; constraint?: string }>
+}
+export const STRATEGY_TEXT: Record<string, string> = { feed_first: '先提量', fuel_first: '先提燃料' }
 export const USAGE_TEXT: Record<string, string> = { reference: '参考批次', abnormal: '异常批次', excluded: '排除', pending: '待确定' }
 export type Segment = {
   id: number; batch_id: string; kind: string; code: string; parent: string | null; start_ts: string
@@ -89,6 +95,7 @@ const send = <T,>(method: string, url: string, body?: unknown) => request<T>(url
 
 export const offline = {
   batches: () => get<BatchRow[]>('/api/batches'),
+  overviewLinks: () => get<OverviewLinks>('/api/display/overview-links'),
   batch: (id: string) => get<{ batch: any; segments: Segment[]; log_window: { pre_min: number; post_min: number } }>(`/api/batches/${id}`),
   trend: (id: string) => get<Trend>(`/api/batches/${id}/trend`),
   logs: (id: string, p: { segment_id?: number; start?: string; end?: string; pre_min?: number; post_min?: number }) => {

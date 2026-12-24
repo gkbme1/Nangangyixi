@@ -7,6 +7,10 @@ trend_groups:
   - {name: 氧含量, unit: "%", series: [{expr: furnace.o2, label: "O2"}]}
   - {name: 约束余量, unit: "% 限值", constraints: [LIMIT-02, LIMIT-03, CROSS-01]}
 log_window: {pre_min: 10, post_min: 10}
+# 批次总览各列的链接：热值 → 本体对象；极值列 → 详情页定位到最低点（趋势组名 / 约束编号）
+overview_links:
+  hv_level: "DER:hv_level"
+  minimum: {cot_min: {group: COT}, feed_p_margin_min: {constraint: LIMIT-02}}
 trend_step_s: 2
 compare:
   series:                       # 跨批次对比叠加的量（两个炉膛取平均）

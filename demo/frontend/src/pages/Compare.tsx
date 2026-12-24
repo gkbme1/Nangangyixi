@@ -1,7 +1,7 @@
 import { roundLabel, stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { offline, type BatchRow, type RoundFeat } from '../api'
+import { STRATEGY_TEXT, offline, type BatchRow, type RoundFeat } from '../api'
 import { EChart } from '../components/EChart'
 import { GRID, RESULT_LABEL, SERIES, TEXT2 } from '../lib/viz'
 
@@ -72,7 +72,7 @@ export default function ComparePage() {
         {all.map((b) => (
           <button key={b.id} className={`chip small ${sel.includes(b.id) ? 'on' : ''}`} onClick={() => toggle(b.id)}>
             {sel.includes(b.id) && <i className="swatch" style={{ background: colorOf(b.id) }} />} {b.id}
-            <span className="muted"> {RESULT_LABEL[b.result]}·{b.strategy ?? '—'}</span>
+            <span className="muted"> {RESULT_LABEL[b.result]}·{STRATEGY_TEXT[b.strategy ?? ''] ?? '—'}</span>
           </button>))}
       </div>
       {err && <p className="error">{err}</p>}

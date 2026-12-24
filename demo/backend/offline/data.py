@@ -22,8 +22,11 @@ OFFLINE_CFG = UI_CFG.parent / "offline.yaml"
 
 @lru_cache(maxsize=1)
 def ui_config() -> dict:
+    """页面配置。升级安装保留现场的 ui.yaml，其中没有的新配置项取出厂默认。"""
+    with open(paths.resource_dir() / "ui.yaml", encoding="utf-8") as f:
+        base = yaml.safe_load(f)
     with open(UI_CFG, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        return {**base, **yaml.safe_load(f)}
 
 
 @lru_cache(maxsize=1)
