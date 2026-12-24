@@ -114,6 +114,13 @@ tr.cur td { background: var(--accent-soft) !important; }
 .log-scroll { flex: 1; overflow: auto; }
 .rel-loops { font-size: 11px; margin-bottom: 4px; max-height: 32px; overflow: auto; }
 .alarm-list { max-height: 28%; overflow: auto; flex: none; }
+table.alarms tbody tr { cursor: pointer; }
+table.alarms tbody tr:hover td { background: #f1f4f8; }
+table.alarms tbody tr.on td { background: #fde2e0; }
+table.alarms tbody tr.on td:first-child { box-shadow: inset 3px 0 0 #c62828; }
+.alarm-range { display: none; position: absolute; top: 62px; bottom: 44px; box-sizing: border-box; background: rgba(198,40,40,.14); border: 1.5px solid #c62828; pointer-events: none; }
+.alarm-range span { position: absolute; bottom: 0; left: 100%; margin-left: 3px; font-size: 10px; background: #c62828; color: #fff; padding: 0 4px; border-radius: 3px; white-space: nowrap; }
+.alarm-range span.left { left: auto; right: 100%; margin: 0 3px 0 0; }
 table.logs td { vertical-align: top; }
 table.logs .chip.small { padding: 1px 4px; margin-right: 2px; font-size: 11px; }
 table.logs tr.in td { background: #fff7e0; }

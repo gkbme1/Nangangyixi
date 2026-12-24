@@ -29,6 +29,7 @@ export default function BatchDetailPage() {
   const [post, setPost] = useState(10)
   const [onlyRel, setOnlyRel] = useState(false)
   const [cursor, setCursor] = useState<string | null>(null)
+  const [alarm, setAlarm] = useState<Alarm | null>(null)
   const [brush, setBrush] = useState<[number, number] | null>(null)
   const [editing, setEditing] = useState(false)
   const [msg, setMsg] = useState('')
@@ -84,12 +85,20 @@ export default function BatchDetailPage() {
     const gap = (tr: HTMLTableRowElement) => Math.abs(toMin(tr.dataset.ts!) - min)
     const best = trs.reduce((a, b) => (gap(b) < gap(a) ? b : a))
     setCursor(best.dataset.ts!)
-    best.scrollIntoView({ block: 'center' })
+    // 只滚日志框：scrollIntoView 会连整页一起滚，鼠标下的行跟着变
+    const box = logBox.current!, r = best.getBoundingClientRect(), bx = box.getBoundingClientRect()
+    box.scrollTop += r.top - bx.top - (box.clientHeight - r.height) / 2
+  }
+  // 点报警 → 曲线标出报警起止时间，日志滚动到最近的一条；再点一次取消
+  const pickAlarm = (a: Alarm) => {
+    if (alarm?.id === a.id) { setAlarm(null); return }
+    setAlarm(a)
+    pickLog(toMin(a.ts_on))
   }
   const inSel = (ts: string) => !!sel?.end_ts && ts >= sel.start_ts && ts <= sel.end_ts
 
   const zoomTo = (s: Segment) => {
-    setSelId(s.id); selKey.current = `${s.kind}:${s.code}`; setBrush(null); setEditing(false); setMsg(''); setWhole(false); setCursor(null)
+    setSelId(s.id); selKey.current = `${s.kind}:${s.code}`; setBrush(null); setEditing(false); setMsg(''); setWhole(false); setCursor(null); setAlarm(null)
   }
 
   const saveBoundary = async () => {
@@ -156,7 +165,7 @@ export default function BatchDetailPage() {
           </span>}
           <span className="spacer" />
           <button className="btn" onClick={() => setWhole(!whole)}>{whole ? '定位到选中段' : '看全程'}</button>
-          <button className="btn" onClick={() => { setSelId(null); selKey.current = null; setEditing(false); setBrush(null) }}>取消选中</button>
+          <button className="btn" onClick={() => { setSelId(null); selKey.current = null; setEditing(false); setBrush(null); setAlarm(null) }}>取消选中</button>
           {!editing && <button className="btn" onClick={() => { setEditing(true); setBrush(null) }}>调整边界</button>}
           {editing && <>
             <span className="muted">在趋势图上拖出新的时间范围</span>
@@ -173,7 +182,7 @@ export default function BatchDetailPage() {
         <div className="panel trend-box">
           {trend ? <>
             <TrendLegend trend={trend} />
-            <BatchTrend trend={trend} segs={segs} sel={sel} toMin={toMin} clock={clock} zoom={zoom} cursor={cursor} editing={editing}
+            <BatchTrend trend={trend} segs={segs} sel={sel} toMin={toMin} clock={clock} zoom={zoom} cursor={cursor} alarm={alarm} editing={editing}
               onSelect={zoomTo} onPick={pickLog} onBrush={setBrush} height={boxH - 34} />
           </> : <p className="muted">加载趋势…</p>}
         </div>
@@ -209,12 +218,14 @@ export default function BatchDetailPage() {
             </div>
           </div>
           <div className="panel alarm-list">
-            <b>报警</b>
+            <b>报警</b>{!!logs?.alarms.length && <span className="muted">　点一条，在曲线上标出起止时间</span>}
             {logs?.alarms.length ? (
-              <table className="grid">
+              <table className="grid alarms">
                 <thead><tr><th>出现</th><th>消失</th><th>位号</th><th>类型</th><th className="num">限值</th><th className="num">值</th></tr></thead>
                 <tbody>{logs.alarms.map((a) => (
-                  <tr key={a.id} onMouseEnter={() => setCursor(a.ts_on)}><td>{fmtTime(a.ts_on)}</td><td>{a.ts_off ? fmtTime(a.ts_off) : '—'}</td>
+                  <tr key={a.id} className={alarm?.id === a.id ? 'on' : ''} aria-selected={alarm?.id === a.id} tabIndex={0}
+                    onMouseEnter={() => setCursor(a.ts_on)} onClick={() => pickAlarm(a)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickAlarm(a) } }}><td>{fmtTime(a.ts_on)}</td><td>{a.ts_off ? fmtTime(a.ts_off) : '—'}</td>
                     <td>{a.tag}</td><td>{a.type}</td><td className="num">{a.limit_value}</td><td className="num">{a.value?.toFixed(2)}</td></tr>))}</tbody>
               </table>) : <span className="muted">　{sel ? '时间窗内' : '本批次'}无报警</span>}
           </div>

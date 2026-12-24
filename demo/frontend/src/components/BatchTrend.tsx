@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type * as echarts from 'echarts'
 import { EChart } from './EChart'
-import type { Segment, Trend } from '../api'
+import type { Alarm, Segment, Trend } from '../api'
 import { getStages, stageOf, stepLabel } from '../lib/steps'
 import { fmtTime, GRID, HEARTH_COLOR, SERIES, STAGE_COLOR, TEXT2, alpha, textW } from '../lib/viz'
 
@@ -14,16 +14,17 @@ type Props = {
   trend: Trend; segs: Segment[]; sel: Segment | null
   /** 时间 → 自趋势起点的分钟数，及其反函数（返回 HH:mm:ss） */
   toMin: (ts: string) => number; clock: (min: number) => string
-  zoom: Range | null; cursor: string | null; editing: boolean
+  zoom: Range | null; cursor: string | null; alarm: Alarm | null; editing: boolean
   onSelect: (s: Segment) => void; onPick: (min: number) => void; onBrush: (r: Range | null) => void
   height: number
 }
 
 /** 批次趋势：顶部步序色带（可点选）+ 各组曲线。底色 = 步序颜色；选中段加深并描边，其余变淡。 */
 export function BatchTrend(p: Props) {
-  const { trend, segs, sel, toMin, clock, zoom, cursor, editing, height } = p
+  const { trend, segs, sel, toMin, clock, zoom, cursor, alarm, editing, height } = p
   const chart = useRef<echarts.ECharts | null>(null)
   const line = useRef<HTMLDivElement>(null)
+  const alarmBox = useRef<HTMLDivElement>(null)
   const live = useRef(p); live.current = p
   const n = trend.groups.length
 
@@ -127,8 +128,33 @@ export function BatchTrend(p: Props) {
     const ok = x >= LEFT - 1 && x <= c.getWidth() - RIGHT + 1
     el.style.display = ok ? 'block' : 'none'
     if (ok) { el.style.left = `${x}px`; (el.firstChild as HTMLElement).textContent = fmtTime(cur!) }
+    // 选中的报警：出现 → 消失的时间范围；未消失的画到右端
+    const box = alarmBox.current, al = live.current.alarm
+    if (!box) return
+    const px = (m: number) => c.convertToPixel({ xAxisIndex: 0 }, m) as unknown as number
+    const r = c.getWidth() - RIGHT
+    const a = al ? px(live.current.toMin(al.ts_on)) : -1, b = al?.ts_off ? px(live.current.toMin(al.ts_off)) : r
+    const show = !!al && b >= LEFT && a <= r
+    box.style.display = show ? 'block' : 'none'
+    if (show) {
+      const x0 = Math.max(LEFT, a)
+      box.style.left = `${x0}px`; box.style.width = `${Math.max(3, Math.min(r, b) - x0)}px`
+      const tag = box.firstChild as HTMLElement
+      tag.textContent = `${al!.tag} ${al!.type}`
+      tag.className = x0 > r - 130 ? 'left' : ''
+    }
   }
   useEffect(place, [cursor])
+  // 选中报警时若已手动缩放到别处，把视野平移过去（宽度不变）
+  useEffect(() => {
+    const c = chart.current
+    const z = c && (c.getOption() as any).dataZoom?.[0]
+    if (c && alarm && z) {
+      const t = toMin(alarm.ts_on), w = z.endValue - z.startValue
+      if (t < z.startValue || t > z.endValue) c.dispatchAction({ type: 'dataZoom', startValue: Math.max(0, t - w / 2), endValue: Math.max(0, t - w / 2) + w })
+    }
+    place()
+  }, [alarm]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const ready = (c: echarts.ECharts) => {
     if (chart.current !== c) {
@@ -157,6 +183,7 @@ export function BatchTrend(p: Props) {
   return (
     <div className="trend-wrap" style={{ height }}>
       <EChart option={option} onReady={ready} />
+      <div ref={alarmBox} className="alarm-range"><span /></div>
       <div ref={line} className="log-cursor"><span /></div>
     </div>
   )
