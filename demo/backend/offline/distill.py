@@ -83,15 +83,15 @@ def facts(con: sqlite3.Connection, onto: Ontology, sid: int) -> dict:
     over = r["label"] == "over"
     abnormal = r["usage"] in ec["usage_for_risk"]
     kind = "risk" if over or abnormal else "experience"
-    why = None
+    why, need = None, False                         # need：只差把批次确定为参考批次
     if r["label"] == "under":
         why = "这一轮标为“调整不足”，不作为经验"
     elif kind == "risk" and not r["feed_up"]:
         why = "这一轮没有提量，提炼不出提量类风险经验"
     elif kind == "risk" and not (r["usage"] in ec["usage_for_experience"] or (abnormal and r["usage_reason"])):
-        why = "请先确定批次用途：风险经验只取自参考批次，或原因已核实的异常批次"
+        why, need = "请先确定批次用途：风险经验只取自参考批次，或原因已核实的异常批次", True
     elif kind == "experience" and r["usage"] not in ec["usage_for_experience"]:
-        why = "请先把批次用途确定为参考批次：经验只从参考批次提取"
+        why, need = "请先把批次用途确定为参考批次：经验只从参考批次提取", True
     elif kind == "experience" and (not core or core[0] not in leading):
         why = "这一轮没有识别到主导动作，请检查操作日志的标注"
     # 其他参考批次里的同类轮，供对照
@@ -107,7 +107,7 @@ def facts(con: sqlite3.Connection, onto: Ontology, sid: int) -> dict:
         why = f"这一轮提量 {r['feed_up']:g} t/h，没有超过正常做法（最多 {limit:g} t/h），看不出是提量引起的问题；请选出问题的那一轮，或先把本轮效果标为“调整过量”"
     load = [rng.get("load_min", 0), rng["load_max"]] if rng.get("load_max") else None
     return {"segment_id": sid, "batch": r["batch"], "round": r["round"], "block": r["block"], "no": r["no"], "kind": kind,
-            "blocked": why, "skeleton": skel, "leading": leading, "feed": abs(r["feed_step"] or 0) > 1e-6,
+            "blocked": why, "need_reference": need, "skeleton": skel, "leading": leading, "feed": abs(r["feed_step"] or 0) > 1e-6,
             "load": load,
             "situation": base_situation(r["hv_level"], load) if kind == "experience" else
             base_situation(r["hv_level"] if r["hv_level"] != "正常" else None, None),

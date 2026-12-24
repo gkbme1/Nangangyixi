@@ -129,6 +129,25 @@ def test_situation_in_distill_edit_trial_and_replay(env):
     assert used()[it["id"]] > 0
 
 
+def test_set_reference_unblocks_save(env):
+    bid = by_strategy(env, "feed_first")
+    sid = seg(env, bid, "A#5")
+    facts = lambda: env.get(f"/api/segments/{sid}/distill/facts").json()
+    review = lambda u, why="": env.post(f"/api/batches/{bid}/review", json={"usage": u, "reason": why})
+    review("excluded", "试验批次")
+    try:
+        s = post(env, sid, "summary").json()
+        assert s["facts"]["need_reference"] and "参考批次" in s["facts"]["blocked"]
+        rule = post(env, sid, "rule", text=s["text"]).json()["rule"]
+        assert post(env, sid, "save", text=s["text"], rule=rule).status_code == 400
+    finally:
+        assert review("reference").status_code == 200
+    assert not facts()["need_reference"] and not facts()["blocked"]
+    assert post(env, sid, "save", text=s["text"], rule=rule).status_code == 200
+    env.post("/api/annotations", json={"segment_id": sid, "label": "under"})
+    assert facts()["blocked"] and not facts()["need_reference"]                 # 与用途无关的限制不给按钮
+
+
 def test_eligibility_and_risk(env):
     ab = next(b for b in env.get("/api/batches").json() if b["result"] == "abnormal")
     sid = seg(env, ab["id"], ab["prescreen"]["issue_round"])

@@ -121,6 +121,23 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const ok4 = await page.waitForSelector('.modal p.ok').then((e) => e.textContent())
   check('离线4b 单轮提炼', /提量|加燃料/.test(sum4) && /已存为草稿 EXP-/.test(ok4), sum4)
 
+  // 4b1. 批次未定用途：弹窗里直接确定为参考批次，已改的总结保留
+  await api(`/api/batches/${normal.id}/review`, { usage: 'pending', reason: '' })
+  await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#3')}`)
+  await page.getByRole('button', { name: '提炼成经验' }).click()
+  await page.waitForSelector('.distill-rule table')
+  const off = await page.getByRole('button', { name: '存为经验草稿' }).isDisabled()
+  await page.locator('.distill-text').fill((await page.locator('.distill-text').inputValue()) + '注意风门。')
+  await page.getByRole('button', { name: '按总结重新生成规则' }).click()
+  await page.waitForFunction(() => !document.querySelector('.distill-rule').disabled)
+  await shot('off4_usage')
+  await page.locator('.distill-usage').getByRole('button', { name: '确定为参考批次' }).click()
+  await page.waitForFunction(() => [...document.querySelectorAll('.modal button')].some((x) => x.textContent === '存为经验草稿' && !x.disabled))
+  const kept4 = (await page.locator('.distill-text').inputValue()).endsWith('注意风门。')
+  const use4 = (await api('/api/batches')).find((r) => r.id === normal.id).review.usage
+  await shot('off4_usage_done')
+  check('离线4b 弹窗确定参考批次', off && kept4 && use4 === 'reference', `确定前不能保存 ${off}；总结保留 ${kept4}；用途 ${use4}`)
+
   // 4b2. 当前情况条件组：加条件 → 自动试算 → 改写总结
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#4')}`)
   await page.getByRole('button', { name: '提炼成经验' }).click()
@@ -136,7 +153,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('off4_situation')
   await page.getByRole('button', { name: '按规则改写总结' }).click()
   await page.waitForFunction(() => document.querySelector('.distill-text').value.includes('低低联锁值+20'))
-  check('离线4b 当前情况条件组', /参考轮 \d+\/\d+ 符合/.test(tri), tri.split('\n')[1])
+  check('离线4b 当前情况条件组', /参考轮 \d+\/\d+ 符合/.test(tri), tri.match(/本阶段.*/)?.[0])
 
   // 4c. 界面配置 AI：测试连接 → 保存即生效（不重启）→ 关闭后回到内置规则
   const stub = require('http').createServer((q, r) => { let b = ''; q.on('data', (x) => (b += x)); q.on('end', () => {

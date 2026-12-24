@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { distill, type DistillResult, type DistillRule, type DistillSummary, type ExpItem, type Segment } from '../api'
+import { distill, offline, USAGE_TEXT, type Prescreen, type Review, type DistillResult, type DistillRule, type DistillSummary, type ExpItem, type Segment } from '../api'
 import { roundLabel } from '../lib/steps'
 import { SYMBOL_TEXT } from '../lib/useNav'
 import { PARAM } from '../pages/Experiences'
@@ -12,7 +12,9 @@ import { SituationEditor } from './Situation'
 const num = (v: number | null | undefined) => (v == null ? '—' : String(+v.toFixed(2)))
 
 /** 单轮提炼：总结（可改）→ 结构化规则（可改）→ 经验草稿。总结与规则不一致时不能保存。 */
-export function DistillDialog({ seg, batch, onClose }: { seg: Segment; batch: string; onClose: () => void }) {
+export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClose }: {
+  seg: Segment; batch: string; review: Review | null; prescreen: Prescreen | null; onReviewed: (msg: string) => void; onClose: () => void
+}) {
   const [sum, setSum] = useState<DistillSummary | null>(null)
   const [text, setText] = useState('')
   const [edited, setEdited] = useState(false)
@@ -44,6 +46,16 @@ export function DistillDialog({ seg, batch, onClose }: { seg: Segment; batch: st
     setRes(r)
     if (r.text) { setText(r.text); setEdited(true); setStale('') }
   })
+  // 确定用途只解除保存限制：已经改过的总结和规则都保留，只刷新事实、对照数据与校验结果
+  const [reason, setReason] = useState('')
+  const [refNo, setRefNo] = useState(0)
+  const setReference = () => run('正在确定批次用途…', async () => {
+    await offline.review(batch, 'reference', reason.trim())
+    onReviewed(`${batch} 已确定为${USAGE_TEXT.reference}`)
+    const facts = await distill.facts(seg.id)
+    setSum((s) => s && { ...s, facts }); setRefNo((n) => n + 1)
+    if (rule) { const r = await distill.check(seg.id, rule); setRes((x) => x && { ...x, errors: r.errors, warnings: r.warnings }) }
+  })
   const f = sum?.facts
   const risk = f?.kind === 'risk'
   const val = (v: string) => (v === '' ? null : +v)
@@ -55,6 +67,18 @@ export function DistillDialog({ seg, batch, onClose }: { seg: Segment; batch: st
         {risk ? <span className="tag">风险经验</span> : <span className="tag">操作经验</span>}　本轮 {f.n_ops} 条操作，采用 {f.n_used} 条（标为“不相关 / 不确定”的不采用）
         {f.n_unlabeled > 0 && <b className="warn-text">；其中 {f.n_unlabeled} 条还没有确认标注，建议先在右侧日志里确认</b>}</p>}
       {f?.blocked && <p className="error">现在只能预览，不能保存：{f.blocked}</p>}
+      {f?.need_reference && <div className="distill-usage">
+        {review && review.usage !== 'pending' && <p>这个批次目前已确定为<b>{USAGE_TEXT[review.usage]}</b>{review.reason && `（${review.reason}）`}，点下面的按钮会改掉它。</p>}
+        {prescreen && <p className={prescreen.suggest === 'reference' ? '' : 'warn-text'}>
+          {prescreen.suggest === 'reference' ? '系统初筛：参考批次。用时、COT、停车和操作过程均无明显问题。'
+            : `△ 系统初筛：${USAGE_TEXT[prescreen.suggest]}。${[prescreen.reason, ...prescreen.outcome, ...prescreen.process].filter(Boolean).join('；')}`}</p>}
+        <div className="toolbar small">
+          <input aria-label="确定理由" placeholder="理由（选填）" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <button className={`btn ${prescreen?.suggest === 'reference' ? 'primary' : ''}`} disabled={!!busy} onClick={setReference}>确定为参考批次</button>
+          <span className="muted">整个批次都会作为参考，用于提取经验；如属异常或要排除，请关闭弹窗后在“批次用途”里确定</span>
+        </div>
+      </div>}
+      {refNo > 0 && !saved && <p className="ok">✓ {batch} 已确定为参考批次{!f?.blocked && '，可以保存了'}</p>}
 
       <div className="section-title">1 操作总结 {sum && <span className="muted">来源：{by(sum.by)}{edited && '，已修改'}</span>}</div>
       <textarea className="distill-text" rows={3} value={text} disabled={!sum || !!saved} onChange={(e) => { setText(e.target.value); setEdited(true); setStale('text') }} />
@@ -71,7 +95,7 @@ export function DistillDialog({ seg, batch, onClose }: { seg: Segment; batch: st
         <div className="section-title">2 结构化规则 <span className="muted">来源：{by(res?.by)}</span></div>
         <fieldset className="distill-rule" disabled={!!busy || !!saved || stale === 'text'}>
           <b className="distill-sub">什么情况下适用</b>
-          <SituationEditor value={rule.situation} onChange={(s) => change({ situation: s })} block={seg.parent!} seg={seg.id} risk={risk}
+          <SituationEditor key={refNo} value={rule.situation} onChange={(s) => change({ situation: s })} block={seg.parent!} seg={seg.id} risk={risk}
             plus={risk && rule.feed_limit != null ? { q: 'p_feed_step', op: 'gt', value: rule.feed_limit } : undefined} />
           <div className="toolbar small">
             {!risk && <span><b>怎么做</b>　动作 {(rule.skeleton ?? []).map((s) => SYMBOL_TEXT[s] ?? s).join(' → ') || '—'}</span>}

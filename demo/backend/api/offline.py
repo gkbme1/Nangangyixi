@@ -532,6 +532,12 @@ def distill_summary(sid: int):
     return _distill(sid, lambda con, onto, f: {"facts": {k: v for k, v in f.items() if k != "_round"}, **DI.summarize(f), "ai": LLM.public()})
 
 
+@router.get("/segments/{sid}/distill/facts")
+def distill_facts(sid: int):
+    """只取本轮事实（确定批次用途后刷新用），不重新总结，不调用大模型。"""
+    return _distill(sid, lambda con, onto, f: {k: v for k, v in f.items() if k != "_round"})
+
+
 @router.post("/segments/{sid}/distill/rule")
 def distill_rule(sid: int, d: DistillIn):
     """按（可能修改过的）总结生成结构化规则。"""
