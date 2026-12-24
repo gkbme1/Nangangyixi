@@ -1,6 +1,8 @@
 import { human, roundLabel, stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { SituationEditor } from '../components/Situation'
+import { SYMBOL_TEXT } from '../lib/useNav'
 import { exp, type ExpItem, type Report, type Stat } from '../api'
 
 const STATUS: Record<string, string> = { draft: '草稿', confirmed: '已确认', published: '已发布', rejected: '驳回', withdrawn: '已撤回' }
@@ -86,11 +88,12 @@ export default function ExperiencesPage() {
                     {i.attrs.edited && <span className="muted">已编辑</span>}
                   </div>
                   <div className="exp-text">{human(i.attrs.text ?? i.attrs.message)}</div>
+                  <div className="exp-sit"><b>{i.type === 'RiskPattern' ? '触发' : '适用'}</b> {i.situation_text}</div>
                 </div>))}
             </div>))}
         </div>
         <div className="panel exp-detail">
-          {sel ? <Detail key={sel.id + sel.status + (sel.attrs.level ?? '')} item={sel} levels={levels} onChanged={load} setErr={setErr} /> : <p className="muted">选择左侧一条经验查看详情</p>}
+          {sel ? <Detail key={sel.id + sel.status + (sel.attrs.level ?? '') + (sel.situation_text ?? '')} item={sel} levels={levels} onChanged={load} setErr={setErr} /> : <p className="muted">选择左侧一条经验查看详情</p>}
         </div>
       </div>
       {report && <ReportView r={report} />}
@@ -104,14 +107,17 @@ function Detail({ item, levels, onChanged, setErr }: { item: ExpItem; levels: st
   const [level, setLevel] = useState(a.level ?? a.level_suggested ?? levels[0])
   const [text, setText] = useState(text0)
   const [cond, setCond] = useState(a.conditions ?? a.trigger ?? '')
+  const [sit, setSit] = useState(item.situation ?? null)
+  const raw = !item.situation && !!cond                      // 手写表达式，条件组表示不了
   const [params, setParams] = useState<Record<string, Stat>>(a.params ?? {})
   const editable = item.status === 'draft' || item.status === 'confirmed'
   const isRisk = item.type === 'RiskPattern'
-  const dirty = text !== text0 || cond !== (a.conditions ?? a.trigger ?? '') || JSON.stringify(params) !== JSON.stringify(a.params ?? {})
+  const sitDirty = JSON.stringify(sit) !== JSON.stringify(item.situation ?? null)
+  const dirty = text !== text0 || sitDirty || cond !== (a.conditions ?? a.trigger ?? '') || JSON.stringify(params) !== JSON.stringify(a.params ?? {})
 
   const save = async () => {
     try {
-      await exp.edit(item.id, isRisk ? { message: text, trigger: cond } : { text, conditions: cond, params })
+      await exp.edit(item.id, { ...(isRisk ? { message: text } : { text, params }), ...(raw ? { [isRisk ? 'trigger' : 'conditions']: cond } : sitDirty ? { situation: sit } : {}) })
       onChanged()
     } catch (e) { setErr(String(e)) }
   }
@@ -125,15 +131,17 @@ function Detail({ item, levels, onChanged, setErr }: { item: ExpItem; levels: st
         <span className="muted">{human(item.name)} · 提取自本体 {a.extracted_from}{a.confirmed_by && ` · 确认人 ${a.confirmed_by}`}</span>
       </div>
       <div className="section">
-        <div className="section-title">{isRisk ? '1 触发条件（代入建议幅度 proposed.*）' : '1 适用条件'}</div>
-        <input className="code-input" value={cond} disabled={!editable} onChange={(e) => setCond(e.target.value)} />
+        <div className="section-title">{isRisk ? '1 什么情况下提示风险' : '1 什么情况下适用'}</div>
+        {raw ? <><p className="muted">手写的条件表达式：</p>
+          <input className="code-input" value={cond} disabled={!editable} onChange={(e) => setCond(e.target.value)} /></> :
+          <SituationEditor value={sit} onChange={setSit} disabled={!editable} block={a.bind_to} risk={isRisk} links />}
         {a.pooled && <p className="muted">该工况层样本不足，参数按更大范围统计。</p>}
         {a.scope && <p className="muted">证据覆盖的工况：{Object.entries(a.scope).map(([k, v]) =>
           `${COND[k] ?? k} ${Object.entries(v).map(([x, n]) => `${x}×${n}`).join('/')}`).join('；')}（在线按此计算匹配程度）</p>}
       </div>
       {!isRisk && <div className="section">
         <div className="section-title">2 做法骨架</div>
-        {(a.skeleton ?? []).map((s, i) => <span key={i}>{i > 0 && <span className="arrow"> → </span>}<span className="tag">{s}</span></span>)}
+        {(a.skeleton ?? []).map((s, i) => <span key={i}>{i > 0 && <span className="arrow"> → </span>}<span className="tag">{SYMBOL_TEXT[s] ?? s}</span></span>)}
         <span className="muted"> 作用回路类型：{(a.acts_on ?? []).join('、')}</span>
       </div>}
       {!isRisk && <div className="section">

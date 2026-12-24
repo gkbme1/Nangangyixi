@@ -120,6 +120,8 @@ export const offline = {
 export type Stat = { median: number; p25: number; p75: number; n?: number; unit?: string }
 export type ExpItem = {
   id: string; type: 'Experience' | 'RiskPattern'; name: string; status: string
+  /** 当前情况的条件组；手写表达式还原不了时为 null */
+  situation?: Situation | null; situation_text?: string
   attrs: {
     bind_to: string; level?: string | null; level_suggested?: string; acts_on?: string[]; conditions?: string; hv_level?: string; pooled?: boolean
     scope?: Record<string, Record<string, number>>; sources?: string[]
@@ -128,8 +130,24 @@ export type ExpItem = {
     observed?: Record<string, any>; extracted_from?: string; origin?: string; edited?: boolean; confirmed_by?: string
   }
 }
+/** 当前情况：条件组（与 / 或，可嵌套）。只在页面与接口间使用，保存时转成本体表达式 */
+export type SitLeaf = { q: string; op: 'gt' | 'ge' | 'lt' | 'le' | 'between' | 'eq' | 'ne'
+  value: number | string | null | (number | null)[] | { limit: string; offset: number }; scope?: 'both' | 'any'; hold_s?: number }
+export type SitGroup = { join: 'and' | 'or'; items: (SitGroup | SitLeaf)[] }
+export type Situation = SitGroup
+export type SitQuantity = { id: string; group: string; label: string; unit: string | null; per: string | null; values: string[] | null
+  risk: boolean; hold: boolean; limits: Record<string, number> }
+export type SitValues = Record<string, { values: (number | string | null)[] | null; ref: [number, number] | null }>
+export type SitHit = { batch: string; no: number; hit: boolean }
+export type SitTrial = { text: string; reference: SitHit[]; problem: SitHit[]
+  self: { hit: boolean; leaves: { ok: boolean; values: (number | string | null)[] }[] } | null }
+export const situation = {
+  catalog: () => get<{ quantities: SitQuantity[]; max_hold_s: number; max_depth: number }>('/api/situation/catalog'),
+  values: (block: string, seg?: number) => get<SitValues>(`/api/situation/values?block=${block}${seg ? `&segment_id=${seg}` : ''}`),
+  trial: (b: { block: string; situation?: Situation | null; expr?: string; segment_id?: number; risk?: boolean }) => send<SitTrial>('POST', '/api/situation/trial', b),
+}
 /** 单轮提炼：事实、总结、结构化规则 */
-export type DistillRule = { kind: 'experience' | 'risk'; hv_level: string | null; load?: [number, number] | null; skeleton?: string[]
+export type DistillRule = { kind: 'experience' | 'risk'; situation: Situation | null; skeleton?: string[]
   params?: Record<string, number | null>; feed_limit?: number | null }
 export type DistillFacts = { batch: string; round: string; kind: 'experience' | 'risk'; blocked: string | null; measured: Record<string, number>
   units: Record<string, string>; feed_up: number; feed_limit: number | null; n_ops: number; n_used: number; n_unlabeled: number

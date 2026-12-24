@@ -39,6 +39,7 @@ from ..store import db as store
 from ..store import timeseries
 from . import data as D
 from . import experience as X
+from . import situation as SI
 from .recognize import compare, recognize_batch, recognize_in_worker, save
 
 
@@ -102,7 +103,7 @@ def _changed_vs_stored(con, r) -> int:
 def _ctx(cfg: dict, r: dict) -> dict:
     """历史轮的匹配上下文：热值等级、负荷 + 工况标签。"""
     return {**{k: r.get(k) for k in cfg.get("scope_keys", []) if r.get(k) is not None},
-            "hv_level": r["hv_level"], "hv_value": r.get("hv"), "load_pct": r["load_start"] or 0.0}
+            "round_index": r["no"], "hv_level": r["hv_level"], "hv_value": r.get("hv"), "load_pct": r["load_start"] or 0.0}
 
 
 def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:
@@ -112,6 +113,7 @@ def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:
     skip = set(cfg["exclude_round_labels"])
     use = set(cfg["usage_for_experience"])
     ec, ep = Engine(cand), (Engine(cur) if cur else None)
+    pc, pp = SI.Primer(ec), (SI.Primer(ep) if ep else None)        # 条件用到信号时，取该轮开始前的历史数据
     out: dict[str, dict] = {}
     for blk in sorted({r["block"] for r in rounds}):
         rows = {"candidate": [], "current": [], "sources_c": {}, "sources_p": {}}
@@ -123,6 +125,7 @@ def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:
             for name, onto, eng, src in (("candidate", cand, ec, "sources_c"), ("current", cur, ep, "sources_p")):
                 if onto is None:
                     continue
+                (pc if eng is ec else pp).at(r)
                 ch = advice.select(onto, blk, ctx, eng)
                 if ch is None:
                     continue
@@ -142,6 +145,7 @@ def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:
     hits = []
     for r, info in X._bad_rounds(con, rounds, skip):
         ctx = _ctx(cfg, r)
+        pc.at(r)
         h = advice.risk_hits(cand, r["block"], ctx, {"feed_step": r["feed_up"]}, ec)
         hits.append({"batch": r["batch"], "round": r["round"], "kind": info["kind"], "feed_up": r["feed_up"],
                      "hit": [x.id for x in h]})

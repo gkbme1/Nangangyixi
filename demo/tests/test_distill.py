@@ -58,7 +58,7 @@ def test_edited_summary_changes_rule_and_bad_values_are_refused(env):
     sid = seg(env, by_strategy(env, "feed_first"), "A#2")
     t = "热值正常、负荷 10～60% 时：先加燃料，按 2.5 %/(t/h) 折算，约 90 秒后每炉膛提量 1.5 t/h，不调风门；稳定后等待 4 分钟再进行下一轮。"
     r = post(env, sid, "rule", text=t).json()
-    assert r["rule"]["skeleton"] == ["FUEL_UP", "FEED_UP"] and r["rule"]["load"] == [10, 60]
+    assert r["rule"]["skeleton"] == ["FUEL_UP", "FEED_UP"] and r["rule"]["situation"]["items"][1]["value"] == [10, 60]
     assert r["rule"]["params"] == {"feed_step": 1.5, "fuel_ratio": 2.5, "fuel_delay_s": -90, "wait_min": 4}
     assert any("动作顺序" in w for w in r["warnings"])
     miss = post(env, sid, "rule", text="热值正常时每炉膛提量 2 t/h。").json()
@@ -86,6 +86,47 @@ def test_draft_survives_extract_then_confirms_and_publishes(env):
     rep = env.post("/api/experiences/publish").json()
     assert rep["published"] and it["id"] in rep["to_publish"]
     assert env.get(f"/api/ontology/object/{it['id']}").status_code == 200
+
+
+def test_situation_in_distill_edit_trial_and_replay(env):
+    """情况条件组：总结往返、试算、存草稿、经验库修改、回放验证用真实信号判定。"""
+    sid = seg(env, by_strategy(env, "feed_first"), "A#3")
+    text = post(env, sid, "summary").json()["text"]
+    rule = post(env, sid, "rule", text=text).json()["rule"]
+    cot = {"q": "cot", "op": "ge", "value": {"limit": "规程下限", "offset": 5}, "scope": "both", "hold_s": 60}
+    rule["situation"]["items"].append(cot)
+    r = post(env, sid, "check", rule=rule).json()
+    assert "两炉膛 COT 不低于 规程下限+5 ℃ 持续 1 分钟" in r["text"] and not r["errors"]
+    assert post(env, sid, "rule", text=r["text"]).json()["rule"]["situation"] == r["rule"]["situation"]
+    odd = post(env, sid, "rule", text=r["text"].replace("热值正常", "热值正常、风很大")).json()
+    assert any("风很大" in w for w in odd["warnings"]) and odd["rule"]["situation"] == r["rule"]["situation"]
+    rule["situation"]["items"][-1]["value"] = None
+    assert "还没有填完" in post(env, sid, "save", text=text, rule=rule).json()["detail"]
+
+    t = lambda sit, **kw: env.post("/api/situation/trial", json={"block": "A", "situation": sit, "segment_id": sid} | kw).json()
+    ok, no = t(r["rule"]["situation"]), t({"join": "and", "items": [{**cot, "value": 900}]})
+    assert ok["self"]["hit"] and len(ok["self"]["leaves"]) == 3 and 0 < sum(x["hit"] for x in ok["reference"]) <= len(ok["reference"])
+    assert not no["self"]["hit"] and not any(x["hit"] for x in no["reference"] + no["problem"])
+    risk = t({"join": "and", "items": [{"q": "p_feed_step", "op": "gt", "value": 3.05}]}, risk=True)
+    assert all(x["hit"] for x in risk["problem"]) and risk["problem"] and not any(x["hit"] for x in risk["reference"])
+    v = env.get("/api/situation/values", params={"block": "A", "segment_id": sid}).json()
+    assert len(v["cot"]["values"]) == 2 and v["cot"]["ref"][0] < v["cot"]["ref"][1]
+
+    it = post(env, sid, "save", text=r["text"], rule=r["rule"]).json()
+    edit = lambda **kw: env.put(f"/api/experiences/{it['id']}", json=kw)
+    never = {"join": "and", "items": [*r["rule"]["situation"]["items"][:2], {**cot, "value": 900}]}
+    d = edit(situation=never).json()["attrs"]
+    assert "h.cot_avg >= 900" in d["conditions"] and "不低于 900 ℃" in d["text"] and "规程下限" not in d["text"]       # 总结开头一起改
+    assert edit(conditions="no_such == 1").status_code == 400 and edit(conditions="hv_level ==").status_code == 400
+    assert edit(situation={"join": "and", "items": [{"q": "p_feed_step", "op": "gt", "value": 1}]}).status_code == 400
+    env.post(f"/api/experiences/{it['id']}/status", json={"status": "confirmed"})
+    used = lambda: env.post("/api/experiences/validate").json()["advice"]["blocks"]["A"]["sources_candidate"]
+    for e in env.get("/api/experiences").json()["items"]:                    # 只留这一条，看它在回放里用没用上
+        if e["type"] == "Experience" and e["id"] != it["id"]:
+            env.post(f"/api/experiences/{e['id']}/status", json={"status": "rejected"})
+    assert it["id"] not in used()
+    edit(situation=r["rule"]["situation"])
+    assert used()[it["id"]] > 0
 
 
 def test_eligibility_and_risk(env):
@@ -133,7 +174,10 @@ def test_llm_used_checked_and_falls_back(env, tmp_path, monkeypatch):
     sid = seg(env, by_strategy(env, "feed_first"), "A#3")
     try:
         _LLM.replies = ["<think>…</think>每炉膛提量 77.7 t/h。",
-                        '```json\n{"hv_level":"正常","load":[0,70],"skeleton":["FEED_UP","FUEL_UP","EVIL"],"params":{"feed_step":3,"fuel_ratio":"2.7","x":1}}\n```', 401, "不是 JSON"]
+                        '```json\n{"hv_level":"正常","load":[0,70],"skeleton":["FEED_UP","FUEL_UP","EVIL"],"params":{"feed_step":3,"fuel_ratio":"2.7","x":1}}\n```', 401, "不是 JSON",
+                        json.dumps({"situation": {"join": "and", "items": [{"q": "hv_level", "op": "eq", "value": "正常"},
+                                    {"q": "cot", "op": "ge", "value": {"limit": "规程下限", "offset": 5}, "hold_s": 60}, {"q": "made_up", "op": "gt", "value": 1}]},
+                                    "skeleton": ["FEED_UP"], "params": {"feed_step": 2}}, ensure_ascii=False)]
         s = post(env, sid, "summary").json()
         assert s["by"] == "ai" and s["text"] == "每炉膛提量 77.7 t/h。" and "77.7" in s["warnings"][0]
         path, auth, body = _LLM.seen[0]
@@ -143,6 +187,9 @@ def test_llm_used_checked_and_falls_back(env, tmp_path, monkeypatch):
         s = post(env, sid, "summary").json()
         assert s["by"] == "template" and "401" in s["warnings"][0] and "k-test" not in json.dumps(s)
         assert post(env, sid, "rule", text=s["text"]).json()["by"] == "template"
+        r = post(env, sid, "rule", text="热值正常且 COT 高时，每炉膛提量 2 t/h").json()          # AI 直接给条件组，不认识的判定量去掉并提示
+        assert r["by"] == "ai" and [x["q"] for x in r["rule"]["situation"]["items"]] == ["hv_level", "cot"]
+        assert any("不认识的判定量" in w for w in r["warnings"]) and "cot：COT" in json.dumps(_LLM.seen[-1][2], ensure_ascii=False)
     finally:
         srv.shutdown()
 

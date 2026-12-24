@@ -121,7 +121,7 @@ class Builder:
     def build(self, code: str, values: dict, cur_rows: list[dict], round_no: int,
               low_confidence: list[str] | None = None) -> dict:
         ob = self.o[f"SFC:{code}"]
-        ctx = self.context(values)
+        ctx = {**self.context(values), "round_index": round_no + 1}
         if ob.type != "LoopBlock":
             return self._step_card(code, ob)
         cands = advice.candidates(self.o, code, ctx, self.e, self.practice)

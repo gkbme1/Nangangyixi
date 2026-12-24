@@ -334,6 +334,22 @@ def update(con: sqlite3.Connection, oid: str, changes: dict) -> dict:
     if r["status"] == "published":
         raise ValueError("已发布的经验不能直接修改：请先驳回，再重新提取或新建")
     d = json.loads(r["data_json"])
+    if "situation" in changes:                      # 页面的条件组 → 表达式；单轮总结开头的情况一并改写
+        from . import situation as SI
+        changes = dict(changes)
+        t, risk, field = SI.clean(changes.pop("situation")), d["type"] == "RiskPattern", "trigger" if d["type"] == "RiskPattern" else "conditions"
+        errs = SI.problems(t, risk)
+        if risk and not any(SI.quantities()[x["q"]].get("risk") for x in SI.leaves(t)):
+            errs.append("风险经验的触发条件里要有本次建议的幅度（如“本次每轮提量”），否则与操作无关")
+        if errs:
+            raise ValueError("；".join(errs))
+        old = SI.tree(d["attrs"].get(field))
+        changes[field] = SI.expr(t)
+        if not risk:
+            d["attrs"]["hv_level"] = SI.hv_of(t)
+            txt = changes.get("text") or d["attrs"].get("text") or ""
+            if old and txt.startswith(SI.head(old)):
+                changes["text"] = SI.head(t) + txt[len(SI.head(old)):]
     bad = set(changes) - EDITABLE
     if bad:
         raise ValueError(f"不可编辑的字段 {sorted(bad)}")

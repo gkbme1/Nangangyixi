@@ -7,6 +7,7 @@ import { PARAM } from '../pages/Experiences'
 import { useConn } from '../lib/conn'
 import { AiDialog } from './AiSettings'
 import { Modal } from './Review'
+import { SituationEditor } from './Situation'
 
 const num = (v: number | null | undefined) => (v == null ? '—' : String(+v.toFixed(2)))
 
@@ -69,11 +70,11 @@ export function DistillDialog({ seg, batch, onClose }: { seg: Segment; batch: st
       {rule && f && <>
         <div className="section-title">2 结构化规则 <span className="muted">来源：{by(res?.by)}</span></div>
         <fieldset className="distill-rule" disabled={!!busy || !!saved || stale === 'text'}>
+          <b className="distill-sub">什么情况下适用</b>
+          <SituationEditor value={rule.situation} onChange={(s) => change({ situation: s })} block={seg.parent!} seg={seg.id} risk={risk}
+            plus={risk && rule.feed_limit != null ? { q: 'p_feed_step', op: 'gt', value: rule.feed_limit } : undefined} />
           <div className="toolbar small">
-            <label>适用热值 <select value={rule.hv_level ?? ''} onChange={(e) => change({ hv_level: e.target.value || null })}>
-              <option value="">不限</option>{['低', '正常', '高'].map((h) => <option key={h}>{h}</option>)}</select></label>
-            {!risk && <span>负荷 {rule.load ? `${rule.load[0]}～${rule.load[1]} %` : '不限'}</span>}
-            {!risk && <span>动作 {(rule.skeleton ?? []).map((s) => SYMBOL_TEXT[s] ?? s).join(' → ') || '—'}</span>}
+            {!risk && <span><b>怎么做</b>　动作 {(rule.skeleton ?? []).map((s) => SYMBOL_TEXT[s] ?? s).join(' → ') || '—'}</span>}
           </div>
           <table className="grid">
             <thead><tr><th>参数</th><th>规则取值</th><th>单位</th><th className="num">本轮实测</th><th className="num">{risk ? '参考批次最大提量' : `同类参考轮中位数（${f.peers.batches} 批 ${f.peers.rounds} 轮）`}</th></tr></thead>

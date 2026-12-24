@@ -79,7 +79,6 @@ distill:
     wait_min: [0, 60]
     feed_limit: [0.1, 10]
   templates:
-    head: "{hv}{load}："
     feed_first: "每炉膛提量 {feed_step} t/h，约 {delay} s 后跟燃料，按 {fuel_ratio} %/(t/h) 跟进"
     fuel_first: "先加燃料，按 {fuel_ratio} %/(t/h) 折算，约 {delay} s 后每炉膛提量 {feed_step} t/h"
     heat_only: "升 COT，QIC 调整 {fuel_delta} %"
@@ -88,3 +87,33 @@ distill:
     settle: "；约 {settle_min} 分钟回稳"
     wait: "，稳定后等待 {wait_min} 分钟再进行下一轮"
     risk: "{hv}单轮每炉膛提量超过 {feed_limit} t/h 有风险：本次提量 {feed_up} t/h，COT 最大跌幅 {cot_drop_max} ℃，最低 {cot_min} ℃{reason}。"
+
+# 经验的“当前情况”：条件组可选的判定量（经验库、提炼弹窗）。条件最终存成本体表达式，离线回放与在线导航用同一份。
+#   expr 本体表达式；per: hearth 表示每个炉膛各判一次（两炉膛都满足 / 任一炉膛满足）；values 可选值；
+#   limits 可引用的限值（取自本体约束，不另写数值）；risk: true 只用于风险经验（本次建议的幅度）
+situation:
+  max_hold_s: 1800
+  max_conditions: 20
+  max_depth: 3
+  quantities:
+    hv_level:      {group: 工况, label: 热值, expr: hv_level, values: [低, 正常, 高]}
+    hv_value:      {group: 工况, label: 热值数值, expr: hv_value}
+    load_pct:      {group: 工况, label: 负荷, expr: load_pct, unit: "%"}
+    round_index:   {group: 工况, label: 本阶段轮次, expr: round_index}
+    feed_type:     {group: 工况, label: 原料, expr: feed_type, values: [C2, C2C3]}
+    charge_type:   {group: 工况, label: 投料类型, expr: charge_type, values: [热备后, 烧焦后]}
+    other_furnace: {group: 工况, label: 另一台炉, expr: other_furnace, values: [运行, 退料]}
+    cot:       {group: 炉膛, label: COT, expr: h.cot_avg, per: hearth, unit: ℃,
+                limits: {规程下限: [PROC-COT, low], 规程上限: [PROC-COT, high]}}
+    cot_slope: {group: 炉膛, label: COT 变化率, expr: "slope(h.cot_avg, 60)", per: hearth, unit: ℃/min}
+    feed_pv:   {group: 炉膛, label: 进料量, expr: h.feed_pv, per: hearth, unit: t/h}
+    qic_op:    {group: 炉膛, label: 底部燃料输出, expr: h.qic_op, per: hearth, unit: "%"}
+    fg_p:      {group: 炉膛, label: 底部燃料气压力, expr: h.fg_p_vote, per: hearth, unit: kPa, limits: {低低联锁值: [LIMIT-03]}}
+    feed_p:    {group: 炉膛, label: 原料压力, expr: h.feed_p_vote, per: hearth, unit: MPa, limits: {低低联锁值: [LIMIT-02]}}
+    ds_ratio:  {group: 炉膛, label: 稀释比, expr: h.ds_ratio, per: hearth}
+    header_p:  {group: 全炉, label: 原料总管压力, expr: FeedHeader.pressure, unit: MPa}
+    o2:        {group: 全炉, label: 氧含量, expr: furnace.o2, unit: "%", limits: {规程下限: [PROC-O2, low], 规程上限: [PROC-O2, high]}}
+    draft:     {group: 全炉, label: 炉膛负压, expr: furnace.draft, unit: Pa}
+    nox:       {group: 全炉, label: NOx, expr: furnace.nox, unit: mg/Nm³, limits: {环保限值: [PROC-NOX]}}
+    p_feed_step:  {group: 本次建议, label: 本次每轮提量, expr: proposed.feed_step, unit: t/h, risk: true}
+    p_fuel_ratio: {group: 本次建议, label: 本次燃料跟进比例, expr: proposed.fuel_ratio, unit: "%/(t/h)", risk: true}

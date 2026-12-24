@@ -121,6 +121,23 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const ok4 = await page.waitForSelector('.modal p.ok').then((e) => e.textContent())
   check('离线4b 单轮提炼', /提量|加燃料/.test(sum4) && /已存为草稿 EXP-/.test(ok4), sum4)
 
+  // 4b2. 当前情况条件组：加条件 → 自动试算 → 改写总结
+  await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#4')}`)
+  await page.getByRole('button', { name: '提炼成经验' }).click()
+  await page.locator('.sit-trial p.ok').waitFor()
+  await page.locator('.sit-head').getByRole('button', { name: '+ 条件', exact: true }).click()
+  const leaf = page.locator('.sit-leaf').last()
+  await leaf.getByLabel('判定量').selectOption('fg_p')
+  await leaf.getByLabel('取值方式').selectOption('低低联锁值')
+  await leaf.getByLabel('加减').fill('20')
+  await leaf.getByLabel('持续秒数').fill('60')
+  await page.locator('.sit-leaf.yes', { has: page.getByLabel('加减') }).waitFor()
+  const tri = await page.locator('.sit-trial').innerText()
+  await shot('off4_situation')
+  await page.getByRole('button', { name: '按规则改写总结' }).click()
+  await page.waitForFunction(() => document.querySelector('.distill-text').value.includes('低低联锁值+20'))
+  check('离线4b 当前情况条件组', /参考轮 \d+\/\d+ 符合/.test(tri), tri.split('\n')[1])
+
   // 4c. 界面配置 AI：测试连接 → 保存即生效（不重启）→ 关闭后回到内置规则
   const stub = require('http').createServer((q, r) => { let b = ''; q.on('data', (x) => (b += x)); q.on('end', () => {
     const sys = JSON.parse(b).messages[0].content

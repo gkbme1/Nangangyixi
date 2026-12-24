@@ -22,9 +22,11 @@ class Choice:
     skeleton: list[str] = field(default_factory=list)
 
 
-def _cond(eng: Engine, expr: str | None, ctx: dict[str, Any]) -> bool:
+def _cond(eng: Engine, expr: str | None, ctx: dict[str, Any], strict: bool = False) -> bool:
     if not expr:
         return True
+    if eng.bad and strict and eng._unusable(eng.expr_tags(expr, tuple(ctx))):
+        return False                     # 条件要看的测点坏了：不能认定情况符合
     try:
         return bool(eng._val(eng.eval(expr, extra=ctx)))
     except (ExprError, KeyError, TypeError):
@@ -77,7 +79,7 @@ def candidates(onto: Ontology, code: str, ctx: dict[str, Any], eng: Engine | Non
                prefer: str | None = None) -> list[Obj]:
     eng = eng or Engine(onto)
     exps = [e for e in bound(onto, code, "Experience", "published")
-            if _cond(eng, e.attrs.get("conditions"), ctx) and in_range(e, ctx)]
+            if _cond(eng, e.attrs.get("conditions"), ctx, True) and in_range(e, ctx)]
     return sorted(exps, key=lambda o: rank_key(o, ctx, prefer))
 
 

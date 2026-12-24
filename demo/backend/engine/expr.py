@@ -96,7 +96,7 @@ def _truth(x: Any) -> bool:
 class Engine:
     FUNCS = {"v", "slope", "std", "hold", "since", "vote", "count_beyond", "both", "sum", "min", "max", "all",
              "any", "abs", "stage", "round_no", "stage_elapsed", "confirmed", "next_leading_detected", "others",
-             "rel", "predict"}
+             "rel", "predict", "limit"}
 
     def __init__(self, onto: Ontology, furnace_id: str | None = None, time_scale: float = 1.0, profile=None):
         self.o = onto
@@ -120,7 +120,13 @@ class Engine:
         self.criteria.sort(key=lambda c: 0 if c.id == "CRIT:steady" else 1)
         self.results: dict[str, Held] = {}
         self.pending: dict[str, float] = {}          # 判据条件已成立、hold 未满：条件开始成立的时刻
-        self.needed_tags = sorted(self._needed_tags())
+        # 经验 / 风险经验的适用条件：用到的信号一并采集；其中的 hold(...) 每秒求值，出建议时才知道已持续多久
+        self._etags: dict[str, set[str]] = {}
+        self.watch: list[ast.AST] = []
+        exprs = [e for x in onto.by_type("Experience", "RiskPattern") if (e := x.attrs.get("conditions") or x.attrs.get("trigger"))]
+        self.needed_tags = sorted(self._needed_tags().union(*(self.expr_tags(e) for e in exprs)))
+        for e in exprs:
+            self.watch += self._holds(e)
         # 数据坏值 / 断数（概要设计 v0.3 表 3-6）：受影响的判据降级为“需人工确认”
         self.crit_tags = {c.id: self.map_tags(self.o.signals_closure([c.id])) for c in self.criteria}
         self.bad: dict[str, str] = {}                # 位号 → 坏值 / 断数
@@ -153,6 +159,72 @@ class Engine:
         ids = [c.id for c in self.criteria] + [d.id for d in self.derived.values()]
         return self.map_tags(self.o.signals_closure(ids))
 
+    def _holds(self, expr: str) -> list[ast.AST]:
+        try:
+            tree = self.compile(expr)
+        except (ExprError, SyntaxError):
+            return []
+        return [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.func.id == "hold"]
+
+    def _names(self, expr: str, skip=()):
+        for n in ast.walk(self.compile(expr)):
+            if (isinstance(n, ast.Name) and n.id in self.derived and n.id not in skip) or isinstance(n, ast.Attribute):
+                for h in self.hearths:
+                    try:
+                        x = self._ev(n, {"binding": {"h": h}, "site": "", "extra": {}})
+                    except (ExprError, KeyError, AttributeError):
+                        break
+                    if isinstance(x, Sig):
+                        yield from x.keys
+
+    def expr_tags(self, expr: str, skip=()) -> set[str]:
+        """表达式直接或经派生量用到的位号；skip 中的名字由上下文给出，不算。表达式有错时返回空集。"""
+        key = expr + "|" + ",".join(sorted(skip))
+        if key not in self._etags:
+            try:
+                keys = set(self._names(expr, skip))
+            except (ExprError, SyntaxError):
+                keys = set()
+            der = {k.split("@")[0] for k in keys if k.startswith("DER:")}
+            self._etags[key] = {k for k in keys if not k.startswith("DER:")} | self.map_tags(self.o.signals_closure(der))
+        return self._etags[key]
+
+    def _watch_holds(self, nodes) -> None:
+        for n in nodes:
+            try:
+                self._ev(n, {"binding": {}, "site": "", "extra": {}})
+            except (ExprError, KeyError, TypeError):
+                pass
+
+    def prime(self, data: dict[str, np.ndarray], exprs: list[str]) -> None:
+        """只为这几条表达式回放一小段历史（逐秒，末尾为当前时刻），不算判据；之后可直接 eval。用于试算与回放验证。"""
+        self.series, self.cur, self.state = {}, {}, {}
+        used = {k.split("@")[0][4:] for e in exprs for k in self._names(e) if k.startswith("DER:")}
+        while True:                                    # 派生量引用派生量
+            more = {n.id for d in used for n in ast.walk(self.compile(self.derived[d].attrs["expr"]))
+                    if isinstance(n, ast.Name) and n.id in self.derived} - used
+            if not more:
+                break
+            used |= more
+        holds = [h for e in exprs for h in self._holds(e)]
+        n = max((len(x) for x in data.values()), default=0)
+        wins = [w for e in [*exprs, *(self.derived[d].attrs["expr"] for d in used)] for w in ast.walk(self.compile(e))
+                if isinstance(w, ast.Call) and w.func.id in ("slope", "std")]
+        der = {x.attr if isinstance(x, ast.Attribute) else x.id for w in wins for x in ast.walk(w) if isinstance(x, (ast.Attribute, ast.Name))} & set(self.derived)
+        start = 0
+        if not holds and not der and n > 1:            # 没有持续时间、也没有派生量的变化率：历史整段装入，只算最后一秒
+            start = n - 1
+            for tag, x in data.items():
+                s = self.series[tag] = Series(max(n, 64))
+                s.buf[:start], s.n = x[:start], start
+        for i in range(start, n):
+            self.t = float(i)
+            for tag, x in data.items():
+                self.cur[tag] = x[i]
+                self._push(tag, x[i])
+            self._derive({n: d for n, d in self.derived.items() if n in used})
+            self._watch_holds(holds)
+
     def map_tags(self, sigs) -> set[str]:
         """本体关系推出的信号（按主炉）→ 本引擎所导航的炉的信号。"""
         base = set(sigs)
@@ -183,18 +255,7 @@ class Engine:
             x = values.get(tag, np.nan)
             self.cur[tag] = x
             self._push(tag, x)
-        for name, d in self.derived.items():
-            for scope in self._derived_scopes(d):
-                key = f"DER:{name}@{scope}"
-                try:
-                    x = self.eval(d.attrs["expr"], {"h": scope} if d.attrs.get("scope") == "hearth" else {},
-                                  site=key)
-                except ZeroDivisionError:
-                    x = np.nan
-                x = x.ok if isinstance(x, Held) else x
-                self.cur[key] = x
-                if isinstance(x, (int, float, np.floating)):
-                    self._push(key, float(x))
+        self._derive(self.derived)
         res = {}
         for c in self.criteria:
             r = self.eval(c.attrs["expr"], {}, site=c.id)
@@ -217,7 +278,22 @@ class Engine:
                 self.pending[c.id] = since
             else:
                 self.pending.pop(c.id, None)
+        self._watch_holds(self.watch)
         return res
+
+    def _derive(self, derived: dict) -> None:
+        for name, d in derived.items():
+            for scope in self._derived_scopes(d):
+                key = f"DER:{name}@{scope}"
+                try:
+                    x = self.eval(d.attrs["expr"], {"h": scope} if d.attrs.get("scope") == "hearth" else {},
+                                  site=key)
+                except ZeroDivisionError:
+                    x = np.nan
+                x = x.ok if isinstance(x, Held) else x
+                self.cur[key] = x
+                if isinstance(x, (int, float, np.floating)):
+                    self._push(key, float(x))
 
     def _unusable(self, tags) -> list[str]:
         """判据用到的坏值 / 断数位号中，无法由冗余测点替代的那些（三取二只坏一路仍可判定）。"""
@@ -522,6 +598,18 @@ class Engine:
     def _f_stage_elapsed(self):
         s = self.runtime["stage_start"]
         return self.t - s if s is not None else 0.0
+
+    def _f_limit(self, cid, side=None):
+        """本体约束的限值（联锁值、规程上下限），按所导航的炉取；范围类约束给 side = low / high。"""
+        c = self.o.get(cid)
+        if c is None or "limit" not in c.attrs:
+            raise ExprError(f"没有约束 {cid}")
+        x = (c.attrs.get("limit_by_furnace") or {}).get(self.fid, c.attrs["limit"])
+        if isinstance(x, list):
+            if side not in ("low", "high"):
+                raise ExprError(f"{cid} 是范围，须指明 low 或 high")
+            return x[side == "high"]
+        return x
 
     def _f_others(self, x):
         return Nav(self.o.others(x.ids[0], self.fid))

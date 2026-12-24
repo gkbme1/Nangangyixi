@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..offline import data as D
 from ..offline import review as RV
+from ..offline import situation as SI
 from ..store.timeseries import read_wide
 from .access import actor
 
@@ -424,7 +425,12 @@ def experiences():
     con = _con()
     try:
         n_ref = sum(1 for u in RV.usage_of(con).values() if u == "reference")
-        return {"items": X.list_items(con), "current_version": _V.current_version(con), "n_reference": n_ref,
+        items = X.list_items(con)
+        for i in items:                             # 条件组由表达式还原；还原不了的（手写）为 null，页面按原文显示
+            e = i["attrs"].get("conditions") or i["attrs"].get("trigger")
+            i["situation"] = SI.tree(e)
+            i["situation_text"] = SI.text(i["situation"]) if i["situation"] or not e else e
+        return {"items": items, "current_version": _V.current_version(con), "n_reference": n_ref,
                 "levels": list(D.offline_config()["extract"]["levels"]),
                 "last_report": _last_report.get("report")}
     finally:
@@ -444,6 +450,9 @@ def extract_experiences():
 def edit_experience(oid: str, changes: dict):
     con = _con()
     try:
+        for k in ("conditions", "trigger"):
+            if changes.get(k):
+                SI.check_expr(_onto(), str(changes[k]))
         return X.update(con, oid, changes)
     except KeyError:
         raise HTTPException(404, f"无此经验 {oid}")
@@ -543,6 +552,59 @@ def distill_check(sid: int, d: DistillIn):
 def distill_save(sid: int, d: DistillIn):
     """存为经验草稿；仍需在经验库确认、回放验证后才发布。"""
     return _distill(sid, lambda con, onto, f: DI.save(con, onto, f, d.text, d.rule, actor("工艺工程师")))
+
+
+# ------------------------------------------------- 当前情况：可选判定量、历史轮试算
+class TrialIn(BaseModel):
+    block: str
+    situation: dict | None = None
+    expr: str | None = Field(None, max_length=2000)     # 手写表达式（条件组表示不了的）
+    segment_id: int | None = None                       # 当前查看的一轮：给出每个条件的实际值
+    risk: bool = False
+
+
+@router.get("/situation/catalog")
+def situation_catalog():
+    return SI.catalog(_onto())
+
+
+@router.get("/situation/values")
+def situation_values(block: str, segment_id: int | None = None):
+    """同一阶段参考轮开始前各判定量的范围；给了轮的编号时带上该轮的值。"""
+    con = _con()
+    try:
+        onto = _onto()
+        rs = DI.rounds(con, onto)
+        return D.jsonable(SI.snapshot(onto, rs, DI._cache["key"], block, segment_id, set(D.offline_config()["extract"]["usage_for_experience"])))
+    finally:
+        con.close()
+
+
+@router.post("/situation/trial")
+def situation_trial(d: TrialIn):
+    """在历史轮上试算：参考轮里哪些符合，问题轮（异常、停车、调整过量）里哪些符合。"""
+    t = SI.clean(d.situation)
+    errs = SI.problems(t, d.risk)
+    if errs:
+        raise HTTPException(400, "；".join(errs))
+    con = _con()
+    try:
+        onto = _onto()
+        if d.expr and not t:
+            SI.check_expr(onto, d.expr)
+        ec = D.offline_config()["extract"]
+        skip = set(ec["exclude_round_labels"])
+        allr = DI.rounds(con, onto)
+        bad = {(r["batch"], r["no"]) for r, _ in X._bad_rounds(con, allr, skip) if r["block"] == d.block}      # 问题轮按整个批次找
+        rs = [r for r in allr if r["block"] == d.block]
+        ref = {(r["batch"], r["no"]) for r in rs if r["usage"] in ec["usage_for_experience"] and r["label"] not in skip} - bad
+        out = SI.trial(onto, [r for r in rs if (r["batch"], r["no"]) in bad | ref or r["segment_id"] == d.segment_id], t, d.expr if not t else None, d.segment_id)
+        group = lambda ks: [x for x in out["rounds"] if (x["batch"], x["no"]) in ks]
+        return D.jsonable({"text": SI.text(t) if t or not d.expr else d.expr, "self": out["self"], "reference": group(ref), "problem": group(bad)})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        con.close()
 
 
 # ------------------------------------------------- AI 设置（/api/admin/ 只允许本机客户端）
