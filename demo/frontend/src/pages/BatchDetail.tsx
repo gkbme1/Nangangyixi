@@ -132,8 +132,9 @@ export default function BatchDetailPage() {
         <span className="muted">{b.start_ts.slice(0, 16)} · 热值 {b.hv_level} {b.hv} · 自动识别策略 {b.strategy_label ?? '—'}
           · 本体 {segs[0]?.onto_version}</span>
         <span className="spacer" />
-        <button className="btn" onClick={async () => { const r = await offline.preset(id); setMsg(`已加载预置标注 ${r.labeled} 条`); reload(); loadLogs() }}>
-          加载预置标注</button>
+        <button className="btn" title="把本批次的系统建议一次确认下来；人工标过的不会被覆盖。剧本里标明调过头的轮同时标为“调整过量”"
+          onClick={async () => { const r = await offline.preset(id); setMsg(`已采纳系统建议 ${r.labeled} 条，人工标注未改动`); reload(); loadLogs() }}>
+          采纳全部建议</button>
       </div>
 
       <ReviewPanel b={b} onSaved={(m) => { setMsg(m); reload() }} setErr={setErr} />
@@ -196,6 +197,8 @@ export default function BatchDetailPage() {
                   段后 <input type="number" value={post} min={0} onChange={(e) => setPost(+e.target.value)} /> min</span>
                 <label><input type="checkbox" checked={onlyRel} onChange={(e) => setOnlyRel(e.target.checked)} /> 只看相关</label>
               </> : <span className="muted">整个批次</span>}
+              <span className="spacer" />
+              <span className="muted label-key"><i className="chip small sug">系统建议</i><i className="chip small on">已确认</i></span>
             </div>
             {sel && logs && <div className="muted rel-loops">相关回路（本体推出）：{logs.related.loops.join('、') || '—'}；底色为段内操作</div>}
             <div className="log-scroll" ref={logBox}>
@@ -209,7 +212,8 @@ export default function BatchDetailPage() {
                       <td title={`来源：${r.source}`}>{r.action}{r.source !== 'DCS' && <span className="muted"> {r.source}</span>}{r.symbol && <div><span className="tag" title={r.symbol}>{SYMBOL_TEXT[r.symbol] ?? r.symbol}</span></div>}</td>
                       <td className="num">{r.old ?? ''}{(r.old ?? r.new) != null && ' → '}{r.new ?? ''}</td>
                       <td className="label-btns">{LOG_LABELS.map(([v, t]) => (
-                        <button key={v} className={`chip small ${r.label === v ? 'on' : ''}`} onClick={() => label({ op_log_id: r.id }, r.label, v)}>{t}</button>))}</td>
+                        <button key={v} className={`chip small ${r.label === v ? 'on' : !r.label && r.suggest === v ? 'sug' : ''}`}
+                          title={r.label === v ? '已确认，再点一次取消' : !r.label && r.suggest === v ? '系统建议，点一下确认' : undefined} onClick={() => label({ op_log_id: r.id }, r.label, v)}>{t}</button>))}</td>
                     </tr>
                   ))}
                 </tbody>

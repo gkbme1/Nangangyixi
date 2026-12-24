@@ -123,6 +123,10 @@ table.alarms tbody tr.on td:first-child { box-shadow: inset 3px 0 0 #c62828; }
 .alarm-range span.left { left: auto; right: 100%; margin: 0 3px 0 0; }
 table.logs td { vertical-align: top; }
 table.logs .chip.small { padding: 1px 4px; margin-right: 2px; font-size: 11px; }
+.chip.sug { background: #f1f6fc; border: 1px dashed #8fb3dc; }
+.label-key .chip { font-style: normal; cursor: default; font-size: 11px; white-space: nowrap; }
+table.logs .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.label-key .chip.on { background: var(--accent); color: #fff; }
 table.logs tr.in td { background: #fff7e0; }
 @media (max-width: 1280px) { .detail-main { grid-template-columns: 1fr; } }
 table.logs tr.irr td { color: #8a909a; }

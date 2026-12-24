@@ -74,6 +74,8 @@ export type Trend = { t0: string; step_s: number; n: number; groups: { name: str
 export type LogRow = {
   id: number; ts: string; tag: string; action: string; old: number | null; new: number | null; actor: string
   source: string; note: string | null; symbol: string | null; loop: string | null; relevant: boolean; label: string | null
+  /** 系统建议的标签，未入库；人工点过的在 label */
+  suggest: string | null
 }
 export type Alarm = { id: number; ts_on: string; ts_off: string | null; tag: string; type: string; limit_value: number; value: number }
 export type RoundFeat = {

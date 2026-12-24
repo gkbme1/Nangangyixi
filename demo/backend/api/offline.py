@@ -192,12 +192,14 @@ def logs(bid: str, start: str | None = None, end: str | None = None, pre_min: fl
         for a in con.execute("SELECT * FROM annotation WHERE op_log_id IS NOT NULL ORDER BY id"):
             anns[a["op_log_id"]] = {"label": a["label"], "note": a["note"]}
         rows = []
-        for o in ops.itertuples():
+        leading = _leading(onto)
+        for o in ops.astype(object).where(ops.notna(), None).itertuples():
             relevant = bool(seg) and ((o.loop_ref in rl) or (o.tag in rs))
             rows.append({"id": o.id, "ts": str(o.ts), "tag": o.tag, "action": o.action,
                          "old": _clean(o.old_value), "new": _clean(o.new_value), "actor": o.actor, "source": o.source,
                          "note": o.note, "symbol": o.symbol, "loop": o.loop_ref, "relevant": relevant,
-                         "label": anns.get(o.id, {}).get("label")})
+                         "label": anns.get(o.id, {}).get("label"),
+                         "suggest": suggest_label(leading, o.symbol, o.loop_ref, o.action)})
         rows = [{k: _clean(v) for k, v in r.items()} for r in rows]
         rows.sort(key=lambda r: (not r["relevant"], r["ts"]))
         al = [dict(a) for a in con.execute("SELECT * FROM alarm WHERE batch_id=? ORDER BY ts_on", (bid,))]
@@ -215,6 +217,19 @@ class Ann(BaseModel):
     segment_id: int | None = None
     label: str | None             # None = 清除
     note: str = ""
+
+
+def _leading(onto) -> set[str]:
+    return {s for o in onto.by_type("LoopBlock") for s in o.attrs.get("leading", [])}
+
+
+def suggest_label(leading: set[str], symbol, loop, action) -> str | None:
+    """系统建议的日志标签：按动作符号与本体关系（主导动作 / 回路归属）推出，只作提示，不入库。"""
+    if symbol:
+        return "direct" if symbol in leading else "response"
+    if action == "ACK" or (loop is None and action in ("SP", "OP")):     # 报警确认；不属于本炉任何回路（其他单元操作）
+        return "irrelevant"
+    return None
 
 
 LOG_LABELS = {"direct", "response", "irrelevant", "unsure"}
@@ -243,25 +258,20 @@ def annotate(a: Ann):
 
 @router.post("/batches/{bid}/annotations/preset")
 def preset(bid: str):
-    """一键加载预置标注（演示用）：按动作符号与本体关系给出初始标签，可再人工修改。"""
+    """一键采纳系统建议：只写还没有人工标注的日志和轮，不覆盖人工标注。"""
     con = _con()
     onto = _onto()
     try:
         segs = D.segments(con, bid)
-        leading = {s for o in onto.by_type("LoopBlock") for s in o.attrs.get("leading", [])}
+        leading = _leading(onto)
+        manual = {c: {r[c] for r in con.execute(f"SELECT {c} FROM annotation WHERE {c} IS NOT NULL AND user != 'preset'")}
+                  for c in ("op_log_id", "segment_id")}
         ops = D.load_ops(con, bid)
         n = 0
         ops = ops.astype(object).where(ops.notna(), None)
         for o in ops.itertuples():
-            if o.symbol in leading:
-                lab = "direct"
-            elif o.symbol:
-                lab = "response"
-            elif o.loop_ref is None and o.action in ("SP", "OP"):
-                lab = "irrelevant"           # 不属于本炉任何回路（其他单元操作）
-            elif o.action == "ACK":
-                lab = "irrelevant"
-            else:
+            lab = suggest_label(leading, o.symbol, o.loop_ref, o.action)
+            if lab is None or o.id in manual["op_log_id"]:
                 continue
             con.execute("DELETE FROM annotation WHERE op_log_id=?", (o.id,))
             con.execute("INSERT INTO annotation (op_log_id, label, note, user, ts) VALUES (?,?,?,?,?)",
@@ -271,7 +281,7 @@ def preset(bid: str):
         truth_over = {r["code"] for r in con.execute(
             "SELECT code FROM truth_segment WHERE batch_id=? AND note LIKE '调过头%'", (bid,))}
         for s in segs:
-            if s["kind"] == "round" and s["code"] in truth_over:
+            if s["kind"] == "round" and s["code"] in truth_over and s["id"] not in manual["segment_id"]:
                 con.execute("DELETE FROM annotation WHERE segment_id=?", (s["id"],))
                 con.execute("INSERT INTO annotation (segment_id, label, note, user, ts) VALUES (?,?,?,?,?)",
                             (s["id"], "over", "预置", "preset", datetime.now().isoformat(timespec="seconds")))

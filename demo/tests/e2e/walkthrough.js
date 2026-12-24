@@ -52,11 +52,11 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('off2_batch_round')
   check('离线2 批次详情 / A 第 2 轮日志', pre === '10' && relFirst && nRel < nAll, `窗口前 ${pre} min；日志 ${nAll} 条，相关 ${nRel} 条置顶，只看相关时折叠其余`)
 
-  // 3. 一键加载预置标注
-  await page.getByRole('button', { name: '加载预置标注' }).click()
+  // 3. 一键采纳系统建议
+  await page.getByRole('button', { name: '采纳全部建议' }).click()
   await page.waitForSelector('p.ok')
   const msg3 = await page.locator('p.ok').textContent()
-  check('离线3 预置标注', /已加载预置标注 \d+ 条/.test(msg3), msg3)
+  check('离线3 采纳系统建议', /已采纳系统建议 \d+ 条/.test(msg3), msg3)
 
   // 3b. 批次用途（概要设计 v0.3 §3.2.3）：按初筛意见批量确定；初筛“待确定”的进入详情由专家判断
   await go(page, '/batches')

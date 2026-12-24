@@ -97,3 +97,24 @@ def test_step_display_names_cover_every_sfc_code():
     staged = [c for s in ui["stages"] for c in s["codes"]]
     assert sorted(staged) == sorted(c for c in codes if c != "PREP")
     assert all(s["no"] and s["name"] for s in [*ui["stages"], *ui["codes"].values()])
+
+
+def test_label_suggestions_are_not_stored_and_never_override_manual(client):
+    """系统建议默认显示但不入库；采纳全部建议不覆盖人工标注；取消人工标注后退回建议。"""
+    logs = {b["id"]: client.get(f"/api/batches/{b['id']}/logs").json()["logs"] for b in client.get("/api/batches").json()}
+    bid, lg = next((k, v) for k, v in logs.items()
+                   if any(r["action"] == "ACK" for r in v) and all(r["label"] is None for r in v))
+    url = f"/api/batches/{bid}/logs"
+    by = lambda **k: next(r for r in lg if all(r[a] == b for a, b in k.items()))      # noqa: E731
+    up = by(symbol="FEED_UP")
+    assert up["suggest"] == by(symbol="FUEL_UP")["suggest"] == "direct"            # 本体中两者都是主导动作
+    assert by(symbol="DAMPER")["suggest"] == "response"
+    assert by(action="ACK")["suggest"] == "irrelevant" and by(action="CONFIRM")["suggest"] is None
+    client.post("/api/annotations", json={"op_log_id": up["id"], "label": "unsure"})
+    client.post(f"/api/batches/{bid}/annotations/preset")
+    after = {r["id"]: r for r in client.get(url).json()["logs"]}
+    assert after[up["id"]]["label"] == "unsure"
+    assert all(r["label"] == r["suggest"] for i, r in after.items() if i != up["id"])
+    client.post("/api/annotations", json={"op_log_id": up["id"], "label": None})
+    row = next(r for r in client.get(url).json()["logs"] if r["id"] == up["id"])
+    assert row["label"] is None and row["suggest"] == "direct"
