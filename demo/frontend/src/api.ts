@@ -142,6 +142,14 @@ export const distill = {
   check: (sid: number, rule: DistillRule) => send<DistillResult>('POST', `/api/segments/${sid}/distill/check`, { rule }),
   save: (sid: number, text: string, rule: DistillRule) => send<ExpItem>('POST', `/api/segments/${sid}/distill/save`, { text, rule }),
 }
+/** AI 设置：密钥只提交不回显；key 为 null 沿用已保存的，空串清除 */
+export type AiSettings = { enabled: boolean; base_url: string; model: string; timeout_s: number; key_state: 'saved' | 'env' | 'unreadable' | 'none'; api_key_env: string }
+export type AiInput = Pick<AiSettings, 'enabled' | 'base_url' | 'model' | 'timeout_s'> & { key: string | null }
+export const ai = {
+  get: () => get<AiSettings>('/api/admin/ai'),
+  save: (d: AiInput) => send<AiSettings & { ai: DistillSummary['ai'] }>('POST', '/api/admin/ai', d),
+  test: (d: AiInput) => send<{ ok: boolean; message: string }>('POST', '/api/admin/ai/test', d),
+}
 export type BlockAdvice = { param: string; candidate: Stat & { mae: number } | null; current: Stat & { mae: number } | null
   sources_candidate: Record<string, number>; sources_current: Record<string, number> }
 export type Report = {

@@ -4,6 +4,8 @@ import { distill, type DistillResult, type DistillRule, type DistillSummary, typ
 import { roundLabel } from '../lib/steps'
 import { SYMBOL_TEXT } from '../lib/useNav'
 import { PARAM } from '../pages/Experiences'
+import { useConn } from '../lib/conn'
+import { AiDialog } from './AiSettings'
 import { Modal } from './Review'
 
 const num = (v: number | null | undefined) => (v == null ? '—' : String(+v.toFixed(2)))
@@ -17,6 +19,8 @@ export function DistillDialog({ seg, batch, onClose }: { seg: Segment; batch: st
   const [stale, setStale] = useState<'' | 'text' | 'rule'>('')      // 哪一边改了还没同步到另一边
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
+  const admin = useConn().me?.can_admin
+  const [aiOpen, setAiOpen] = useState(false)
   const [saved, setSaved] = useState<ExpItem | null>(null)
 
   const run = async (label: string, f: () => Promise<void>) => {
@@ -57,7 +61,8 @@ export function DistillDialog({ seg, batch, onClose }: { seg: Segment; batch: st
       <div className="toolbar small">
         <button className={`btn ${stale === 'text' ? 'primary' : ''}`} disabled={!!busy || !text.trim() || !!saved} onClick={() => run('正在生成规则…', () => toRule(text))}>按总结重新生成规则</button>
         <button className="btn" disabled={!!busy || !!saved} onClick={generate}>恢复自动总结</button>
-        {sum && <span className="muted">{sum.ai.enabled ? `AI 已开启：本轮操作与统计值会发送到 ${sum.ai.host}` : '未接入 AI，使用内置规则（在 config/ai.yaml 开启）'}</span>}
+        {sum && <span className="muted">{sum.ai.enabled ? `AI 已开启：本轮操作与统计值会发送到 ${sum.ai.host}` : `未接入 AI，使用内置规则${admin ? '' : '（可在本机客户端开启）'}`}</span>}
+        {sum && admin && !saved && <button className="btn small" disabled={!!busy} onClick={() => setAiOpen(true)}>AI 设置</button>}
         {busy && <span className="muted">{busy}</span>}
       </div>
 
@@ -88,6 +93,10 @@ export function DistillDialog({ seg, batch, onClose }: { seg: Segment; batch: st
         {res!.errors.map((x) => <p key={x} className="error">✕ {x}</p>)}
         {stale !== 'text' && res!.warnings.map((x) => <p key={x} className="warn-text">△ {x}</p>)}
       </>}
+      {aiOpen && <AiDialog onClose={() => setAiOpen(false)} onSaved={(x) => {
+        setSum((s) => s && { ...s, ai: x })
+        if (!edited && !stale) generate()                 // 没手工改过就直接按新设置重新总结
+      }} />}
       {err && <p className="error">{err}</p>}
       {saved ? <p className="ok">已存为草稿 {saved.id}。<Link to={`/experiences?id=${encodeURIComponent(saved.id)}`}>去经验库确认、回放验证并发布</Link></p> :
         <div className="toolbar small">

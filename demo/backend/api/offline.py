@@ -3,12 +3,13 @@ annotations, boundary edits) and cross-batch comparison."""
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime
 
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..offline import data as D
 from ..offline import review as RV
@@ -542,3 +543,48 @@ def distill_check(sid: int, d: DistillIn):
 def distill_save(sid: int, d: DistillIn):
     """存为经验草稿；仍需在经验库确认、回放验证后才发布。"""
     return _distill(sid, lambda con, onto, f: DI.save(con, onto, f, d.text, d.rule, actor("工艺工程师")))
+
+
+# ------------------------------------------------- AI 设置（/api/admin/ 只允许本机客户端）
+class AiIn(BaseModel):
+    enabled: bool = False
+    base_url: str = Field("", max_length=300)
+    model: str = Field("", max_length=200)
+    timeout_s: float = 60
+    key: str | None = Field(None, max_length=1000)      # None 沿用已保存的，空串清除；不回显
+
+
+def _ai(d: AiIn, enabled: bool) -> dict:
+    try:
+        return LLM.merge(enabled, d.base_url, d.model, d.timeout_s, d.key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/admin/ai")
+def ai_get():
+    return LLM.admin_view()
+
+
+@router.post("/admin/ai")
+def ai_save(d: AiIn):
+    """保存后下一次调用即生效，不用重启。"""
+    try:
+        LLM.save(_ai(d, d.enabled))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"设置没有保存：{e.strerror}")
+    return {**LLM.admin_view(), "ai": LLM.public()}
+
+
+@router.post("/admin/ai/test")
+def ai_test(d: AiIn):
+    """用界面上的内容（不必先保存）发一句固定的话，不带任何批次数据。"""
+    c = _ai(d, True)
+    t = time.monotonic()
+    try:
+        reply = LLM.chat("你是连接测试。", "请只回复：正常", c)
+    except LLM.LLMError as e:
+        return {"ok": False, "message": str(e)}
+    return {"ok": True, "message": f"连接正常，用时 {time.monotonic() - t:.1f} 秒，模型回复：{reply[:40]}"}

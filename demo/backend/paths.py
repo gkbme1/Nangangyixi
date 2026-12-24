@@ -92,7 +92,7 @@ def init(data_dir: str | Path) -> Path:
 
 def reset_config() -> Path:
     """用出厂默认覆盖 config 与 ontology，先备份到 config_backup_<时间>。
-    口令（web.yaml）与局域网设置（desktop.json）不属于出厂配置，保留。"""
+    口令（web.yaml）、局域网设置（desktop.json）与界面保存的 AI 设置（ai.local.yaml）不属于出厂配置，保留。"""
     h = home()
     if h is None:
         raise RuntimeError("开发方式直接使用仓库内的 config/，不能恢复默认配置")

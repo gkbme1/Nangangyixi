@@ -10,6 +10,7 @@ import NavigatePage from './pages/Navigate'
 import DcsPage from './pages/Dcs'
 import { online } from './api'
 import { ConnBar, LoginPage, WaitPage } from './components/ConnBar'
+import { AiDialog } from './components/AiSettings'
 import { useConn } from './lib/conn'
 
 function Home() {
@@ -44,7 +45,8 @@ function Home() {
 
 export default function App() {
   const loc = useLocation()
-  const { phase } = useConn()
+  const { phase, me } = useConn()
+  const [aiOpen, setAiOpen] = useState(false)
   if (phase === 'login') return <LoginPage />
   if (phase !== 'ready') return <WaitPage />
   if (loc.pathname.startsWith('/dcs/')) {
@@ -60,7 +62,10 @@ export default function App() {
         <NavLink to="/experiences">经验库</NavLink>
         <NavLink to="/online">在线</NavLink>
         <NavLink to="/ontology">本体浏览</NavLink>
+        <span className="spacer" />
+        {me?.can_admin && <button className="top-btn" onClick={() => setAiOpen(true)}>AI 设置</button>}
       </header>
+      {aiOpen && <AiDialog onClose={() => setAiOpen(false)} />}
       <ConnBar />
       <main>
         <Routes>

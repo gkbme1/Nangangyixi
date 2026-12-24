@@ -121,6 +121,31 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const ok4 = await page.waitForSelector('.modal p.ok').then((e) => e.textContent())
   check('离线4b 单轮提炼', /提量|加燃料/.test(sum4) && /已存为草稿 EXP-/.test(ok4), sum4)
 
+  // 4c. 界面配置 AI：测试连接 → 保存即生效（不重启）→ 关闭后回到内置规则
+  const stub = require('http').createServer((q, r) => { let b = ''; q.on('data', (x) => (b += x)); q.on('end', () => {
+    const sys = JSON.parse(b).messages[0].content
+    const out = sys.includes('JSON') ? '{"hv_level":"正常","load":[0,70],"skeleton":["FEED_UP","FUEL_UP"],"params":{"feed_step":3,"fuel_ratio":2.5}}' : sys.includes('连接测试') ? '正常' : '桩服务写的总结：每炉膛提量 3 t/h。'
+    r.end(JSON.stringify({ choices: [{ message: { content: out } }] })) }) })
+  await new Promise((r) => stub.listen(0, '127.0.0.1', r))
+  await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#3')}`)
+  await page.getByRole('button', { name: '提炼成经验' }).click()
+  await page.waitForSelector('.distill-rule table')
+  await page.locator('.modal').getByRole('button', { name: 'AI 设置' }).click()
+  const dlg = page.locator('.ai-form')
+  await dlg.getByLabel('服务地址').fill(`http://127.0.0.1:${stub.address().port}/v1`)
+  await dlg.getByLabel('模型名').fill('stub')
+  await dlg.getByLabel('密钥').fill('walk-key')
+  await dlg.getByLabel('开启 AI').check()
+  await dlg.getByRole('button', { name: '测试连接' }).click()
+  await dlg.locator('p.ok', { hasText: '连接正常' }).waitFor()
+  await shot('off4_ai')
+  await dlg.getByRole('button', { name: '保存' }).click()
+  await page.waitForFunction(() => document.querySelector('.distill-text')?.value.startsWith('桩服务写的总结'))
+  const cfg4 = await api('/api/admin/ai')
+  const off4 = await api('/api/admin/ai', { ...cfg4, enabled: false, key: '' })
+  stub.close()
+  check('离线4c 界面配置 AI', cfg4.key_state === 'saved' && !JSON.stringify(cfg4).includes('walk-key') && !off4.ai.enabled, `密钥 ${cfg4.key_state}，关闭后 enabled=${off4.ai.enabled}`)
+
   // 5. 经验库：一键提取 → 推荐 + 另一种 + 风险；确认两条 → 回放验证并发布
   await go(page, '/experiences')
   await page.waitForSelector('.toolbar')

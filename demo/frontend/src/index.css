@@ -365,3 +365,11 @@ table.overview a .progress small { color: inherit; }
 .distill-rule { border: 0; margin: 0; padding: 0; min-width: 0; }
 .distill-rule input { width: 90px; }
 .warn-text { color: #8a4b00; font-weight: 400; }
+.top-btn { background: transparent; border: 1px solid #55627a; border-radius: 4px; color: #dfe5ee; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.top-btn:hover { background: #2b374a; }
+.ai-form { display: flex; flex-direction: column; gap: 10px; }
+.ai-form fieldset { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 90px 1fr; gap: 10px; align-items: center; }
+.ai-form .check { grid-column: 1 / -1; }
+.ai-form input:not([type=checkbox]) { width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit; }
+.ai-form .toolbar input:not([type=checkbox]) { flex: 1; width: auto; }
+.ai-form fieldset input#ai-timeout { width: 100px; }

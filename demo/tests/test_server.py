@@ -204,6 +204,8 @@ def test_login_lockout_and_hash(web, tmp_path):
     for u in ("/api/admin/reset-demo-data", "/api/admin/reset-config", "/api/shutdown", "/api/lock/force"):
         assert c.post(u).status_code == 403
     assert c.post("/api/admin/passcode", json={"passcode": "hacked1"}).status_code == 403
+    assert c.get("/api/admin/ai").status_code == 403                    # AI 设置只有本机客户端能看、能改、能测
+    assert [c.post(u, json={}).status_code for u in ("/api/admin/ai", "/api/admin/ai/test")] == [403, 403]
     assert [login(web, code="bad")[1].status_code for _ in range(5)] == [403] * 5
     assert login(web)[1].status_code == 429                             # 锁定期内正确口令也不行
     assert c.get("/api/batches").status_code == 200                     # 已登录的不受影响

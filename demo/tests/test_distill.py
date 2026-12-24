@@ -1,5 +1,6 @@
 """单轮提炼：总结 ↔ 规则往返、校验、草稿与批量提取互不影响、大模型接入与失败回退。"""
 import json
+import os
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -111,6 +112,8 @@ class _LLM(BaseHTTPRequestHandler):
         self.seen.append((self.path, self.headers.get("Authorization"), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
         r = self.replies.pop(0)
         self.send_response(r if isinstance(r, int) else 200)
+        if r == 302:
+            self.send_header("Location", "/elsewhere")
         self.end_headers()
         if not isinstance(r, int):
             self.wfile.write(json.dumps({"choices": [{"message": {"content": r}}]}).encode())
@@ -124,6 +127,7 @@ def test_llm_used_checked_and_falls_back(env, tmp_path, monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     (tmp_path / "ai.yaml").write_text(f"enabled: true\nbase_url: http://127.0.0.1:{srv.server_port}/v1\nmodel: m1\n", encoding="utf-8")
     monkeypatch.setattr(llm.paths, "config_dir", lambda: tmp_path)
+    monkeypatch.setattr(llm.paths, "data_dir", lambda: tmp_path)
     monkeypatch.setenv("FEEDNAV_AI_KEY", "k-test")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     sid = seg(env, by_strategy(env, "feed_first"), "A#3")
@@ -150,3 +154,65 @@ def test_upgrade_adds_new_config_files_only(tmp_path, monkeypatch):
     (tmp_path / "config" / "ui.yaml").write_text("a: 1\n", encoding="utf-8")
     paths.init(tmp_path)
     assert (tmp_path / "config" / "ai.yaml").exists() and (tmp_path / "config" / "ui.yaml").read_text(encoding="utf-8") == "a: 1\n"
+
+
+@pytest.fixture
+def ai(tmp_path, monkeypatch):
+    """不依赖批次数据：只有设置文件与桩服务。"""
+    monkeypatch.setattr(llm.paths, "config_dir", lambda: tmp_path)
+    monkeypatch.setattr(llm.paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.delenv("FEEDNAV_AI_KEY", raising=False)
+    srv = HTTPServer(("127.0.0.1", 0), _LLM)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    _LLM.replies, _LLM.seen = [], []
+    c = TestClient(api_main.app)
+    c.url, c.dir = f"http://127.0.0.1:{srv.server_port}/v1", tmp_path
+    yield c
+    srv.shutdown()
+
+
+def form(c, **kw):
+    return {"enabled": True, "base_url": c.url, "model": "m1", "timeout_s": 30, "key": None} | kw
+
+
+def test_ai_settings_apply_at_once_and_never_return_key(ai):
+    assert not llm.public()["enabled"]
+    r = ai.post("/api/admin/ai", json=form(ai, base_url=ai.url + "/chat/completions/", key=" sk-1 "))
+    assert r.status_code == 200 and r.json()["ai"]["enabled"] and r.json()["base_url"] == ai.url and r.json()["key_state"] == "saved"
+    assert "sk-1" not in r.text + ai.get("/api/admin/ai").text
+    _LLM.replies = ["正常", "正常"]
+    assert llm.chat("s", "u") == "正常" and _LLM.seen[-1][1] == "Bearer sk-1"           # 没有重启
+    ai.post("/api/admin/ai", json=form(ai, model="m2"))                                  # 留空沿用密钥
+    llm.chat("s", "u")
+    assert _LLM.seen[-1][1] == "Bearer sk-1" and _LLM.seen[-1][2]["model"] == "m2"
+    if os.name == "posix":
+        assert (ai.dir / "ai.local.yaml").stat().st_mode & 0o077 == 0
+    assert ai.post("/api/admin/ai", json=form(ai, key="")).json()["key_state"] == "none"
+    assert not ai.post("/api/admin/ai", json=form(ai, enabled=False)).json()["ai"]["enabled"]
+
+
+def test_ai_key_stays_with_its_service(ai, monkeypatch):
+    monkeypatch.setenv("FEEDNAV_AI_KEY", "env-k")
+    assert ai.post("/api/admin/ai", json=form(ai)).json()["key_state"] == "env"
+    ai.post("/api/admin/ai", json=form(ai, base_url="http://10.9.9.9/v1", key="sk-2"))
+    _LLM.replies = ["正常"]
+    assert ai.post("/api/admin/ai/test", json=form(ai)).json()["ok"]                     # 测试别的地址：不带已保存的密钥，也不改设置
+    assert _LLM.seen[-1][1] is None and ai.get("/api/admin/ai").json()["base_url"] == "http://10.9.9.9/v1"
+    assert ai.post("/api/admin/ai", json=form(ai)).json()["key_state"] == "none"
+    # 手工改了文件里的地址，密钥也不跟过去
+    ai.post("/api/admin/ai", json=form(ai, key="sk-3"))
+    p = ai.dir / "ai.local.yaml"
+    p.write_text(p.read_text(encoding="utf-8").replace(f"base_url: {ai.url}", "base_url: http://10.9.9.9/v1"), encoding="utf-8")
+    assert llm.settings()["key"] is None and llm.settings()["key_state"] == "unreadable"
+
+
+def test_ai_settings_reject_bad_input_and_report_failures(ai):
+    for bad in ({"base_url": "10.0.0.8:8000"}, {"base_url": "ftp://a/v1"}, {"base_url": "http://u:p@a/v1"}, {"base_url": "http://a:99999/v1"},
+                {"model": " "}, {"timeout_s": 1}, {"key": "密钥"}):
+        assert ai.post("/api/admin/ai", json=form(ai, **bad)).status_code == 400, bad
+    assert not (ai.dir / "ai.local.yaml").exists()
+    _LLM.replies = [401, 404, 302]
+    got = [ai.post("/api/admin/ai/test", json=form(ai, key="sk-9")).json() for _ in range(3)]
+    assert [g["ok"] for g in got] == [False] * 3 and "密钥" in got[0]["message"] and "模型名" in got[1]["message"] and "跳转" in got[2]["message"]
+    assert "连接不上" in ai.post("/api/admin/ai/test", json=form(ai, base_url="http://127.0.0.1:1/v1")).json()["message"]
