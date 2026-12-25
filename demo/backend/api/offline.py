@@ -675,13 +675,15 @@ def situation_catalog():
 
 
 @router.get("/situation/values")
-def situation_values(block: str, segment_id: int | None = None):
-    """同一阶段参考轮开始前各判定量的范围；给了轮的编号时带上该轮的值。"""
+def situation_values(block: str, segment_id: int | None = None, window_s: float | None = None):
+    """同一阶段参考轮开始前各判定量的范围；给了轮的编号时带上该轮的值；给了 window_s 时只返回波动类的量，按这个统计时长。"""
+    if window_s is not None and not SI.window_range()[0] <= window_s <= SI.window_range()[1]:
+        raise HTTPException(400, "统计时长超出范围")
     con = _con()
     try:
         onto = _onto()
         rs = DI.rounds(con, onto)
-        return D.jsonable(SI.snapshot(onto, rs, DI._cache["key"], block, segment_id, set(D.offline_config()["extract"]["usage_for_experience"])))
+        return D.jsonable(SI.snapshot(onto, rs, DI._cache["key"], block, segment_id, set(D.offline_config()["extract"]["usage_for_experience"]), window_s))
     finally:
         con.close()
 

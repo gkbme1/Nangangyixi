@@ -125,6 +125,15 @@ def test_situation_in_distill_edit_trial_and_replay(env):
     v = env.get("/api/situation/values", params={"block": "A", "segment_id": sid}).json()
     assert len(v["cot"]["values"]) == 2 and v["cot"]["ref"][0] < v["cot"]["ref"][1]
 
+    vals = lambda w: env.get("/api/situation/values", params={"block": "A", "segment_id": sid, "window_s": w})
+    v5, v15 = v["cot_swing"], vals(900).json()                               # 时长不同，本轮值与参考范围跟着变
+    assert list(v15) == ["cot_swing"] and vals(300).json()["cot_swing"] == v5 and vals(5).status_code == 400
+    assert all(b >= a for a, b in zip(v5["values"], v15["cot_swing"]["values"])) and v15["cot_swing"]["ref"][1] >= v5["ref"][1]
+    lim = max(v5["values"]) + 0.05
+    sw = lambda w: t({"join": "and", "items": [{"q": "cot_swing", "op": "lt", "value": lim, "scope": "both", "window_s": w}]})
+    assert sw(300)["self"]["hit"] and sw(900)["self"]["leaves"][0]["values"] == v15["cot_swing"]["values"] and not any(x["short"] for x in sw(900)["reference"])
+    assert sw(900)["self"]["hit"] == (max(v15["cot_swing"]["values"]) < lim)
+
     case = post(env, sid, "save", rule=r["rule"]).json()
     it = env.post(f"/api/experiences/{case['id']}/induce").json()
     assert "h.cot_avg" in it["attrs"]["conditions"]
@@ -132,6 +141,12 @@ def test_situation_in_distill_edit_trial_and_replay(env):
     never = {"join": "and", "items": [*r["rule"]["situation"]["items"][:2], {**cot, "value": 900}]}
     d = edit(situation=never).json()["attrs"]
     assert "h.cot_avg >= 900" in d["conditions"] and "不低于 900 ℃" in d["text"] and "规程下限" not in d["text"]       # 总结开头一起改
+    swing = lambda w, x: {"join": "and", "items": [{"q": "cot_swing", "op": "lt", "value": x, "scope": "both", "window_s": w}]}
+    d = edit(situation=swing(300, 9)).json()["attrs"]                        # 旧版本保存的总结没写时长，改条件时也要认得出
+    d = edit(text=d["text"].replace("前 5 分钟内 COT", " COT")).json()["attrs"]
+    d = edit(situation=swing(600, 4)).json()["attrs"]
+    assert "swing(h.cot_avg, 600) < 4" in d["conditions"] and "前 10 分钟内 COT 波动 小于 4 ℃" in d["text"] and "小于 9" not in d["text"]
+    edit(situation=never)
     assert edit(conditions="no_such == 1").status_code == 400 and edit(conditions="hv_level ==").status_code == 400
     assert edit(situation={"join": "and", "items": [{"q": "p_feed_step", "op": "gt", "value": 1}]}).status_code == 400
     env.post(f"/api/experiences/{it['id']}/status", json={"status": "confirmed"})
@@ -212,15 +227,16 @@ def test_llm_reviews_edited_text_and_lists_differences(env, tmp_path, monkeypatc
         sit = lambda *x: {"join": "and", "items": [*now["situation"]["items"], *x]}
         ai = lambda **k: json.dumps({"situation": now["situation"], "skeleton": now["skeleton"], "params": now["params"], "unmapped": []} | k, ensure_ascii=False)
         ask = lambda t: post(env, sid, "rule", text=t, rule=now)
-        swing = {"q": "cot_swing", "op": "lt", "value": 3, "scope": "both"}
-        _LLM.replies = [ai(), "<think>…</think>```json\n" + ai(situation=sit(swing), params={**now["params"], "feed_step": "2.5", "x": 1}, unmapped=["投料前 10 分钟"]) + "\n```",
-                        ai(situation=sit({"q": "made_up", "op": "gt", "value": 1}), skeleton=["FUEL_UP", "FEED_UP", "EVIL"], params={**now["params"], "fuel_delay_s": 84}), 401, "不是 JSON"]
+        swing = {"q": "cot_swing", "op": "lt", "value": 3, "scope": "both", "window_s": 600}
+        _LLM.replies = [ai(), "<think>…</think>```json\n" + ai(situation=sit(swing), params={**now["params"], "feed_step": "2.5", "x": 1}, unmapped=["风很大"]) + "\n```",
+                        ai(situation=sit({"q": "made_up", "op": "gt", "value": 1}), skeleton=["FUEL_UP", "FEED_UP", "EVIL"], params={**now["params"], "fuel_delay_s": 84}),
+                        ai(situation=sit({**swing, "window_s": None})), 401, "不是 JSON"]
         same = ask(post(env, sid, "check", rule=now).json()["text"]).json()
         assert same["changes"] == [] and same["rule"] == now and not any("没有进入规则" in w for w in same["warnings"])
-        r = ask("投料前 10 分钟 COT 波动小于 3 度，每炉膛提量 2.5 t/h").json()
+        r = ask("投料前 10 分钟 COT 波动小于 3 度，风很大，每炉膛提量 2.5 t/h，注意 45 号阀").json()
         assert [(c["label"], c["old"], c["new"]) for c in r["changes"]] == [
-            ("条件", None, "两炉膛 COT 波动 小于 3 ℃"), ("每轮提量", f"{now['params']['feed_step']:g} t/h/炉膛", "2.5 t/h/炉膛")]
-        assert r["missing"] == ["投料前 10 分钟"] and any("10 没有进入规则" in w for w in r["warnings"])       # 不只靠大模型自报
+            ("条件", None, "两炉膛前 10 分钟内 COT 波动 小于 3 ℃"), ("每轮提量", f"{now['params']['feed_step']:g} t/h/炉膛", "2.5 t/h/炉膛")]
+        assert r["missing"] == ["风很大"] and any("数值 45 没有进入规则" in w for w in r["warnings"])       # 不只靠大模型自报
         assert "COT 波动 小于 3 ℃" in r["text"] and "x" not in r["rule"]["params"]
         path, auth, body = _LLM.seen[-1]
         assert path == "/v1/chat/completions" and auth == "Bearer k-test" and body["model"] == "m1" and "cot：COT" in body["messages"][0]["content"]
@@ -228,6 +244,7 @@ def test_llm_reviews_edited_text_and_lists_differences(env, tmp_path, monkeypatc
         r = ask("先加燃料").json()
         assert r["rule"]["skeleton"] == ["FUEL_UP", "FEED_UP"] and r["rule"]["params"]["fuel_delay_s"] == -84 and "动作顺序" in [c["label"] for c in r["changes"]]
         assert any("不认识的判定量" in w for w in r["warnings"])
+        assert "前 5 分钟内 COT 波动" in ask("COT 波动小于 3 度").json()["text"]                   # 没说时长：默认 5 分钟
         for _ in range(2):                                                               # 调用失败：不改规则，不猜
             r = ask("x")
             assert r.status_code == 400 and "规则没有改动" in r.json()["detail"] and "k-test" not in r.text

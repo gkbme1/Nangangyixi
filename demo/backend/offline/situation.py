@@ -3,7 +3,8 @@
 条件组（页面编辑的形式）：
   组    {"join": "and" | "or", "items": [组或条件, …]}
   条件  {"q": 判定量, "op": gt/ge/lt/le/between/eq/ne, "value": 数值 | 可选值 | [下限, 上限] | {"limit": 限值名, "offset": 数},
-         "scope": both | any（炉膛量）, "hold_s": 持续秒数}
+         "scope": both | any（炉膛量）, "hold_s": 持续秒数,
+         "window_s": 统计时长秒数（波动类的量）}
 只存表达式（attrs.conditions / trigger），条件组每次由表达式还原，不会出现两份不一致。
 """
 from __future__ import annotations
@@ -32,14 +33,36 @@ def quantities() -> dict[str, dict]:
     return cfg()["quantities"]
 
 
+_SWING = re.compile(r"^swing\((.+),\s*(\d+(?:\.\d+)?)\)$")
+
+
+def window_of(q: dict) -> float | None:
+    """波动类的量：配置表达式末尾的秒数是默认统计时长，每个条件可以另填。其他量返回 None。"""
+    m = _SWING.match(q["expr"])
+    return _num(m[2]) if m else None
+
+
+def window_range() -> list:
+    return cfg().get("window_s") or [60, 1800]          # 旧的现场配置里没有这一项
+
+
+def quantity(x: dict, named: bool = True) -> dict:
+    """条件所用的判定量；填了统计时长的，表达式和名称都换成该时长。"""
+    q, w = quantities()[x["q"]], x.get("window_s")
+    if w is None or window_of(q) is None:
+        return q
+    return {**q, "expr": f"swing({_SWING.match(q['expr'])[1]}, {_g(w)})", "label": f"前 {_dur(w)}内 {q['label']}" if named else q["label"]}
+
+
 def catalog(onto: Ontology) -> dict:
     """页面的可选项；限值带上本体里的当前数值。"""
     eng = Engine(onto)
     out = []
     for k, q in quantities().items():
         lim = {n: eng.eval(_limit(a)) for n, a in (q.get("limits") or {}).items()}
-        out.append({"id": k, **{x: q.get(x) for x in ("group", "label", "unit", "per", "values", "note")}, "risk": bool(q.get("risk")), "hold": can_hold(k), "limits": lim})
-    return {"quantities": out, "max_hold_s": cfg()["max_hold_s"], "max_depth": cfg()["max_depth"]}
+        out.append({"id": k, **{x: q.get(x) for x in ("group", "label", "unit", "per", "values", "note")}, "risk": bool(q.get("risk")), "hold": can_hold(k), "limits": lim}
+                   | ({"window_s": w, "note": None} if (w := window_of(q)) else {"window_s": None}))
+    return {"quantities": out, "max_hold_s": cfg()["max_hold_s"], "max_depth": cfg()["max_depth"], "window_range": window_range()}
 
 
 # ------------------------------------------------------------------ 整理与校验
@@ -97,6 +120,8 @@ def clean(t, depth: int = 0):
             out["value"] = _num(v)
     if q.get("per") == "hearth":
         out["scope"] = "any" if t.get("scope") == "any" else "both"
+    if (w := window_of(q)) is not None:                 # 没给用默认；给了但没填好的留空，由 problems() 指出
+        out["window_s"] = _num(t["window_s"]) if "window_s" in t else w
     h = _num(t.get("hold_s"))
     if h and h > 0 and can_hold(t["q"]):
         out["hold_s"] = h
@@ -121,7 +146,13 @@ def problems(t, risk: bool = False) -> list[str]:
     if deep(t) > c["max_depth"]:
         err.append(f"条件组最多嵌套 {c['max_depth']} 层")
     for x in ls:
-        q, v = quantities()[x["q"]], x["value"]
+        q, v = quantity(x), x["value"]
+        if "window_s" in x:
+            lo, hi = window_range()
+            if x["window_s"] is None:
+                err.append(f"“{q['label']}”的统计时长没有填")
+            elif not lo <= x["window_s"] <= hi:
+                err.append(f"“{q['label']}”的统计时长应在 {lo / 60:g}～{hi / 60:g} 分钟之间")
         if q.get("risk") and not risk:
             err.append(f"“{q['label']}”只能用于风险经验")
         if v is None or (isinstance(v, list) and None in v):
@@ -152,7 +183,7 @@ def _value(q: dict, v) -> str:
 
 
 def leaf_expr(x: dict) -> str:
-    q, v = quantities()[x["q"]], x["value"]
+    q, v = quantity(x), x["value"]
     if x["op"] == "between":
         s = f"{_g(v[0])} <= {q['expr']} < {_g(v[1])}"
     else:
@@ -216,9 +247,14 @@ def _tree(n):
     else:
         q, x["op"], x["value"] = n.left, names.get(type(n.ops[0])), None
     src = ast.unparse(q)
+    sw = _SWING.match(src)
     for k, c in quantities().items():
+        if sw and window_of(c) is not None:             # 统计时长不同也是同一个量
+            c = quantity({"q": k, "window_s": float(sw[2])})
         if ast.unparse(ast.parse(c["expr"], mode="eval").body) == src and (c.get("per") == "hearth") == ("scope" in x):
             x["q"] = k
+            if window_of(c) is not None:
+                x["window_s"] = window_of(c)
             break
     else:
         raise _No
@@ -255,8 +291,8 @@ def _dur(s: float) -> str:
     return f"{s / 60:g} 分钟" if s >= 60 and s % 30 == 0 else f"{s:g} 秒"
 
 
-def leaf_text(x: dict) -> str:
-    q, v = quantities()[x["q"]], x["value"]
+def leaf_text(x: dict, window: bool = True) -> str:
+    q, v = quantity(x, window), x["value"]
     u = q.get("unit") or ""
     u = u if u in ("", "%") else f" {u}"
     if q.get("values"):
@@ -271,16 +307,17 @@ def leaf_text(x: dict) -> str:
     return (SCOPE[x["scope"]] + (" " if s[0].isascii() else "") if "scope" in x else "") + s + (f" 持续 {_dur(x['hold_s'])}" if x.get("hold_s") else "")
 
 
-def text(t) -> str:
+def text(t, window: bool = True) -> str:
     if not t:
         return "不限工况"
     if not is_group(t):
-        return leaf_text(t)
-    return ("、" if t["join"] == "and" else " 或 ").join(f"（{text(i)}）" if is_group(i) else text(i) for i in t["items"])
+        return leaf_text(t, window)
+    return ("、" if t["join"] == "and" else " 或 ").join(f"（{text(i, window)}）" if is_group(i) else text(i, window) for i in t["items"])
 
 
-def head(t, end: str = "：") -> str:
-    s = text(t)
+def head(t, end: str = "：", window: bool = True) -> str:
+    """window=False 是旧版本的写法（不写统计时长），只用来认出以前保存的总结。"""
+    s = text(t, window)
     return s + ("" if re.search(r"[一-鿿）]$", s) else " ") + "时" + end
 
 
@@ -379,7 +416,8 @@ def trial(onto: Ontology, rounds: list[dict], t: dict | None, raw: str | None = 
     eng = Engine(onto)
     ls = leaves(t)
     ex = [leaf_expr(x) for x in ls] if t else [raw] if raw else []
-    qs = [quantities()[x["q"]] for x in ls]
+    qs = [quantity(x) for x in ls]
+    win = [q for q in qs if window_of(q)]
     pr = Primer(eng, ex + [("both(%s > 0)" if q.get("per") else "%s > 0") % q["expr"] for q in qs if not q.get("values")])
     out, me = [], None
     for r in rounds:
@@ -393,7 +431,7 @@ def trial(onto: Ontology, rounds: list[dict], t: dict | None, raw: str | None = 
             except (ExprError, KeyError, TypeError):
                 ok.append(False)
         hit = _holds(t, {id(x): o for x, o in zip(ls, ok)}) if t else all(ok)
-        out.append({"batch": r["batch"], "no": r["no"], "hit": hit})
+        out.append({"batch": r["batch"], "no": r["no"], "hit": hit, "short": any(None in _values(eng, q, ctx) for q in win)})
         if r["segment_id"] == seg:
             me = {"hit": hit, "leaves": [{"ok": o, "values": _values(eng, q, ctx)} for o, q in zip(ok, qs)]}
     return {"rounds": out, "self": me}
@@ -403,30 +441,35 @@ _snap: dict = {}
 _mu = threading.Lock()                # 页面会同时来几个请求：同一份统计只算一次
 
 
-def snapshot(onto: Ontology, rounds: list[dict], key, blk: str, seg: int | None, use: set[str]) -> dict:
-    """各判定量：同一阶段参考轮开始前的范围（供填阈值时参考）；给了 seg 时带上该轮的值。"""
+def snapshot(onto: Ontology, rounds: list[dict], key, blk: str, seg: int | None, use: set[str], window: float | None = None) -> dict:
+    """各判定量：同一阶段参考轮开始前的范围（供填阈值时参考）；给了 seg 时带上该轮的值。给了 window 时只算波动类的量，按这个统计时长。"""
     with _mu:
-        rows = _rows(onto, rounds, key, blk)
+        rows = _rows(onto, rounds, key, blk, window)
     good = [rows[r["segment_id"]] for r in rounds if r["block"] == blk and r["usage"] in use]
     out = {}
-    for k in (k for k, q in quantities().items() if not q.get("risk")):
+    for k in _measured(window):
         num = [v for g in good for v in g[k] if isinstance(v, (int, float))]
         out[k] = {"values": rows[seg][k] if seg in rows else None, "ref": [min(num), max(num)] if num else None}
     return out
 
 
-def _rows(onto: Ontology, rounds: list[dict], key, blk: str) -> dict:
-    if _snap.get("key") != key:
+def _measured(window: float | None) -> dict[str, dict]:
+    qs = {k: q for k, q in quantities().items() if not q.get("risk")}
+    return qs if window is None else {k: quantity({"q": k, "window_s": window}) for k, q in qs.items() if window_of(q) is not None}
+
+
+def _rows(onto: Ontology, rounds: list[dict], key, blk: str, window: float | None) -> dict:
+    if _snap.get("key") != key or len(_snap) > 60:
         _snap.clear()
         _snap["key"] = key
-    if blk not in _snap:
+    if (blk, window) not in _snap:
         eng = Engine(onto)
-        qs = {k: q for k, q in quantities().items() if not q.get("risk")}
+        qs = _measured(window)
         pr = Primer(eng, [("both(%s > 0)" if q.get("per") else "%s > 0") % q["expr"] for q in qs.values() if not q.get("values")])
         rows = {}
         for r in rounds:
             if r["block"] == blk:
                 pr.at(r)
                 rows[r["segment_id"]] = {k: _values(eng, q, context(r)) for k, q in qs.items()}
-        _snap[blk] = rows
-    return _snap[blk]
+        _snap[blk, window] = rows
+    return _snap[blk, window]

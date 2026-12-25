@@ -561,7 +561,7 @@ class NavSession:
         from ..offline import situation as SI
         out = []
         for x in SI.leaves(SI.tree(expr)) if expr else []:
-            q = SI.quantities()[x["q"]]
+            q = SI.quantity(x)
             v = [f"{i:.4g}" if isinstance(i, (int, float)) else str(i) for i in SI._values(self.eng, q, ctx) if i is not None]
             if v:
                 out.append(f"{q['label']} {' / '.join(v)} {q.get('unit') or ''}".strip())

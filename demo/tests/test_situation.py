@@ -107,6 +107,32 @@ def test_swing_is_max_minus_min_in_window():
     assert bool(e._val(e.eval(ex))) and e._val(e.eval("swing(h.cot_avg, 300)", {"h": e.hearths[0]})) == pytest.approx(2.5)
 
 
+def test_swing_window_is_part_of_the_condition(monkeypatch):
+    sw = {"q": "cot_swing", "op": "lt", "value": 3, "scope": "both"}
+    w = lambda *a: SI.clean(G("and", {**sw, **({"window_s": a[0]} if a else {})}))
+    assert w()["items"][0]["window_s"] == 300 and SI.expr(w()) == "both(swing(h.cot_avg, 300) < 3)"          # 没给用默认，旧经验含义不变
+    t = w(600)
+    assert SI.expr(t) == "both(swing(h.cot_avg, 600) < 3)" and SI.tree(SI.expr(t)) == t and SI.text(t) == "两炉膛前 10 分钟内 COT 波动 小于 3 ℃"
+    assert SI.text(t, False) == "两炉膛 COT 波动 小于 3 ℃"                                                  # 认旧总结用
+    assert SI.tree("not both(not 1 <= swing(h.cot_avg, 90) < 3)")["items"][0] == {**sw, "op": "between", "value": [1, 3], "scope": "any", "window_s": 90}
+    assert SI.tree("both(swing(h.cot_avg, 5) < 3)") is None and SI.tree("both(swing(h.fg_p_vote, 300) < 3)") is None
+    assert "没有填" in SI.problems(w(None))[0] and "1～30 分钟" in SI.problems(w(10))[0] and SI.problems(w(1801)) and not SI.problems(w(1800))
+    assert "window_s" not in SI.clean(G("and", {**COT, "window_s": 600}))["items"][0]
+    c = {q["id"]: q["window_s"] for q in SI.catalog(load_definitions())["quantities"]}
+    assert c["cot_swing"] == 300 and c["cot_slope"] is None
+    old = {k: v for k, v in SI.cfg().items() if k != "window_s"}                                             # 旧现场配置没有范围这一项
+    monkeypatch.setattr(SI, "cfg", lambda: old)
+    assert SI.problems(w(1801)) and not SI.problems(w(600))
+
+    e, ex = Engine(load_definitions()), ["both(swing(h.cot_avg, 300) < 3)", "both(swing(h.cot_avg, 600) < 3)", "both(swing(h.cot_avg, 900) < 3)"]
+    data = {t: np.full(700, 790.0) for t in e.expr_tags(ex[0])}
+    for x in data.values():
+        x[200] = 796.0                                                                                       # 约 8 分钟前跳过一下
+    e.prime(data, ex)
+    assert [bool(e._val(e.eval(x))) for x in ex] == [True, False, False]
+    assert np.isnan(e._val(e.eval("swing(h.cot_avg, 900)", {"h": e.hearths[0]})))                             # 数据不够长：算不出，不当作平稳
+
+
 def test_upgrade_adds_new_quantities_to_kept_config(tmp_path, monkeypatch):
     from backend.offline import data as D
     (tmp_path / "offline.yaml").write_text("situation: {max_hold_s: 60, max_conditions: 5, max_depth: 2, quantities: {cot: {group: 炉膛, label: 出口温度, expr: h.cot_avg, per: hearth}}}", encoding="utf-8")

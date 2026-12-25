@@ -427,8 +427,9 @@ def update(con: sqlite3.Connection, oid: str, changes: dict, user: str | None = 
         if not risk:
             d["attrs"]["hv_level"] = SI.hv_of(t)
             txt = changes.get("text") or d["attrs"].get("text") or ""
-            if old and txt.startswith(SI.head(old)):
-                changes["text"] = SI.head(t) + txt[len(SI.head(old)):]
+            was = next((h for h in (SI.head(old), SI.head(old, window=False)) if txt.startswith(h)), None) if old else None
+            if was:
+                changes["text"] = SI.head(t) + txt[len(was):]
     bad = set(changes) - EDITABLE
     if bad:
         raise ValueError(f"不可编辑的字段 {sorted(bad)}")

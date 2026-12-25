@@ -86,6 +86,7 @@ situation:
   max_hold_s: 1800
   max_conditions: 20
   max_depth: 3
+  window_s: [60, 1800]              # 波动类条件可填的统计时长范围，秒；在线只保证留有最近 1800 秒的数据，上限不要再加大
   quantities:
     hv_level:      {group: 工况, label: 热值, expr: hv_level, values: [低, 正常, 高]}
     hv_value:      {group: 工况, label: 热值数值, expr: hv_value}
@@ -97,7 +98,7 @@ situation:
     cot:       {group: 炉膛, label: COT, expr: h.cot_avg, per: hearth, unit: ℃,
                 limits: {规程下限: [PROC-COT, low], 规程上限: [PROC-COT, high]}}
     cot_slope: {group: 炉膛, label: COT 变化率, expr: "slope(h.cot_avg, 60)", per: hearth, unit: ℃/min}
-    cot_swing: {group: 炉膛, label: COT 波动, expr: "swing(h.cot_avg, 300)", per: hearth, unit: ℃, note: 本轮动作开始前 5 分钟内最高减最低}
+    cot_swing: {group: 炉膛, label: COT 波动, expr: "swing(h.cot_avg, 300)", per: hearth, unit: ℃}      # 末尾 300 是默认统计时长（秒），每个条件可另填
     feed_pv:   {group: 炉膛, label: 进料量, expr: h.feed_pv, per: hearth, unit: t/h}
     qic_op:    {group: 炉膛, label: 底部燃料输出, expr: h.qic_op, per: hearth, unit: "%"}
     fg_p:      {group: 炉膛, label: 底部燃料气压力, expr: h.fg_p_vote, per: hearth, unit: kPa, limits: {低低联锁值: [LIMIT-03]}}

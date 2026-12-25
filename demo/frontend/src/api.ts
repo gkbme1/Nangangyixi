@@ -167,18 +167,19 @@ export type Scenes = { note?: string; categories: { id: string; name: string; no
   credibility: Record<string, { batches: number; rounds: number }>; min_batches: number; min_rounds: number; counts: Record<string, number> }
 /** 当前情况：条件组（与 / 或，可嵌套）。只在页面与接口间使用，保存时转成本体表达式 */
 export type SitLeaf = { q: string; op: 'gt' | 'ge' | 'lt' | 'le' | 'between' | 'eq' | 'ne'
-  value: number | string | null | (number | null)[] | { limit: string; offset: number }; scope?: 'both' | 'any'; hold_s?: number }
+  value: number | string | null | (number | null)[] | { limit: string; offset: number }; scope?: 'both' | 'any'; hold_s?: number
+  window_s?: number | null }                  // 统计时长（秒），只有波动类的量有
 export type SitGroup = { join: 'and' | 'or'; items: (SitGroup | SitLeaf)[] }
 export type Situation = SitGroup
 export type SitQuantity = { id: string; group: string; label: string; unit: string | null; per: string | null; values: string[] | null
-  note: string | null; risk: boolean; hold: boolean; limits: Record<string, number> }
+  note: string | null; risk: boolean; hold: boolean; limits: Record<string, number>; window_s: number | null }   // window_s：默认统计时长
 export type SitValues = Record<string, { values: (number | string | null)[] | null; ref: [number, number] | null }>
-export type SitHit = { batch: string; no: number; hit: boolean }
+export type SitHit = { batch: string; no: number; hit: boolean; short: boolean }   // short：波动的统计时长内数据不全
 export type SitTrial = { text: string; reference: SitHit[]; problem: SitHit[]
   self: { hit: boolean; leaves: { ok: boolean; values: (number | string | null)[] }[] } | null }
 export const situation = {
-  catalog: () => get<{ quantities: SitQuantity[]; max_hold_s: number; max_depth: number }>('/api/situation/catalog'),
-  values: (block: string, seg?: number) => get<SitValues>(`/api/situation/values?block=${block}${seg ? `&segment_id=${seg}` : ''}`),
+  catalog: () => get<{ quantities: SitQuantity[]; max_hold_s: number; max_depth: number; window_range: [number, number] }>('/api/situation/catalog'),
+  values: (block: string, seg?: number, window?: number) => get<SitValues>(`/api/situation/values?block=${block}${seg ? `&segment_id=${seg}` : ''}${window ? `&window_s=${window}` : ''}`),
   trial: (b: { block: string; situation?: Situation | null; expr?: string; segment_id?: number; risk?: boolean }) => send<SitTrial>('POST', '/api/situation/trial', b),
 }
 /** 单轮提炼：事实、总结、结构化规则 */

@@ -155,13 +155,30 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const tri = await page.locator('.sit-trial').innerText()
   await shot('off4_situation')
   await page.waitForFunction(() => document.querySelector('.distill-text').value.includes('低低联锁值+20'))
+  // 4b3. COT 波动的统计时长可填：本轮值按新时长重算，文字跟着变
+  await page.locator('.sit-head').getByRole('button', { name: '+ 条件', exact: true }).click()
+  const sw = page.locator('.sit-leaf').last()
+  await sw.getByLabel('判定量').selectOption('cot_swing')
+  await sw.getByLabel('数值').fill('30')
+  await sw.locator('.sit-info b').waitFor()
+  const at5 = await sw.locator('.sit-info b').innerText()
+  await sw.getByLabel('统计时长（分钟）').fill('10')
+  await page.waitForFunction((x) => { const b = [...document.querySelectorAll('.sit-leaf')].pop().querySelector('.sit-info b'); return b && b.textContent !== x }, at5)
+  await sw.locator('.sit-info', { hasText: '参考轮' }).waitFor()
+  await page.waitForFunction(() => document.querySelector('.distill-text').value.includes('前 10 分钟内 COT 波动'))
+  const at10 = await sw.locator('.sit-info b').innerText()
+  await shot('off4_window')
+  await sw.getByLabel('统计时长（分钟）').fill('')
+  await page.locator('.modal p.error', { hasText: '统计时长没有填' }).waitFor()
+  const noSave = await page.getByRole('button', { name: '存为历史案例' }).isDisabled()
+  check('离线4b COT 波动时长可填', at5 !== at10 && noSave, `5 分钟 ${at5}；10 分钟 ${at10}`)
   check('离线4b 当前情况条件组', /参考轮 \d+\/\d+ 符合/.test(tri), tri.match(/本阶段.*/)?.[0])
 
   // 4c. 界面配置 AI：测试连接 → 保存即生效（不重启）→ 改文字 → 核对差异 → 采用
   const stub = require('http').createServer((q, r) => { let b = ''; q.on('data', (x) => (b += x)); q.on('end', () => {
     const sys = JSON.parse(b).messages[0].content
-    const out = sys.includes('JSON') ? JSON.stringify({ situation: { join: 'and', items: [{ q: 'hv_level', op: 'eq', value: '正常' }, { q: 'load_pct', op: 'between', value: [0, 70] }, { q: 'cot_swing', op: 'lt', value: 5, scope: 'both' }] },
-      skeleton: ['FEED_UP', 'FUEL_UP'], params: { feed_step: 3, fuel_ratio: 2.5, fuel_delay_s: 60, wait_min: 2 }, unmapped: ['投料前 10 分钟'] }) : '正常'
+    const out = sys.includes('JSON') ? JSON.stringify({ situation: { join: 'and', items: [{ q: 'hv_level', op: 'eq', value: '正常' }, { q: 'load_pct', op: 'between', value: [0, 70] }, { q: 'cot_swing', op: 'lt', value: 5, scope: 'both', window_s: 600 }] },
+      skeleton: ['FEED_UP', 'FUEL_UP'], params: { feed_step: 3, fuel_ratio: 2.5, fuel_delay_s: 60, wait_min: 2 }, unmapped: ['风很大时先不做'] }) : '正常'
     r.end(JSON.stringify({ choices: [{ message: { content: out } }] })) }) })
   await new Promise((r) => stub.listen(0, '127.0.0.1', r))
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#3')}`)
@@ -179,7 +196,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await dlg.getByRole('button', { name: '保存' }).click()
   await page.waitForFunction(() => !document.querySelector('.distill-text').readOnly)
   if (await dlg.count()) await page.locator('.modal').last().getByRole('button', { name: '关闭' }).click()
-  await page.locator('.distill-text').fill('热值正常、负荷 0～70% 时，投料前 10 分钟 COT 波动小于 5 度：每炉膛提量 3 t/h，60 s 后按 2.5 %/(t/h) 跟燃料，等待 2 min。')
+  await page.locator('.distill-text').fill('热值正常、负荷 0～70% 时，投料前 10 分钟 COT 波动小于 5 度：风很大时先不做，每炉膛提量 3 t/h，60 s 后按 2.5 %/(t/h) 跟燃料，等待 2 min。')
   const lock4 = await page.getByRole('button', { name: '存为历史案例' }).isDisabled()
   await page.getByRole('button', { name: '让 AI 更新规则' }).click()
   const rev4 = await page.locator('.distill-review').innerText()
@@ -187,7 +204,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.getByRole('button', { name: '采用这些修改' }).click()
   await page.waitForFunction(() => document.querySelector('.distill-text').value.includes('COT 波动 小于 5'))
   const save4 = await page.getByRole('button', { name: '存为历史案例' }).isEnabled()
-  check('离线4d 改文字由 AI 解析并确认', lock4 && save4 && /COT 波动/.test(rev4) && /规则表达不了/.test(rev4) && /10 没有进入规则/.test(rev4), rev4.replace(/\s+/g, ' ').slice(0, 120))
+  check('离线4d 改文字由 AI 解析并确认', lock4 && save4 && /COT 波动/.test(rev4) && /规则表达不了/.test(rev4) && /前 10 分钟内 COT 波动/.test(rev4) && !/没有进入规则/.test(rev4), rev4.replace(/\s+/g, ' ').slice(0, 120))
   const cfg4 = await api('/api/admin/ai')
   const off4 = await api('/api/admin/ai', { ...cfg4, enabled: false, key: '' })
   stub.close()
