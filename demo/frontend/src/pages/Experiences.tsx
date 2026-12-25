@@ -101,6 +101,17 @@ export default function ExperiencesPage() {
       <p className="muted">{tab === 'case' ? '历史案例只记录某一轮实际怎么做、结果如何。至少两个参考批次有相似做法，才能归纳为候选经验。'
         : tab === 'fact' ? '历史上做过，但没有找到稳定的触发条件。只作记录，不能确认，也不会发布；专家补充条件后才成为草稿。'
         : '发布之前都是候选经验，仅供参考；统计值来自历史做法，不是规程，也不代替联锁。'}</p>
+      {tab !== 'case' && tab !== 'fact' && <details className="pick-rule">
+        <summary>多条经验同时适用时，在线只给 1 条主建议，最多附带 1 条可选做法 <span className="muted">怎么选</span></summary>
+        <p>只在已发布、且当前情况符合适用条件的工况适用型经验里选，按下面的顺序比较，前一项分不出先后才看下一项：</p>
+        <ol>
+          <li><b>做法一致</b>　本次投料已采用某种做法（先提量或先加燃料）时，后续优先保持同一做法。</li>
+          <li><b>推荐级别</b>　专家定为“推荐”的优先于“可选”。</li>
+          <li><b>匹配程度</b>　当前工况与证据覆盖的工况、专家补充的辅助条件对得上的比例越高越优先。</li>
+          <li><b>样本批次数</b>　支撑的批次越多越优先。</li>
+        </ol>
+        <p className="muted">可选做法是排在后面、动作顺序与主建议不同的第一条。选用的理由写在导航页建议卡的“依据”里。风险经验和操作提示不参与排序，符合条件时单独提示。</p>
+      </details>}
 
       <div className="stage-tabs" role="group" aria-label="投料阶段">
         <button className={`stage-tab ${cur === 'all' ? 'on' : ''}`} aria-pressed={cur === 'all'} onClick={() => pick('all')}><b>全部阶段</b><span>{shown.length} 条</span></button>

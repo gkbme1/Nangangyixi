@@ -66,6 +66,15 @@ def rank_key(e: Obj, ctx: dict[str, Any], prefer: str | None = None, eng: Engine
             -e.attrs.get("effect", {}).get("batches", 0), e.id)
 
 
+RANK_BY = ("practice", "level", "match", "batches", "id")      # 与 rank_key 各项一一对应
+
+
+def decided_by(first: Obj, second: Obj, ctx: dict[str, Any], prefer: str | None = None, eng: Engine | None = None) -> str:
+    """第一名凭哪一项排在第二名前面：直接比较 rank_key，取第一个不同的项。只用于说明，不参与排序。"""
+    a, b = (rank_key(e, ctx, prefer, eng) for e in (first, second))
+    return next((n for n, x, y in zip(RANK_BY, a, b) if x != y), "id")
+
+
 def in_range(e: Obj, ctx: dict[str, Any]) -> bool:
     """经验的已确认范围（证据批次覆盖的数值范围，如热值）：当前值超出则该经验不覆盖当前状态。"""
     for k, (lo, hi) in (e.attrs.get("range") or {}).items():

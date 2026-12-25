@@ -178,6 +178,30 @@ def test_practice_kept_and_option_line(lib):
     assert advice.practice(a) == "FEED_UP" and advice.practice(b) == "FUEL_UP"
 
 
+def test_selection_reason_matches_rank_key():
+    """择优说明：取第一名与第二名在排序依据上第一个不同的项；只有一条时不说明。"""
+    from backend.online.suggest import selection
+    from backend.ontology.model import Obj
+    mk = lambda i, first="FEED_UP", lv="推荐", nb=5, hv="正常": Obj(i, "Experience", i, {
+        "level": lv, "skeleton": [first], "scope": {"hv_level": {hv: 1}}, "effect": {"batches": nb}})
+    ctx = {"hv_level": "正常"}
+
+    def why(*es, prefer=None):
+        c = sorted(es, key=lambda o: advice.rank_key(o, ctx, prefer))
+        s = selection(c, ctx, prefer)
+        return c[0].id, s["by"], s["text"]
+    assert selection([], ctx, None) is None and selection([mk("a")], ctx, None) is None
+    i, by, t = why(mk("a", lv="可选"), mk("b", "FUEL_UP", nb=9), prefer="FEED_UP")                 # 做法一致先于级别、批次数
+    assert (i, by) == ("a", "practice") and t.startswith("同时适用 2 条已发布经验") and "保持本次做法（先提量）" in t
+    assert why(mk("a", lv="可选", nb=9), mk("b", hv="低"))[:2] == ("b", "level")
+    i, by, t = why(mk("a", hv="低", nb=9), mk("b"), mk("c", lv="可选"))
+    assert (i, by) == ("b", "match") and "同时适用 3 条" in t and "100%；次选 a 为 0%" in t
+    i, by, t = why(mk("a", nb=3), mk("b", nb=6))
+    assert (i, by) == ("b", "batches") and "6 批；次选 a 为 3 批" in t
+    assert why(mk("a"), mk("b"))[:2] == ("a", "id")
+    assert why(mk("a", "FUEL_UP", nb=3), mk("b", "FUEL_UP"), prefer="FEED_UP")[:2] == ("b", "batches")      # 都不是本次做法：不说“保持”
+
+
 def test_experience_confirmed_range_and_reference_cases(lib):
     """经验带已确认范围（证据热值 ± 余量）；参照案例从参考批次检索（概要设计 v0.3 §3.3.5）。"""
     import numpy as np

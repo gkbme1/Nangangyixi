@@ -259,6 +259,8 @@ export type Suggestion = {
   /** 可选做法：最多一条，一句话说明差异 */
   option?: { id: string; level: string; batches: number | null; text: string; full_text?: string } | null
   practice?: { symbol: string | null; kept: boolean }
+  /** 多条已发布经验同时适用时的择优说明；只有一条时为空 */
+  selection?: { n: number; by: 'practice' | 'level' | 'match' | 'batches' | 'id'; next: string; text: string } | null
   /** 覆盖情况（v0.3 §3.3.5、表 3-6）：uncovered = 无规则 / 经验覆盖（只给参照案例）；conflict = 规则冲突 */
   coverage?: { status: 'ok' | 'uncovered' | 'conflict'; text?: string; rules?: { id: string; applies: string | null }[] }
   cases?: RefCase[]

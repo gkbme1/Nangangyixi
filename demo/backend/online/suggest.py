@@ -34,6 +34,26 @@ def sig_value(eng, values, expr, binding=None, how="mean") -> float:
     return float(np.median(v) if how == "vote" else np.sum(v) if how == "sum" else np.mean(v))
 
 
+FIRST_TEXT = {"FEED_UP": "先提量", "FUEL_UP": "先加燃料", "COT_UP": "升 COT"}
+
+
+def selection(cands: list, ctx: dict, prefer: str | None, eng: Engine | None = None) -> dict | None:
+    """多条已发布经验同时适用时的择优说明；cands 已按 advice.rank_key 排好。只有一条时不说明。"""
+    if len(cands) < 2:
+        return None
+    a, b = cands[:2]
+    by = advice.decided_by(a, b, ctx, prefer, eng)
+    lv = lambda e: e.attrs.get("level") or e.attrs.get("level_suggested") or "未定"
+    pct = lambda e: "无工况记录" if (m := advice.match(e, ctx, eng)) is None else f"{m:.0%}"
+    nb = lambda e: e.attrs.get("effect", {}).get("batches", 0)
+    why = {"practice": lambda: f"保持本次做法（{FIRST_TEXT.get(prefer, prefer)}）",
+           "level": lambda: f"推荐级别更高（{lv(a)}；次选 {b.id} 为{lv(b)}）",
+           "match": lambda: f"匹配程度更高（{pct(a)}；次选 {b.id} 为 {pct(b)}）",
+           "batches": lambda: f"样本批次数更多（{nb(a)} 批；次选 {b.id} 为 {nb(b)} 批）",
+           "id": lambda: f"与次选 {b.id} 各项相同，按编号先后"}[by]()
+    return {"n": len(cands), "by": by, "next": b.id, "text": f"同时适用 {len(cands)} 条已发布经验，按排序规则优先选用本条：{why}"}
+
+
 class Builder:
     def __init__(self, onto: Ontology, eng: Engine, monitor: Monitor, cfg: dict, predictor: Predictor | None = None,
                  full_cfg: dict | None = None, sim_cfg: dict | None = None, profile=None):
@@ -129,6 +149,7 @@ class Builder:
         if res.status != "ok":                      # 无规则 / 经验覆盖，或规则冲突：不给数值建议
             return self._no_advice(code, round_no, ctx, res)
         ch = res.choice
+        picked = selection(cands, ctx, self.practice, self.e) if ch.kind == "experience" else None      # 要在下面记住做法之前算
         kept = bool(self.practice) and ch.kind == "experience" and advice.practice(ch.source) == self.practice
         if ch.kind == "experience" and self.practice is None:
             self.practice = advice.practice(ch.source)
@@ -160,6 +181,7 @@ class Builder:
         sug["checked_by"] = sorted({g.cid for g in self.mon.groups
                                     if not self.o.out(g.cid, "bound_to") or f"SFC:{code}" in self.o.out(g.cid, "bound_to")})
         sug["practice"] = {"symbol": advice.practice(ch.source) if ch.kind == "experience" else None, "kept": kept}
+        sug["selection"] = picked
         sug["option"] = self._option(ch, cands, p, feed_step)
         if low_confidence:                         # 预测置信度低：不显示预测、不做预测校验，只给规则 / 经验建议
             sug.update(prediction=None, violations=[], settle_s=None, alternative=None,

@@ -202,6 +202,7 @@ function TracePanel({ sessionId, sug }: { sessionId: number; sug: Suggestion }) 
       {open.basis && b && (
         <div className="trace-item">
           <b>{b.id}</b>（{b.type === 'Experience' ? `已发布 ${b.version}` : `默认规则 · ${b.version}`}）{b.name !== b.id ? human(b.name) : ''}
+          {sug.selection && <div className="trace-sub trace-pick">择优：{sug.selection.text}</div>}
           {b.text && <div className="trace-text">{human(b.text)}</div>}
           {b.evidence?.length > 0 && (
             <div className="trace-sub">证据批次：

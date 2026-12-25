@@ -466,3 +466,32 @@ def test_rule_conflict_and_feed_groups(db):
     o2.add(Obj("RULE-A2", "Rule", "RULE-A2", dict(r.attrs)))
     o2.rel("RULE-A2", "bound_to", "SFC:A")
     assert advice.resolve(o2, "A", {"hv_value": 1.0}, nav.eng).status == "ok"
+
+
+def test_selection_reason_on_suggestion(db):
+    """同时适用多条已发布经验：建议里带择优说明，第一轮不说“保持做法”，之后按本次做法选用时才说。"""
+    import copy
+    from backend.ontology.model import Obj
+    nav = NavSession("S1", db_path=db, persist=False, autopilot=True)
+    o = nav.onto = nav.builder.o = copy.deepcopy(nav.onto)
+
+    def add(i, first, level):
+        ob = Obj(i, "Experience", i, {"bind_to": "A", "level": level, "skeleton": first, "effect": {"batches": 3},
+                                      "params": {"feed_step": {"median": 2.0}, "fuel_ratio": {"median": 2.5}, "fuel_delay_s": {"median": 60 if first[0] == "FEED_UP" else -60}}}, "published")
+        o.add(ob)
+        o.rel(i, "bound_to", "SFC:A")
+    add("EXP-T1", ["FEED_UP", "FUEL_UP"], "推荐")
+    loop = lambda n: (n.current_suggestion or {}).get("kind") == "loop"
+    run(nav, until=loop)
+    s = nav.current_suggestion
+    assert s["generated_by"]["id"] == "EXP-T1" and s["selection"] is None                  # 只有一条：不加说明
+    values, rows, k = nav.eng.cur, [], s["round_no"]
+    add("EXP-T2", ["FUEL_UP", "FEED_UP"], "推荐")
+    build = lambda: nav.builder.build("A", values, rows, k, ["test"])
+    nav.builder.practice = None
+    o["EXP-T2"].attrs["level"] = "可选"
+    s = build()
+    assert s["generated_by"]["id"] == "EXP-T1" and s["selection"]["by"] == "level" and s["selection"]["n"] == 2 and s["option"]["id"] == "EXP-T2"
+    o["EXP-T1"].attrs["level"], o["EXP-T2"].attrs["level"] = "可选", "推荐"
+    s = build()
+    assert s["generated_by"]["id"] == "EXP-T1" and s["selection"]["by"] == "practice" and "先提量" in s["selection"]["text"]

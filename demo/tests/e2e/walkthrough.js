@@ -276,6 +276,16 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('off5_scenes')
   check('离线5c 工况场景', /数据不足/.test(sc1) && /DYN-A-LAG-F/.test(sc2) && /已发布/.test(sc2), sc1.replace(/\s+/g, ' ').slice(0, 60))
 
+  // 5f. 经验库：多条经验同时适用时怎么选（默认收起，点开看顺序）
+  await go(page, '/experiences')
+  const pr = page.locator('.pick-rule')
+  await pr.locator('summary').waitFor()
+  const shut = !(await pr.locator('ol').isVisible())
+  await pr.locator('summary').click()
+  const prT = await pr.locator('ol').innerText()
+  await shot('off5_pick_rule')
+  check('离线5f 择优规则说明', shut && ['做法一致', '推荐级别', '匹配程度', '样本批次数'].every((x, k, a) => prT.indexOf(x) > (k ? prT.indexOf(a[k - 1]) : -1)), prT.replace(/\s+/g, ' ').slice(0, 80))
+
   // 6. 本体浏览：循环块 A；原料总管供给 F-001、F-002
   await go(page, '/ontology')
   await page.waitForSelector('.sfc-strip .chip')
@@ -341,6 +351,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
     (!sug2.option || /可选做法/.test(card)),
     `预测带置信区间（COT ±${(sug2.confidence?.ci?.cot_gain ?? 0) * 100}% 增益）；${sug2.option ? `可选做法 ${sug2.option.id}：${sug2.option.text}` : '无可选做法（同块只有一条经验）'}`)
 
+  check('在线2a2 择优说明', sug2.selection ? tr.includes(sug2.selection.text) && sug2.selection.n > 1 : !/择优/.test(tr), sug2.selection?.text ?? '只有一条适用，不显示')
   await page.getByRole('button', { name: '收起依据' }).click()
   // 2b. 参照案例与 8 组进料（v0.3 §3.3.5、表 3-4）
   await page.locator('.sug-card').getByRole('button', { name: /参照案例/ }).click()
