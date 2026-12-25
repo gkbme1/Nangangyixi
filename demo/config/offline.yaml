@@ -106,6 +106,7 @@ situation:
     cot:       {group: 炉膛, label: COT, expr: h.cot_avg, per: hearth, unit: ℃,
                 limits: {规程下限: [PROC-COT, low], 规程上限: [PROC-COT, high]}}
     cot_slope: {group: 炉膛, label: COT 变化率, expr: "slope(h.cot_avg, 60)", per: hearth, unit: ℃/min}
+    cot_swing: {group: 炉膛, label: COT 波动, expr: "swing(h.cot_avg, 300)", per: hearth, unit: ℃, note: 最近 5 分钟内最高减最低}
     feed_pv:   {group: 炉膛, label: 进料量, expr: h.feed_pv, per: hearth, unit: t/h}
     qic_op:    {group: 炉膛, label: 底部燃料输出, expr: h.qic_op, per: hearth, unit: "%"}
     fg_p:      {group: 炉膛, label: 底部燃料气压力, expr: h.fg_p_vote, per: hearth, unit: kPa, limits: {低低联锁值: [LIMIT-03]}}

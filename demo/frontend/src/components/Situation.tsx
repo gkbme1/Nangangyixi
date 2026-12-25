@@ -136,6 +136,7 @@ function Leaf({ l, onChange, c, vals, risk, disabled, result }: Ctx & { l: SitLe
         {!disabled && <button type="button" className="btn small sit-del" title="删除条件" onClick={() => onChange(null)}>删除</button>}
       </fieldset>
       <div className="sit-info">
+        {q.note && <span>{q.label}：{q.note}</span>}
         {r && <b>{r.ok ? '✓' : '✕'} 本轮开始时 {show(r.values, q.unit)}</b>}
         {!r && v?.values && <span>本轮开始时 {show(v.values, q.unit)}</span>}
         {v?.ref && <span>参考轮 {v.ref[0]}～{v.ref[1]}{q.unit ? ` ${q.unit}` : ''}{' '}

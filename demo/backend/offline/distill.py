@@ -203,7 +203,7 @@ def parse(text: str, f: dict) -> dict:
         hv = re.search(r"热值\s*(?:为|是)?\s*(偏)?(低|正常|高)", whole)
         load = re.search(rf"负荷\s*{_NUM}\s*%?\s*[～~\-–—至到]\s*{_NUM}\s*%", whole)
         sit = base_situation(hv.group(2) if hv else None, [float(load.group(1)), float(load.group(2))] if load else None)
-    rule: dict = {"situation": sit, "unread": bad}
+    rule: dict = {"situation": sit, "unread": bad, "stray": SI.stray(text)}
     if f["kind"] == "risk":
         rule["feed_limit"] = _find(rf"(?:超过|大于|高于|>)\s*{_NUM}\s*t/h", text)
         return rule
@@ -247,7 +247,7 @@ _RULE = """把一句投料操作总结转成 JSON 规则。只依据这句话，
 
 
 def _vocab() -> str:
-    return "\n".join(f"{k}：{q['label']}" + (f"（{q['unit']}）" if q.get("unit") else "") + ("，炉膛量" if q.get("per") else "")
+    return "\n".join(f"{k}：{q['label']}" + (f"（{q['unit']}）" if q.get("unit") else "") + (f"，{q['note']}" if q.get("note") else "") + ("，炉膛量" if q.get("per") else "")
                      + (f"，可选值 {'/'.join(q['values'])}" if q.get("values") else "") + (f"，限值名 {'/'.join(q['limits'])}" if q.get("limits") else "")
                      for k, q in SI.quantities().items() if not q.get("risk"))
 
@@ -266,6 +266,8 @@ def structure(text: str, f: dict) -> dict:
             warn.append(f"AI 调用失败，已改用内置解析：{e}")
     if rule is None:
         rule = parse(text, f)
+        if rule["stray"]:
+            warn.append(f"“{'”“'.join(rule['stray'])}”写在操作部分，没有作为条件；是条件的话请移到冒号前面")
         if rule["unread"]:
             warn.append(f"情况里的“{'”“'.join(rule['unread'])}”没看懂，没有作为条件，请在下面手工添加")
     rule = normalize(rule, f)

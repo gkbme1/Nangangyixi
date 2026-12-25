@@ -35,7 +35,10 @@ def ui_config() -> dict:
 
 @lru_cache(maxsize=1)
 def offline_config() -> dict:
-    return _load(OFFLINE_CFG)
+    c = _load(OFFLINE_CFG)
+    with open(paths.resource_dir() / OFFLINE_CFG.name, encoding="utf-8") as f:      # 升级后新增的判定量也补进现场配置
+        c["situation"]["quantities"] = {**yaml.safe_load(f)["situation"]["quantities"], **c["situation"]["quantities"]}
+    return c
 
 
 # ------------------------------------------------------------------ segments

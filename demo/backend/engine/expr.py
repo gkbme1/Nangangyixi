@@ -94,7 +94,7 @@ def _truth(x: Any) -> bool:
 
 # --------------------------------------------------------------------------- engine
 class Engine:
-    FUNCS = {"v", "slope", "std", "hold", "since", "vote", "count_beyond", "both", "sum", "min", "max", "all",
+    FUNCS = {"v", "slope", "std", "swing", "hold", "since", "vote", "count_beyond", "both", "sum", "min", "max", "all",
              "any", "abs", "stage", "round_no", "stage_elapsed", "confirmed", "next_leading_detected", "others",
              "rel", "predict", "limit"}
 
@@ -209,7 +209,7 @@ class Engine:
         holds = [h for e in exprs for h in self._holds(e)]
         n = max((len(x) for x in data.values()), default=0)
         wins = [w for e in [*exprs, *(self.derived[d].attrs["expr"] for d in used)] for w in ast.walk(self.compile(e))
-                if isinstance(w, ast.Call) and w.func.id in ("slope", "std")]
+                if isinstance(w, ast.Call) and w.func.id in ("slope", "std", "swing")]
         der = {x.attr if isinstance(x, ast.Attribute) else x.id for w in wins for x in ast.walk(w) if isinstance(x, (ast.Attribute, ast.Name))} & set(self.derived)
         start = 0
         if not holds and not der and n > 1:            # 没有持续时间、也没有派生量的变化率：历史整段装入，只算最后一秒
@@ -554,6 +554,13 @@ class Engine:
         if y is None or np.isnan(y).any():
             return math.nan
         return float(np.std(y))
+
+    def _f_swing(self, x, s):
+        """最近 s 秒内的波动幅度：最高减最低。"""
+        y = self._hist(x, s)
+        if y is None or np.isnan(y).any():
+            return math.nan
+        return float(np.max(y) - np.min(y))
 
     def _f_vote(self, x, kind="low"):
         vals = np.sort(np.asarray(self._val(x), dtype=float))
