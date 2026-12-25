@@ -37,6 +37,10 @@ class _Builder:
     def __init__(self, base: Path):
         self.base = base
         self.types = _y(base / "types.yaml")
+        std = paths.resource_dir() / "ontology" / "types.yaml"          # 升级保留现场的本体文件：新增的对象类型取出厂定义
+        if std.exists():
+            f = _y(std)
+            self.types = {**self.types, "types": {**f["types"], **self.types["types"]}}
         self.o = Ontology(self.types)
         self.tpl = {}
         for p in sorted((base / "templates").glob("*.yaml")):

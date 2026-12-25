@@ -149,12 +149,18 @@ def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:
         h = advice.risk_hits(cand, r["block"], ctx, {"feed_step": r["feed_up"]}, ec)
         hits.append({"batch": r["batch"], "round": r["round"], "kind": info["kind"], "feed_up": r["feed_up"],
                      "hit": [x.id for x in h]})
-    return {"blocks": out, "risk_hits": hits}
+    from . import judge
+    js = cand.by_type("StateJudgement")
+    return {"blocks": out, "risk_hits": hits, "judgements": [
+        {**x, "name": cand[x["id"]].name, "advice": cand[x["id"]].attrs["advice"], "holdout": cand[x["id"]].attrs.get("holdout")}
+        for x in (judge.replay(cand, rounds, js) if js else [])]}
 
 
 def validate(con: sqlite3.Connection, db_path=None, workers: int | None = None, keep_results: bool = False) -> dict:
     cfg = D.offline_config()["validate"]
     t = time.time()
+    from . import cases
+    cases.migrate(con)                          # 旧版本确认过的单轮经验不再随版本发布
     cand = V.build_candidate(con)
     cand.version = "候选"
     cur_v = V.current_version(con)
@@ -174,7 +180,7 @@ def validate(con: sqlite3.Connection, db_path=None, workers: int | None = None, 
     report = {
         "ts": datetime.now().isoformat(timespec="seconds"), "base_version": cur_v,
         "to_publish": new_exp, "to_withdraw": dropped,
-        "experiences_in_candidate": sorted(o.id for o in cand.by_type("Experience", "RiskPattern")),
+        "experiences_in_candidate": sorted(o.id for o in cand.by_type("Experience", "RiskPattern", "StateJudgement")),
         "boundary": {"mean_dev_s": round(mean, 2), "limit_s": cfg["max_mean_dev_s"], "batches": per,
                      "rounds_match": all(p["rounds_rec"] == p["rounds_truth"] for p in per) if per else False},
         "advice": _advice_eval(con, cand, cur),

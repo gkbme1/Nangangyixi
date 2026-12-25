@@ -415,6 +415,9 @@ def compare(block: str, batches: str):
 # --------------------------------------------------------------- experiences
 from ..offline import experience as X          # noqa: E402
 from ..offline import validate as VAL          # noqa: E402
+from ..offline import cases as CA              # noqa: E402
+from ..offline import evidence as EV           # noqa: E402
+from ..offline import scenes as SC             # noqa: E402
 from ..ontology import versions as _V          # noqa: E402
 
 _last_report: dict = {}
@@ -425,11 +428,13 @@ def experiences():
     con = _con()
     try:
         n_ref = sum(1 for u in RV.usage_of(con).values() if u == "reference")
+        CA.migrate(con)
         items = X.list_items(con)
         for i in items:                             # 条件组由表达式还原；还原不了的（手写）为 null，页面按原文显示
             e = i["attrs"].get("conditions") or i["attrs"].get("trigger")
             i["situation"] = SI.tree(e)
-            i["situation_text"] = SI.text(i["situation"]) if i["situation"] or not e else e
+            i["situation_text"] = i["name"].split("：")[-1] if i["type"] == "StateJudgement" else SI.text(i["situation"]) if i["situation"] or not e else e
+            i["auxiliary"] = SI.tree(" and ".join(f"({x})" for x in i["attrs"].get("auxiliary") or []))
         return {"items": items, "current_version": _V.current_version(con), "n_reference": n_ref,
                 "levels": list(D.offline_config()["extract"]["levels"]),
                 "last_report": _last_report.get("report")}
@@ -453,13 +458,72 @@ def edit_experience(oid: str, changes: dict):
         for k in ("conditions", "trigger"):
             if changes.get(k):
                 SI.check_expr(_onto(), str(changes[k]))
-        return X.update(con, oid, changes)
+        return X.update(con, oid, changes, actor("工艺工程师"))
     except KeyError:
         raise HTTPException(404, f"无此经验 {oid}")
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:
         con.close()
+
+
+def _rated(fn):
+    con = _con()
+    try:
+        onto = _onto()
+        CA.migrate(con)
+        return D.jsonable(fn(con, onto, DI.rounds(con, onto), X.list_items(con)))
+    except KeyError as e:
+        raise HTTPException(404, f"无此条目 {e}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        con.close()
+
+
+def _case(items: list[dict], oid: str) -> dict:
+    i = next((i for i in items if i["id"] == oid and i["type"] == "Case"), None)
+    if i is None:
+        raise KeyError(oid)
+    return i
+
+
+@router.get("/experiences/assess")
+def assess_experiences():
+    """每条经验的可信程度、条件分类、动态响应、冲突与待确认问题，由证据轮实时统计。"""
+    return _rated(_assess)
+
+
+def _assess(con, onto, rs, items) -> dict:
+    return {i["id"]: EV.assess(onto, i, rs, items, DI._cache["key"]) for i in items if i["type"] != "Case"}
+
+
+@router.get("/scenes")
+def scenes():
+    """工况场景：定义、历史样本数、对应经验、数据不足与待现场确认的事项。"""
+    return _rated(lambda con, onto, rs, items: SC.overview(onto, rs, items, _assess(con, onto, rs, items)))
+
+
+@router.get("/experiences/{oid}/case")
+def case_record(oid: str):
+    """历史案例：该轮的初始条件、动作、响应、结果，以及其他批次的相似做法。"""
+    return _rated(lambda con, onto, rs, items: CA.record(con, onto, _case(items, oid), rs))
+
+
+@router.post("/experiences/{oid}/induce")
+def induce_case(oid: str):
+    """案例 → 候选经验：至少两个参考批次有相似做法才允许。"""
+    return _rated(lambda con, onto, rs, items: CA.induce(con, onto, _case(items, oid), rs, actor("工艺工程师")))
+
+
+class AnswerIn(BaseModel):
+    key: str = Field(max_length=80)
+    text: str = Field("", max_length=500)
+
+
+@router.post("/experiences/{oid}/answer")
+def answer_question(oid: str, a: AnswerIn):
+    return _rated(lambda con, onto, rs, items: EV.answer(con, oid, a.key, a.text, actor("工艺工程师")))
 
 
 class StatusIn(BaseModel):
@@ -556,8 +620,12 @@ def distill_check(sid: int, d: DistillIn):
 
 @router.post("/segments/{sid}/distill/save")
 def distill_save(sid: int, d: DistillIn):
-    """存为经验草稿；仍需在经验库确认、回放验证后才发布。"""
-    return _distill(sid, lambda con, onto, f: DI.save(con, onto, f, d.text, d.rule, actor("工艺工程师")))
+    """存为历史案例（问题轮为风险经验草稿），并给出其他参考批次里有多少相似做法。"""
+    def run(con, onto, f):
+        it = DI.save(con, onto, f, d.text, d.rule, actor("工艺工程师"))
+        s = CA.support(onto, it, DI.rounds(con, onto)) if it["type"] == "Case" else None
+        return {**it, "status": "case" if s else "draft", "support": s and {k: v for k, v in s.items() if k != "rounds"}}
+    return _distill(sid, run)
 
 
 # ------------------------------------------------- 当前情况：可选判定量、历史轮试算

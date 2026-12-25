@@ -112,6 +112,7 @@ def obj(oid: str, version: str | None = None):
             "rules": [o[b].to_dict() for b in bound if o[b].type == "Rule"],
             "experiences": [o[b].to_dict() for b in bound if o[b].type == "Experience"],
             "risks": [o[b].to_dict() for b in bound if o[b].type == "RiskPattern"],
+            "judgements": [o[b].to_dict() for b in bound if o[b].type == "StateJudgement"],
             "constraints": [o[b].to_dict() for b in bound if o[b].type == "Constraint"],
             "related_loops": [{"id": l, **o[l].attrs} for l in rel["loops"]],
             "related_signals": [{"id": s, **o[s].attrs} for s in rel["signals"]],

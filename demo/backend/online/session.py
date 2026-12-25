@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from ..engine import dynamic as DY
 from ..engine.expr import Engine, ExprError
 from ..engine.sfc import SFCRunner
 from ..ontology import versions as V
@@ -97,6 +98,9 @@ class NavSession:
         self.mon = Monitor(self.onto, self.eng, self.cfg["monitor"])
         self.builder = Builder(self.onto, self.eng, self.mon, self.cfg["suggestion"], full_cfg=self.cfg,
                                sim_cfg=self.sim.cfg, profile=self.profile)
+        from ..offline.data import offline_config
+        self.tracker, self.hints, self._hinted = DY.Tracker(self.profile.time_scale, offline_config()["dynamic"]["low_step"]), [], set()       # 动态判断型经验
+        self.dyn_every = offline_config()["dynamic"]["eval_every_s"]
         self.builder.conditions = dict(self.sc.get("conditions", {}))     # 工况标签（原料、投料类型、另一台炉）
         self.pred_checks: list[dict] = []          # 每轮用实际动作回算的预测误差（置信度依据）
         # 数据质量（概要设计 v0.3 表 3-6）：判据、约束、建议用到的位号
@@ -424,7 +428,7 @@ class NavSession:
             self.pilot.tick()
         t = sim.t
         new = sim.op_log[self.n_logs:]
-        self.n_logs = len(sim.op_log)
+        self.n_logs, n_ops = len(sim.op_log), len(self.ops)
         steady_before = self.eng.results.get("CRIT:steady")
         prev_stage, prev_round = self.runner.code, self.runner.round     # 先记下：本秒日志可能开启新轮
         for e in new:
@@ -456,12 +460,43 @@ class NavSession:
         self._track_round(prev_round)
         self._degraded_events()
         self._suggestion_cycle(prev_stage, prev_round)
+        self._dynamic(t, self.ops[n_ops:], prev_stage)
         if int(t) % self.cfg["session"]["trend_every_s"] == 0:
             self._trend_point()
         if self.runner.finished and not self.finished:
             self._finish("aborted" if self.runner.aborted else "completed")
         elif t >= self.cfg["session"]["max_sim_s"]:
             self._finish("timeout")
+
+    def _dynamic(self, t: float, new: list[dict], prev_stage) -> None:
+        """动态判断型经验（已发布的）：只提示观察 / 等待 / 暂停，不产生动作，不影响建议。"""
+        r = self.runner
+        if r.code != prev_stage:
+            self.tracker.reset()
+        if not r.is_loop or self.runner.finished:
+            self.hints = []
+            return
+        code = r.round.code if r.round else None
+        ended = next((s.end for s in reversed(r.segments) if s.kind == "round" and s.code == self.tracker.code), None)
+        syms = [o["symbol"] for o in new if o["symbol"] and o["round"] == code]
+        cot = {hk: sig_value(self.eng, self.sim.values, "h.cot_avg", {"h": h}) for hk, h in self.builder.H.items()}
+        now = self.tracker.tick(t, code, syms, cot, self.eng.hold_progress("CRIT:steady")[0], ended)
+        if self.sug_paused:                                       # 数据异常时不判断
+            self.hints = []
+            return
+        if int(t) % self.dyn_every:
+            return
+        was = {h["id"]: h for h in self.hints}
+        self.hints = []
+        for j in DY.hits(self.onto, r.code, now, self.eng):
+            a = j.attrs
+            h = {"id": j.id, "name": j.name.split("：")[-1], "advice": a["advice"], "text": a["text"], "value": DY.value(j, now, self.eng),
+                 "bound": a["bound"]["value"], "unit": a["bound"]["unit"], "source": a["bound"]["source"],
+                 "batches": len(a.get("evidence", [])), "since": was[j.id]["since"] if j.id in was else t}
+            self.hints.append(h)
+            if a.get("log", True) and j.id not in was and (j.id, code or self.tracker.last_code) not in self._hinted:
+                self._hinted.add((j.id, code or self.tracker.last_code))
+                self._event("dynamic_hint", hint=j.id, advice=a["advice"], text=f"动态判断 {h['name']}：{a['advice']}（{h['value']:g} {h['unit']}，{h['source']} {h['bound']:g}）")
 
     def _disturbance(self) -> None:
         d = self.sc.get("disturbance")
@@ -820,7 +855,7 @@ class NavSession:
                 "finished": self.finished, "result": self.result, "summary": self.summary,
                 "last_done": self._last_done(), "confirm_pending": self._confirm_pending(),
                 "recent_ops": self.ops[-self.cfg["session"]["recent_ops"]:], "burners": self.sim.m["burners_per_hearth"],
-                "status": self._status(steady, el, need),
+                "status": self._status(steady, el, need), "hints": self.hints,
                 "furnace": self.fid, "other_furnace": self.other, "conditions": self.conditions,
                 "profile": self.profile.info(),
                 "post": self.post, "post_active": self.post_active, "pred_checks": self.pred_checks[-5:],

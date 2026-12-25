@@ -76,16 +76,27 @@ def test_draft_survives_extract_then_confirms_and_publishes(env):
     text = post(env, sid, "summary").json()["text"]
     rule = post(env, sid, "rule", text=text).json()["rule"]
     it = post(env, sid, "save", text=text, rule=rule).json()
-    assert it["attrs"]["origin"] == "round" and it["attrs"]["evidence"] == [{"batch": bid, "rounds": [2]}]
+    assert it["type"] == "Case" and it["status"] == "case" and it["attrs"]["evidence"] == [{"batch": bid, "rounds": [2]}]
+    assert it["support"]["ok"] and it["support"]["batches"] >= it["support"]["need"] == 2
+    status = lambda i, s: env.post(f"/api/experiences/{i}/status", json={"status": s})
+    r = status(it["id"], "confirmed")                                                 # 单轮不能直接成为经验
+    assert r.status_code == 400 and "历史案例" in r.json()["detail"]
+    rec = env.get(f"/api/experiences/{it['id']}/case").json()
+    assert rec["ops"][0]["at_s"] == 0 and rec["result"]["steady"] == 1 and rec["measured"]["feed_step"] == rule["params"]["feed_step"]
     assert post(env, sid, "save", text=text, rule=rule).json()["id"] == it["id"]       # 草稿可重做，不重复
     env.post("/api/experiences/extract")
     items = {i["id"]: i for i in env.get("/api/experiences").json()["items"]}
-    assert items[it["id"]]["status"] == "draft" and len(items) > 1
-    assert env.post(f"/api/experiences/{it['id']}/status", json={"status": "confirmed"}).status_code == 200
-    assert "驳回" in post(env, sid, "save", text=text, rule=rule).json()["detail"]
+    assert items[it["id"]]["status"] == "case" and len(items) > 1
+    e = env.post(f"/api/experiences/{it['id']}/induce").json()                        # 归纳：参数来自全部相似轮，不是本轮
+    assert e["type"] == "Experience" and e["status"] == "draft" and e["attrs"]["cases"] == [it["id"]]
+    assert len(e["attrs"]["evidence"]) == it["support"]["batches"] and e["attrs"]["params"]["feed_step"]["n"] > 1
+    env.post("/api/experiences/extract")
+    assert e["id"] in {i["id"] for i in env.get("/api/experiences").json()["items"]}
+    assert status(e["id"], "confirmed").status_code == 200
     rep = env.post("/api/experiences/publish").json()
-    assert rep["published"] and it["id"] in rep["to_publish"]
-    assert env.get(f"/api/ontology/object/{it['id']}").status_code == 200
+    assert rep["published"] and e["id"] in rep["to_publish"] and it["id"] not in rep["to_publish"]
+    assert env.get(f"/api/ontology/object/{e['id']}").status_code == 200
+    assert env.get(f"/api/ontology/object/{it['id']}").status_code == 404             # 案例不进本体
 
 
 def test_situation_in_distill_edit_trial_and_replay(env):
@@ -112,7 +123,9 @@ def test_situation_in_distill_edit_trial_and_replay(env):
     v = env.get("/api/situation/values", params={"block": "A", "segment_id": sid}).json()
     assert len(v["cot"]["values"]) == 2 and v["cot"]["ref"][0] < v["cot"]["ref"][1]
 
-    it = post(env, sid, "save", text=r["text"], rule=r["rule"]).json()
+    case = post(env, sid, "save", text=r["text"], rule=r["rule"]).json()
+    it = env.post(f"/api/experiences/{case['id']}/induce").json()
+    assert "h.cot_avg" in it["attrs"]["conditions"]
     edit = lambda **kw: env.put(f"/api/experiences/{it['id']}", json=kw)
     never = {"join": "and", "items": [*r["rule"]["situation"]["items"][:2], {**cot, "value": 900}]}
     d = edit(situation=never).json()["attrs"]

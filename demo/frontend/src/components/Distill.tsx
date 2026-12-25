@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { distill, offline, USAGE_TEXT, type Prescreen, type Review, type DistillResult, type DistillRule, type DistillSummary, type ExpItem, type Segment } from '../api'
+import { distill, exp, offline, USAGE_TEXT, type Prescreen, type Review, type DistillResult, type DistillRule, type DistillSummary, type CaseSupport, type ExpItem, type Segment } from '../api'
 import { roundLabel } from '../lib/steps'
 import { SYMBOL_TEXT } from '../lib/useNav'
 import { PARAM } from '../pages/Experiences'
@@ -11,7 +11,7 @@ import { SituationEditor } from './Situation'
 
 const num = (v: number | null | undefined) => (v == null ? '—' : String(+v.toFixed(2)))
 
-/** 单轮提炼：总结（可改）→ 结构化规则（可改）→ 经验草稿。总结与规则不一致时不能保存。 */
+/** 单轮提炼：总结（可改）→ 结构化规则（可改）→ 历史案例（问题轮为风险经验草稿）。总结与规则不一致时不能保存。 */
 export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClose }: {
   seg: Segment; batch: string; review: Review | null; prescreen: Prescreen | null; onReviewed: (msg: string) => void; onClose: () => void
 }) {
@@ -24,7 +24,8 @@ export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClo
   const [err, setErr] = useState('')
   const admin = useConn().me?.can_admin
   const [aiOpen, setAiOpen] = useState(false)
-  const [saved, setSaved] = useState<ExpItem | null>(null)
+  const [saved, setSaved] = useState<(ExpItem & { support: CaseSupport | null }) | null>(null)
+  const [induced, setInduced] = useState<ExpItem | null>(null)
 
   const run = async (label: string, f: () => Promise<void>) => {
     setBusy(label); setErr('')
@@ -64,7 +65,7 @@ export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClo
   return (
     <Modal wide title={`提炼成经验：${batch} ${roundLabel(seg.code)}`} onClose={onClose}>
       {f && <p className="muted">
-        {risk ? <span className="tag">风险经验</span> : <span className="tag">操作经验</span>}　本轮 {f.n_ops} 条操作，采用 {f.n_used} 条（标为“不相关 / 不确定”的不采用）
+        {risk ? <span className="tag">风险经验</span> : <span className="tag">历史案例</span>}　本轮 {f.n_ops} 条操作，采用 {f.n_used} 条（标为“不相关 / 不确定”的不采用）
         {f.n_unlabeled > 0 && <b className="warn-text">；其中 {f.n_unlabeled} 条还没有确认标注，建议先在右侧日志里确认</b>}</p>}
       {f?.blocked && <p className="error">现在只能预览，不能保存：{f.blocked}</p>}
       {f?.need_reference && <div className="distill-usage">
@@ -123,11 +124,18 @@ export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClo
         if (!edited && !stale) generate()                 // 没手工改过就直接按新设置重新总结
       }} />}
       {err && <p className="error">{err}</p>}
-      {saved ? <p className="ok">已存为草稿 {saved.id}。<Link to={`/experiences?id=${encodeURIComponent(saved.id)}`}>去经验库确认、回放验证并发布</Link></p> :
+      {saved ? (risk ? <p className="ok">已存为风险经验草稿 {saved.id}。<Link to={`/experiences?id=${encodeURIComponent(saved.id)}`}>去经验库确认、回放验证并发布</Link></p> : <>
+        <p className="ok">已存为历史案例 {saved.id}。<Link to={`/experiences?id=${encodeURIComponent(saved.id)}`}>到经验库查看</Link></p>
+        {saved.support && !induced && (saved.support.ok ? <div className="toolbar small">
+          <span>同样条件、同样动作顺序的做法还出现在另外 <b>{saved.support.others}</b> 个参考批次，共 {saved.support.list.length} 轮，可以归纳为候选经验：参数用这些轮的统计值，不用本轮的数值。</span>
+          <button className="btn primary" disabled={!!busy} onClick={() => run('正在归纳…', async () => setInduced(await exp.induce(saved.id)))}>归纳为候选经验</button></div>
+          : <p className="warn-text">△ 目前只有 {saved.support.batches} 个参考批次有这种做法，至少要 {saved.support.need} 个才能归纳为候选经验。案例会保留，以后有新批次可在经验库再归纳。</p>)}
+        {induced && <p className="ok">已归纳为候选经验 {induced.id}（草稿）。<Link to={`/experiences?id=${encodeURIComponent(induced.id)}`}>去经验库核对、确认</Link></p>}
+      </>) :
         <div className="toolbar small">
           <button className="btn primary" disabled={!!busy || !rule || !!stale || !!f?.blocked || res!.errors.length > 0}
-            onClick={() => run('正在保存…', async () => setSaved(await distill.save(seg.id, text, rule!)))}>存为经验草稿</button>
-          <span className="muted">草稿不会用于在线建议，要在经验库确认并通过回放验证后才发布</span>
+            onClick={() => run('正在保存…', async () => setSaved(await distill.save(seg.id, text, rule!)))}>{risk ? '存为风险经验草稿' : '存为历史案例'}</button>
+          <span className="muted">{risk ? '草稿不会用于在线提示，要在经验库确认并通过回放验证后才发布' : '单轮只说明这样做过一次，不直接作为经验；至少两个批次有相似做法才能归纳'}</span>
         </div>}
     </Modal>
   )

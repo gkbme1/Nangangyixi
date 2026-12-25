@@ -24,6 +24,7 @@ export type ObjectDetail = {
     rules: Obj[]
     experiences: Obj[]
     risks: Obj[]
+    judgements?: Obj[]
     constraints: Obj[]
     related_loops: ({ id: string; kind: string } & Record<string, any>)[]
     related_signals: ({ id: string; role: string; unit: string } & Record<string, any>)[]
@@ -117,19 +118,42 @@ export const offline = {
 }
 
 // -------------------------------------------------------------- experiences
-export type Stat = { median: number; p25: number; p75: number; n?: number; unit?: string }
+export type Stat = { median: number; p25: number; p75: number; n?: number; unit?: string
+  /** 专家确认过的数值：expert 为真，stat 保留原来的统计值 */
+  expert?: boolean; by?: string | null; stat?: { median: number; p25: number; p75: number } }
 export type ExpItem = {
-  id: string; type: 'Experience' | 'RiskPattern'; name: string; status: string
+  id: string; type: 'Experience' | 'RiskPattern' | 'StateJudgement' | 'Case'; name: string; status: string
   /** 当前情况的条件组；手写表达式还原不了时为 null */
-  situation?: Situation | null; situation_text?: string
+  situation?: Situation | null; situation_text?: string; auxiliary?: Situation | null
   attrs: {
     bind_to: string; level?: string | null; level_suggested?: string; acts_on?: string[]; conditions?: string; hv_level?: string; pooled?: boolean
     scope?: Record<string, Record<string, number>>; sources?: string[]
     skeleton?: string[]; params?: Record<string, Stat>; effect?: Record<string, number | null>
     evidence: { batch: string; rounds: number[] }[]; text?: string; trigger?: string; message?: string
     observed?: Record<string, any>; extracted_from?: string; origin?: string; edited?: boolean; confirmed_by?: string
+    cases?: string[]; distilled_by?: string; advice?: string; kind?: string; holdout?: { false: number; n: number } | null
+    bound?: { value: number; unit: string; source: string; by?: string | null; stat: RangeStat & { batches: number } }
   }
 }
+export type RangeStat = { min: number; p25: number; median: number; p75: number; max: number; n: number; unit?: string | null; label?: string }
+export type Response = { stats: Record<string, RangeStat>; cot_dir: Record<string, number>; n: number }
+export type OpResult = { rounds: number; steady: number; next_round: number; cot_low: number; abnormal: number }
+/** 证据评估：条件分类、可信程度、冲突、待专家确认的问题 */
+export type Assess = { batches: number; rounds: number; credibility: string; why: string[]; open: number
+  necessary: { q: string; text: string; basis: string; ok: boolean }[]
+  auxiliary: { key: string; label: string; seen: Record<string, number> }[]
+  conflicts: { id: string; text: string }[]; ranges: Record<string, RangeStat>; response: Response; result: OpResult | null
+  questions: { key: string; text: string; answer: { text: string; by: string; ts: string } | null }[] }
+export type CaseSupport = { batches: number; need: number; ok: boolean; others: number; list: { batch: string; no: number; feed_step: number; own: boolean }[] }
+export type CaseRecord = { initial: Record<string, number | string | null>; ops: { at_s: number; tag: string; action: string; old: number; new: number }[]
+  measured: Record<string, number | null>; response: Response; result: OpResult; cot_min: number | null; support: CaseSupport; induced: string[] }
+export type Scene = { id: string; cat: string; name: string; definition: string; basis: string; when: string | null; pending: string[]
+  batches: number; rounds: number; problem_rounds: number; by_batch: Record<string, number>; state: string
+  items: { id: string; type: ExpItem['type']; status: string; n: number; of: number; credibility?: string | null }[] }
+export type Scenes = { note?: string; categories: { id: string; name: string; note: string }[]; scenes: Scene[]; dims: string[]
+  combos: { values: string[]; batches: number; rounds: number }[]; ranges: Record<string, RangeStat>; pending: string[]
+  questions: { text: string; items: string[] }[]; fields: { group: string; items: string }[]; sources: { name: string; note: string }[]
+  credibility: Record<string, { batches: number; rounds: number }>; min_batches: number; min_rounds: number; counts: Record<string, number> }
 /** 当前情况：条件组（与 / 或，可嵌套）。只在页面与接口间使用，保存时转成本体表达式 */
 export type SitLeaf = { q: string; op: 'gt' | 'ge' | 'lt' | 'le' | 'between' | 'eq' | 'ne'
   value: number | string | null | (number | null)[] | { limit: string; offset: number }; scope?: 'both' | 'any'; hold_s?: number }
@@ -159,7 +183,7 @@ export const distill = {
   summary: (sid: number) => send<DistillSummary>('POST', `/api/segments/${sid}/distill/summary`),
   rule: (sid: number, text: string) => send<DistillResult>('POST', `/api/segments/${sid}/distill/rule`, { text }),
   check: (sid: number, rule: DistillRule) => send<DistillResult>('POST', `/api/segments/${sid}/distill/check`, { rule }),
-  save: (sid: number, text: string, rule: DistillRule) => send<ExpItem>('POST', `/api/segments/${sid}/distill/save`, { text, rule }),
+  save: (sid: number, text: string, rule: DistillRule) => send<ExpItem & { support: CaseSupport | null }>('POST', `/api/segments/${sid}/distill/save`, { text, rule }),
 }
 /** AI 设置：密钥只提交不回显；key 为 null 沿用已保存的，空串清除 */
 export type AiSettings = { enabled: boolean; base_url: string; model: string; timeout_s: number; key_state: 'saved' | 'env' | 'unreadable' | 'none'; api_key_env: string }
@@ -176,7 +200,9 @@ export type Report = {
   boundary: { mean_dev_s: number; limit_s: number; rounds_match: boolean
     batches: { batch: string; mean_dev_s: number; max_dev_s: number; worst: string; manual: number; changed_vs_stored: number; aborted: boolean
       rounds_rec: number; rounds_truth: number }[] }
-  advice: { blocks: Record<string, BlockAdvice>; risk_hits: { batch: string; round: string; kind: string; feed_up: number; hit: string[] }[] }
+  advice: { blocks: Record<string, BlockAdvice>; risk_hits: { batch: string; round: string; kind: string; feed_up: number; hit: string[] }[]
+    judgements?: { id: string; name: string; advice: string; holdout: { false: number; n: number } | null; reference: { batch: string; round: string; at_s: number }[]; n_reference: number
+      problem: { batch: string; round: string; at_s: number }[]; n_problem: number }[] }
   elapsed_s: number; passed: boolean; can_publish: boolean; published?: string | null; reason?: string
 }
 
@@ -184,6 +210,11 @@ export const exp = {
   list: () => get<{ items: ExpItem[]; current_version: string | null; last_report: Report | null; n_reference: number; levels: string[] }>('/api/experiences'),
   extract: () => send<{ created: string[]; kept: string[] }>('POST', '/api/experiences/extract'),
   edit: (id: string, changes: Record<string, any>) => send<ExpItem>('PUT', `/api/experiences/${id}`, changes),
+  assess: () => get<Record<string, Assess>>('/api/experiences/assess'),
+  caseOf: (id: string) => get<CaseRecord>(`/api/experiences/${id}/case`),
+  induce: (id: string) => send<ExpItem>('POST', `/api/experiences/${id}/induce`),
+  answer: (id: string, key: string, text: string) => send('POST', `/api/experiences/${id}/answer`, { key, text }),
+  scenes: () => get<Scenes>('/api/scenes'),
   status: (id: string, status: string, level?: string) => send('POST', `/api/experiences/${id}/status`, { status, level }),
   validate: () => send<Report>('POST', '/api/experiences/validate'),
   publish: () => send<Report>('POST', '/api/experiences/publish'),
@@ -260,6 +291,7 @@ export type Snapshot = {
   profile?: { name: string; time_scale: number; text: string }
   post: PostStatus | null; post_active: boolean; pred_checks: { round: string; cot_err: number; t: number }[]
   data_quality?: DataQuality
+  hints?: { id: string; name: string; advice: string; text: string; value: number; bound: number; unit: string; source: string; batches: number; since: number }[]
   first_out?: { code: number; constraint: string | null; name: string; interlock: string | null; interlock_name: string | null } | null
   full?: boolean; error?: string
 }

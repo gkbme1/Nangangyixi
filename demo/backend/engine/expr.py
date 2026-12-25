@@ -123,7 +123,7 @@ class Engine:
         # 经验 / 风险经验的适用条件：用到的信号一并采集；其中的 hold(...) 每秒求值，出建议时才知道已持续多久
         self._etags: dict[str, set[str]] = {}
         self.watch: list[ast.AST] = []
-        exprs = [e for x in onto.by_type("Experience", "RiskPattern") if (e := x.attrs.get("conditions") or x.attrs.get("trigger"))]
+        exprs = [e for x in onto.by_type("Experience", "RiskPattern") for e in (x.attrs.get("conditions") or x.attrs.get("trigger"), *(x.attrs.get("auxiliary") or [])) if e]
         self.needed_tags = sorted(self._needed_tags().union(*(self.expr_tags(e) for e in exprs)))
         for e in exprs:
             self.watch += self._holds(e)

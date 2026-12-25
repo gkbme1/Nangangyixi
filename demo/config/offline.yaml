@@ -118,3 +118,100 @@ situation:
     nox:       {group: 全炉, label: NOx, expr: furnace.nox, unit: mg/Nm³, limits: {环保限值: [PROC-NOX]}}
     p_feed_step:  {group: 本次建议, label: 本次每轮提量, expr: proposed.feed_step, unit: t/h, risk: true}
     p_fuel_ratio: {group: 本次建议, label: 本次燃料跟进比例, expr: proposed.fuel_ratio, unit: "%/(t/h)", risk: true}
+
+# 经验的证据评估：动态响应统计、可信程度、待专家确认的问题。只影响显示与提示，不改变建议的取值。
+evidence:
+  response: {cot_moved: 1.0, swing_pre_s: 300}      # COT 偏离开始值 1 ℃ 视为开始响应；轮前波动取最近 5 分钟
+  # 可信程度按批次数、轮数给初值；各批次做法差别大、或有未确认的冲突，各降一级
+  credibility:
+    高: {batches: 5, rounds: 15}
+    中: {batches: 3, rounds: 6}
+  spread_max: 0.5                   # （P75−P25）/ 中位数 超过此值 → 各批次差别大
+  spread_params: [feed_step, fuel_ratio]
+  outlier: 1.5                      # 动态判断的历史最大值超过 P75 的 1.5 倍 → 由个别轮造成，提醒专家复核界限
+  conflict_diff: 0.3                # 同一做法、同样工况的两条经验，提量中位数相差超过 30% → 幅度不一致
+  dims: {hv_level: 热值, feed_type: 原料, charge_type: 投料类型, other_furnace: 另一台炉}   # 辅助条件：证据覆盖的工况，只影响匹配程度
+  ranges:                           # 只在这个范围内有证据，超出后是否适用没有数据
+    feed_p_start: {label: 原料压力, unit: MPa}
+    fg_p_start: {label: 底部燃料气压力, unit: kPa}
+  show:                             # 动态响应与操作结果：显示哪些量
+    cot_drop_max: {label: COT 最大跌幅, unit: ℃}
+    cot_range: {label: COT 波动幅度, unit: ℃}
+    cot_resp_s: {label: COT 开始变化, unit: s}
+    cot_low_s: {label: COT 到最低点, unit: s}
+    settle_min: {label: 回稳时间, unit: min}
+    feed_p_delta: {label: 进料压力变化, unit: MPa}
+    fg_p_delta: {label: 燃料气压力变化, unit: kPa}
+
+# 动态判断型经验：看多个参数随时间的变化，只提示观察 / 等待 / 暂停，不给执行动作。
+# 界限取自参考轮统计（stat：max 历史最长 / 最大，p25 常见范围下限）；now.* 由 engine/dynamic.py 逐秒跟踪：
+#   first 本轮第一个动作；round_s 已进行秒数；feed_s / fuel_s 提量 / 加燃料后的秒数；unsettled_s 尚未稳定的秒数；
+#   drop COT 最大跌幅；low_s 距最近一次明显创新低（low_step）的秒数；wait_s 上一轮回稳后的秒数；last 上一轮的第一个动作
+dynamic:
+  min_rounds: 4                     # 一个阶段、一种做法至少几轮才统计
+  eval_every_s: 2                   # 在线每隔几秒判断一次
+  replay_every_s: 5
+  low_step: 0.5                     # COT 比上次记录的低点再低 0.5 ℃ 才算仍在下降，避免把测量噪声当成下跌
+  practices: {FEED_UP: [F, 先提量], FUEL_UP: [Q, 先加燃料], COT_UP: [T, 升 COT]}
+  kinds:
+    LAG:
+      name: 已提量、未跟燃料
+      advice: 暂停
+      practices: [FEED_UP]
+      feature: fuel_delay_s
+      stat: max
+      unit: s
+      value: now.feed_s
+      trigger: "now.first == '{first}' and now.feed_s > {bound} and not now.fuel_s >= 0"
+      text: "{who}：提量后超过 {bound} {unit} 还没有跟燃料，已比参考轮里最长的一次还久（常见 {p25}～{p75} {unit}）。暂停继续提量，先核对燃料跟进和 COT。"
+    NOFEED:
+      name: 已加燃料、未提量
+      advice: 观察
+      practices: [FUEL_UP]
+      feature: feed_lag_s
+      stat: max
+      unit: s
+      value: now.fuel_s
+      trigger: "now.first == '{first}' and now.fuel_s > {bound} and not now.feed_s >= 0"
+      text: "{who}：加燃料后超过 {bound} {unit} 还没有提量，已比参考轮里最长的一次还久（常见 {p25}～{p75} {unit}）。观察 COT 是否持续上升。"
+    TURN:
+      name: 已跟燃料、COT 仍在下降
+      advice: 暂停
+      practices: [FEED_UP]
+      feature: cot_turn_s
+      stat: max
+      unit: s
+      value: now.fuel_s
+      trigger: "now.first == '{first}' and now.fuel_s - now.low_s > {bound} and now.low_s < 10"
+      text: "{who}：跟燃料后超过 {bound} {unit}，COT 仍在创新低；参考轮最迟 {bound} {unit} 就止跌（常见 {p25}～{p75} {unit}）。暂停继续提量，核对燃料是否真正跟上。"
+    DROP:
+      name: COT 跌幅超出历史范围
+      advice: 暂停
+      practices: [FEED_UP, FUEL_UP]
+      feature: cot_drop_max
+      stat: max
+      unit: ℃
+      value: now.drop
+      trigger: "now.first == '{first}' and now.drop > {bound}"
+      text: "{who}：本轮 COT 跌幅超过 {bound} {unit}，已超出参考轮的最大跌幅（常见 {p25}～{p75} {unit}）。暂停下一步提量，等待 COT 回升。"
+    SETTLE:
+      name: 回稳时间超出历史范围
+      advice: 等待
+      practices: [FEED_UP, FUEL_UP, COT_UP]
+      feature: settle_min
+      stat: max
+      unit: min
+      value: now.unsettled_s / 60
+      trigger: "now.first == '{first}' and now.unsettled_s > {bound} * 60"
+      text: "{who}：本轮超过 {bound} {unit} 仍未回稳，已比参考轮里最长的一次还久（常见 {p25}～{p75} {unit}）。继续等待稳定，不进行下一轮，并排查原因。"
+    WAIT:
+      name: 稳定后等待偏短
+      advice: 等待
+      log: false                    # 每轮之间都可能短暂出现，只在页面显示，不写事件流
+      practices: [FEED_UP, FUEL_UP, COT_UP]
+      feature: wait_min
+      stat: p25
+      unit: min
+      value: now.wait_s / 60
+      trigger: "now.last == '{first}' and now.wait_s < {bound} * 60"
+      text: "{who}：上一轮回稳后还不到 {bound} {unit}。参考轮回稳后通常再等 {p25}～{p75} {unit} 才进行下一轮，建议再观察一会儿。"

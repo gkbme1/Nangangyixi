@@ -399,3 +399,30 @@ table.overview a .progress small { color: inherit; }
 .distill-usage p { margin: 0 0 6px; }
 .distill-usage .toolbar { margin: 0; }
 .distill-usage input { width: 220px; padding: 4px 6px; font: inherit; }
+
+/* 证据、历史案例、工况场景 */
+.cred-hi { background: #e3f4ec; color: #00663f; } .cred-mid { background: #e8f1fc; color: #1a5fb4; } .cred-lo { background: #fff3e0; color: #8a4f00; }
+.warn-tag { background: #fdecea; color: #b3261e; }
+.src { display: inline-block; font-size: 11px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-2); white-space: nowrap; }
+.src.expert { border-color: #00794d; color: #00663f; }
+.advice { color: #8a4f00; }
+.kind-pick { margin-left: 12px; color: var(--text-2); font-size: 12px; }
+input.bound { width: 90px; }
+.questions { margin: 4px 0; padding-left: 18px; } .questions li { margin: 5px 0; }
+.questions .answer { color: #00663f; } .questions input { flex: 1; min-width: 220px; max-width: 480px; }
+.kvs { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0; }
+.scene-note { background: #fff8e6; border: 1px solid #f3d9a0; border-radius: 6px; padding: 6px 10px; margin: 0 0 8px; }
+.scene-main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.scene-detail { position: sticky; top: 8px; max-height: calc(100vh - 80px); overflow: auto; }
+.scene-list tr.cat td { background: var(--bg); padding-top: 6px; }
+.scene-list tr.pick { cursor: pointer; } .scene-list tr.pick:hover td { background: #f3f7fd; } .scene-list tr.sel td { background: var(--accent-soft); }
+.scene-list tr.sel td:first-child { box-shadow: inset 3px 0 var(--accent); }
+.state-ok { background: #e3f4ec; color: #00663f; } .state-few { background: #fff3e0; color: #8a4f00; } .state-none { background: #eef0f3; color: var(--text-2); }
+.scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
+.scene-grid .wide { grid-column: 1 / -1; } .scene-grid th { text-align: left; white-space: nowrap; vertical-align: top; }
+.scene-grid .card-title:not(:first-child) { margin-top: 12px; }
+.flow { padding-left: 20px; margin: 4px 0; } .flow li { margin: 5px 0; }
+.exp-link { margin-right: 10px; white-space: nowrap; }
+.hint-box { border-left: 4px solid #d98200; background: #fffaf0; } .hint-row { display: flex; gap: 10px; padding: 4px 0; } .hint-row > b { flex: none; min-width: 34px; }
+@media (max-width: 1000px) { .scene-main, .scene-grid { grid-template-columns: minmax(0, 1fr); } .scene-detail { position: static; max-height: none; } }
+.scenes .scene-grid table.grid td { white-space: normal; overflow-wrap: anywhere; } .scenes a, .case-detail a { color: var(--accent); }

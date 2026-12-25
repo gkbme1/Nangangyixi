@@ -145,6 +145,42 @@ def _hearth_of_loop(onto: Ontology, loop: str | None) -> str | None:
     return None
 
 
+def _response(cot: dict, fg: dict, fp: dict, st: pd.Timestamp, en: pd.Timestamp, sym_t: list) -> dict:
+    """一轮的开始状态与动态响应：COT 变化方向、幅度、开始变化的时刻，进料压力与燃料气压力的变化。
+    开始状态取动作前 5 s 平均；压力变化取本轮内偏离开始值最大的一侧（带正负号）。"""
+    c = offline_config()["evidence"]["response"]
+    out: dict = {}
+    pre = slice(st - pd.Timedelta(seconds=5), st - pd.Timedelta(seconds=1))
+    s1 = pd.Timedelta(seconds=1)
+    first = lambda *names: min((t for t, s in sym_t if s in names), default=None)
+    if cot:
+        base = {h: float(x.loc[pre].mean()) for h, x in cot.items()}
+        sm = {h: x.loc[st - pd.Timedelta(seconds=4):en].rolling(5, min_periods=1).mean().loc[st:] - base[h] for h, x in cot.items()}
+        long = {h: x.loc[st - pd.Timedelta(seconds=c["swing_pre_s"]):st - s1] for h, x in cot.items()}
+        lead = min(sm, key=lambda h: float(sm[h].min()))                          # 跌得最深的炉膛
+        moved = [(t - st).total_seconds() for x in sm.values() for t in x.index[(x.abs() >= c["cot_moved"]).to_numpy()][:1]]
+        d0 = [x[x.abs() >= c["cot_moved"]].iloc[0] for x in sm.values() if (x.abs() >= c["cot_moved"]).any()]
+        t_fuel = first("FUEL_UP", "COT_UP")
+        step, low = offline_config()["dynamic"]["low_step"], 0.0        # 最后一次明显创新低的时刻，与在线跟踪同一算法
+        for x in sm.values():
+            m = float("inf")
+            for t, v in x.items():
+                if v <= m - step:
+                    m, low = v, max(low, (t - st).total_seconds())
+        out |= {"cot_start": round(min(base.values()), 1), "cot_swing_pre": round(max(float(x.max() - x.min()) for x in long.values()), 1),
+                "cot_dir": None if not d0 else "下降" if sum(v < 0 for v in d0) * 2 > len(d0) else "上升",
+                "cot_resp_s": min(moved) if moved else None, "cot_range": round(max(float(x.max() - x.min()) for x in sm.values()), 1),
+                "cot_low_s": round((sm[lead].idxmin() - st).total_seconds()),
+                "cot_turn_s": max(0, round(low - t_fuel)) if t_fuel is not None else None}
+    for k, g, nd in (("fg_p", fg, 1), ("feed_p", fp, 3)):
+        if not g:
+            continue
+        b = {h: float(x.loc[pre].mean()) for h, x in g.items()}
+        dv = [float(v) for h, x in g.items() for v in (x.loc[st:en].min() - b[h], x.loc[st:en].max() - b[h])]
+        out |= {f"{k}_start": round(min(b.values()), nd), f"{k}_delta": round(max(dv, key=abs), nd)}
+    return out
+
+
 def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide: pd.DataFrame | None = None,
                    ts_dir=None) -> list[dict]:
     """每轮：动作骨架、参数（提量、燃料比例、跟进延时、等待）、效果（COT 最大跌幅、回稳时间、余量）。"""
@@ -165,6 +201,8 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
     fg = series_for(res, wide, "h.fg_p_vote")
     fg_tags = {k for ks in res.per_hearth("h.fg_p").values() for k in ks}
     lim_fg = constraint_limit(onto, fg_tags)
+    fp_keys = {k for ks in res.per_hearth("h.feed_p").values() for k in ks}
+    fp = series_for(res, wide, "h.feed_p_vote") if fp_keys <= set(wide) else {}
     blocks = {s["code"]: s for s in segs if s["kind"] == "loop"}
     anns = {r["op_log_id"]: r["label"] for r in con.execute(
         "SELECT op_log_id, label FROM annotation WHERE op_log_id IS NOT NULL ORDER BY id")}
@@ -199,6 +237,7 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
         wait_end = pd.Timestamp(nxt["start_ts"]) if nxt else (
             pd.Timestamp(blocks[r["parent"]]["end_ts"]) if r["parent"] in blocks and blocks[r["parent"]]["end_ts"] else en)
         win = slice(st, en)
+        sym_t = [((t - st).total_seconds(), x) for t, x in zip(o["ts"], o["symbol"])]
         drops = [float(cot[h].loc[st:st + pd.Timedelta(seconds=5)].mean() - cot[h].loc[win].min()) for h in cot]
         out.append({
             "batch": batch_id, "round": r["code"], "block": r["parent"], "no": int(r["code"].split("#")[1]),
@@ -214,6 +253,7 @@ def round_features(con: sqlite3.Connection, batch_id: str, onto: Ontology, wide:
             "fg_margin_min": round(float(min(fg[h].loc[win].min() for h in fg)) - lim_fg, 1) if fg else None,
             "load_start": round(float(load.loc[:st].iloc[-1]), 1) if load is not None else None,
             "hv": b["hv"], "hv_value": b["hv"], "hv_level": b["hv_level"], "result": b["result"], "label": r.get("label"),
+            "sym_t": sym_t, **_response(cot, fg, fp, st, en, sym_t),
             "n_ops": int(len(o)), "last_in_block": nxt is None,
             "usage": rv["usage"] if rv else None, "usage_reason": rv["reason"] if rv else None,   # 批次用途（专家确定）
             **{k: v for k, v in conds.items() if k not in ("hv", "hv_level")},              # 工况标签

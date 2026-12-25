@@ -24,9 +24,9 @@ function padded([lo, hi]: [number, number]): [number, number] {
 }
 
 /** “当前情况”编辑：条件组 + 参考范围 + 历史轮试算。plus 是只参与试算的附加条件（风险经验的提量上限）。 */
-export function SituationEditor({ value, onChange, disabled, block, seg, risk, plus, links }: {
+export function SituationEditor({ value, onChange, disabled, block, seg, risk, plus, links, aux }: {
   value: Situation | null; onChange: (s: Situation | null) => void; disabled?: boolean; block: string; seg?: number
-  risk?: boolean; plus?: SitLeaf; links?: boolean
+  risk?: boolean; plus?: SitLeaf; links?: boolean; aux?: boolean      // aux：辅助条件，不决定是否适用，不试算
 }) {
   const [c, setC] = useState<{ quantities: SitQuantity[]; max_depth: number } | null>(null)
   const [vals, setVals] = useState<SitValues | null>(null)
@@ -42,7 +42,7 @@ export function SituationEditor({ value, onChange, disabled, block, seg, risk, p
   const last = useRef('')
   useEffect(() => {                                          // 改完自动试算
     last.current = key
-    if (!ready || !tree) { setTrial(null); setErr(''); setBusy(false); return }
+    if (!ready || !tree || aux) { setTrial(null); setErr(''); setBusy(false); return }
     setBusy(true)
     const t = setTimeout(() => {
       api.trial({ block, situation: tree, segment_id: seg, risk })
@@ -61,9 +61,9 @@ export function SituationEditor({ value, onChange, disabled, block, seg, risk, p
       <Group g={root} depth={1} c={c} vals={vals ?? {}} risk={risk} disabled={disabled}
         result={(l) => (busy ? undefined : trial?.self?.leaves[order.indexOf(l)])}
         onChange={(g) => onChange(g && g.items.length ? g : null)} />
-      {!order.length && <p className="warn-text">△ 没有条件，任何情况都{risk ? '会触发' : '适用'}</p>}
+      {!order.length && !aux && <p className="warn-text">△ 没有条件，任何情况都{risk ? '会触发' : '适用'}</p>}
       {!vals && !disabled && <p className="muted">正在统计参考轮的范围…</p>}
-      {!ready && <p className="muted">条件填完后自动试算</p>}
+      {!ready && !aux && <p className="muted">条件填完后自动试算</p>}
       {busy && <p className="muted">试算中…</p>}
       {err && <p className="error">{err}</p>}
       {trial && !busy && <TrialView t={trial} risk={risk} links={links} block={block} />}

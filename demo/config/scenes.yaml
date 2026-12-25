@@ -1,0 +1,66 @@
+# 工况场景（页面“工况场景”）。场景只列有定义依据的，不把各维度逐一相乘。
+#   when：判断历史轮属不属于这个场景。可用的量：负荷 load_pct、热值 hv_level、轮次 round_index、原料 feed_type、
+#         投料类型 charge_type、另一台炉 other_furnace、first（第一个动作）、开始时的 feed_p / fg_p / cot / cot_swing，
+#         以及 warn_feed_p / warn_fg_p（约束的黄色预警线，取自本体）。没有 when 的场景说明目前定不出判据。
+#   kinds：对应哪几类动态判断；basis：边界的依据；pending：待现场确认
+note: 目前 12 个历史批次是模拟数据，只用来验证方法；数值与结论不能用于现场。接入真实批次后本页自动重新统计。
+min_batches: 2                      # 少于这个批次数为“样本少”，没有样本为“数据不足”
+warn: {warn_feed_p: LIMIT-02, warn_fg_p: LIMIT-03}
+
+categories:
+  - {id: load, name: 投料阶段, note: 按规程步序划分。0～70% 不再细分：同一批次内每轮幅度基本不变，看不出需要分段的依据}
+  - {id: fuel, name: 燃料气热值, note: 影响燃料跟进比例}
+  - {id: start, name: 投料类型与另一台炉, note: 目前只作辅助条件}
+  - {id: pressure, name: 压力条件, note: 历史批次压力都正常，没有偏低或波动的样本}
+  - {id: dynamic, name: 轮内动态状态, note: 看多个参数随时间的变化，不看单一时刻的数值}
+
+scenes:
+  - {id: S-L1, cat: load, name: 起始提量（负荷 0～70%）, blocks: [A], definition: 投料开始到负荷 70%，按轮提量并跟进燃料, basis: 规程步序 13–16}
+  - {id: S-L2, cat: load, name: 中高负荷提量（70～90%）, blocks: [B], definition: 负荷 70～90%，步序 17、18 之后继续提量, basis: 规程步序 18}
+  - {id: S-L3, cat: load, name: 高负荷提量（90～100%）, blocks: [C], definition: 负荷 90% 到设计值, basis: 规程步序 19 之后}
+  - {id: S-L4, cat: load, name: 升 COT, blocks: [D], definition: 负荷到位后分步升 COT，不再提量, basis: 规程步序 20}
+
+  - {id: S-F1, cat: fuel, name: 热值正常, when: "hv_level == '正常'", definition: 燃料气热值在正常档, basis: 本体热值分档（假设）}
+  - {id: S-F2, cat: fuel, name: 热值偏低, when: "hv_level == '低'", definition: 同样提量需要更大的燃料跟进, basis: 本体热值分档（假设）,
+     pending: [热值分档界限（低 / 正常 / 高）是否符合现场]}
+  - {id: S-F3, cat: fuel, name: 热值偏高, when: "hv_level == '高'", definition: 同样提量需要较小的燃料跟进, basis: 本体热值分档（假设）}
+
+  - {id: S-S1, cat: start, name: 烧焦后投料, when: "charge_type == '烧焦后'", definition: 烧焦结束后投料，区别于热备后投料, basis: 批次工况标签,
+     pending: [烧焦后与热备后的提量做法是否应当不同]}
+  - {id: S-S2, cat: start, name: 另一台炉退料, when: "other_furnace == '退料'", definition: 共用原料总管的另一台炉正在退料，总管压力可能变化, basis: 批次工况标签,
+     pending: [另一台炉退料时是否需要限制提量或增加确认]}
+  - {id: S-S3, cat: start, name: 原料为 C2C3, when: "feed_type == 'C2C3'", definition: 混合原料，区别于纯 C2, basis: 批次工况标签}
+
+  - {id: S-P1, cat: pressure, name: 原料压力偏低, when: "feed_p < warn_feed_p", definition: 本轮开始前原料压力已低于低低联锁的黄色预警线, basis: 约束 LIMIT-02 的预警线（假设）,
+     pending: ["原料压力低于多少应减小提量幅度或停止提量，按现场规程给出"]}
+  - {id: S-P2, cat: pressure, name: 原料压力波动, definition: 本轮开始前原料压力来回波动，与“持续偏低”不同, basis: 尚无判据,
+     pending: [波动的幅度和时间窗口如何定义, 波动时是等待还是减小幅度]}
+  - {id: S-P3, cat: pressure, name: 燃料气压力偏低, when: "fg_p < warn_fg_p", definition: 本轮开始前底部燃料气压力已低于低低联锁的黄色预警线, basis: 约束 LIMIT-03 的预警线（假设）,
+     pending: [燃料气压力偏低时应先提燃料还是先停止提量]}
+
+  - {id: S-D1, cat: dynamic, name: 已提量、未跟燃料, kinds: [LAG], when: "first == 'FEED_UP'", definition: 本轮已提量，燃料还没有动作；看提量后经过的时间, basis: 参考轮的最长跟进间隔}
+  - {id: S-D2, cat: dynamic, name: 已加燃料、未提量, kinds: [NOFEED], when: "first == 'FUEL_UP'", definition: 先加燃料的做法中，燃料已动作、还没有提量, basis: 参考轮的最长间隔}
+  - {id: S-D3, cat: dynamic, name: 已跟燃料、COT 仍在下降, kinds: [TURN, DROP], when: "first == 'FEED_UP'", definition: 提量和燃料跟进都已完成，COT 继续创新低；看止跌时间与跌幅, basis: 参考轮的最迟止跌时间与最大跌幅}
+  - {id: S-D4, cat: dynamic, name: 本轮动作完成、等待回稳, kinds: [SETTLE], when: "first != None", definition: 本轮动作已结束，稳态条件还没有成立；看持续时间是否超出历史范围, basis: 参考轮的最长回稳时间}
+  - {id: S-D5, cat: dynamic, name: 已回稳、等待下一轮, kinds: [WAIT], when: "first != None", definition: 稳态已成立，还没有开始下一轮, basis: 参考轮的常见等待时间,
+     pending: [回稳后至少观察多久才能进行下一轮，按规程给出]}
+  - {id: S-D6, cat: dynamic, name: 未回稳时是否继续下一轮, definition: 上一轮还没有稳定就想继续提量, basis: 历史中“一轮”的划分以先稳定为前提，没有反例，无法从历史归纳,
+     pending: [未回稳时一律禁止，还是有例外，须由规程或专家给出]}
+
+pending:                            # 不属于单个场景的待确认事项
+  - 操作员当时的预期没有记录，“是否达到预期”不能从历史数据判断
+  - 前后发生的变化只说明相关，不说明因果；燃料、风门、DS 同时动作时，各自的作用要专家判断
+  - 提量幅度在不同批次间相差较大，历史数据没有找到对应的工况原因，可能是操作习惯
+
+fields:                             # 经验的结构：组 → 字段
+  - {group: 基本信息, items: 名称、编号、来源批次与轮次（来源操作记录）、经验类型（工况适用型 / 动态判断型 / 风险）、状态与确认人}
+  - {group: 适用工况, items: 必要条件（决定是否适用）、辅助条件（只影响匹配程度）、待确认条件（历史看不出作用）}
+  - {group: 操作动作, items: 动作顺序、每轮提量、燃料跟进比例与延时、轮后等待}
+  - {group: 动态响应, items: COT 变化方向 / 跌幅 / 波动 / 开始变化时刻 / 回稳时间、进料压力变化、燃料气压力变化}
+  - {group: 操作结果, items: 是否回稳、是否进入下一轮、COT 是否低于规程下限、是否异常}
+  - {group: 适用性, items: 批次数与轮数、统计范围、可信程度及原因、做法冲突、待专家确认的问题与意见}
+sources:                            # 数值来源标注
+  - {name: 单批次实测, note: 某一批次某一轮的实际值，只出现在历史案例里}
+  - {name: 历史中位数, note: 全部支持轮的中位数，用作候选建议值}
+  - {name: 统计范围, note: P25～P75 或最小～最大，说明历史做法的分布，不是工艺限值}
+  - {name: 专家确认值, note: 专家改写或勾选确认的数值，记录确认人，并保留原统计值}

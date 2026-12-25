@@ -437,8 +437,8 @@ class Primer:
             return self.fixed
         if blk not in self.by_block:
             o = self.e.o
-            self.by_block[blk] = [x for i in o.inn(f"SFC:{blk}", "bound_to")
-                                  if (x := o[i].attrs.get("conditions") or o[i].attrs.get("trigger"))]
+            self.by_block[blk] = [x for i in o.inn(f"SFC:{blk}", "bound_to") if o[i].type in ("Experience", "RiskPattern")
+                                  for x in (o[i].attrs.get("conditions") or o[i].attrs.get("trigger"), *(o[i].attrs.get("auxiliary") or [])) if x]
         return self.by_block[blk]
 
     def at(self, r: dict) -> None:

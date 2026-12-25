@@ -11,7 +11,7 @@ const SYMBOL: Record<string, string> = {
   Furnace: 'roundRect', Hearth: 'roundRect', Coil: 'rect', Burner: 'circle', ControlLoop: 'circle', Valve: 'triangle',
   SharedSystem: 'diamond', Signal: 'circle', Derived: 'diamond', Step: 'roundRect', LoopBlock: 'roundRect',
   Criterion: 'triangle', Constraint: 'diamond', Interlock: 'pin', Rule: 'rect', Experience: 'rect',
-  RiskPattern: 'triangle', Source: 'circle', Param: 'circle',
+  RiskPattern: 'triangle', StateJudgement: 'triangle', Source: 'circle', Param: 'circle',
 }
 const SIZE: Record<string, number> = { Furnace: 34, SharedSystem: 28, Hearth: 26, Step: 24, LoopBlock: 28 }
 const DEFAULT_HIDDEN = new Set(['Signal', 'Burner', 'Valve', 'Param'])
@@ -256,11 +256,11 @@ function Detail({ d, onPick }: { d: ObjectDetail; onPick: (id: string) => void }
             ))}
             {!d.sfc.rules.length && <p className="muted">无</p>}
           </Section>
-          <Section title="操作经验 / 风险经验">
-            {[...d.sfc.experiences, ...d.sfc.risks].map((e) => (
+          <Section title="操作经验 / 风险经验 / 动态判断">
+            {[...d.sfc.experiences, ...d.sfc.risks, ...(d.sfc.judgements ?? [])].map((e) => (
               <div key={e.id} className="card"><b>{e.id}</b> <span className="badge">{e.status}</span><div>{human(e.attrs.text ?? e.attrs.message)}</div></div>
             ))}
-            {!d.sfc.experiences.length && !d.sfc.risks.length && <p className="muted">尚无已发布经验（离线提取并发布后出现）</p>}
+            {!d.sfc.experiences.length && !d.sfc.risks.length && !d.sfc.judgements?.length && <p className="muted">尚无已发布经验（离线提取并发布后出现）</p>}
           </Section>
           {d.sfc.constraints.length > 0 && (
             <Section title="适用约束">

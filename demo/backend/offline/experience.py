@@ -268,6 +268,8 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
                                    "result": r["result"]},
                       "evidence": [{"batch": r["batch"], "rounds": [r["no"]]}], "sources": _sources(onto, cfg, blk),
                       "extracted_from": onto.version}})
+    from . import judge
+    items += judge.items(onto, good, lambda r: _core(r["skeleton"], optional), lambda b: _sources(onto, cfg, b))
     return save_drafts(con, items)
 
 
@@ -301,7 +303,7 @@ def _row(con, oid):
 def save_drafts(con: sqlite3.Connection, items: list[dict]) -> dict:
     """新提取结果替换旧草稿；已确认 / 已发布 / 驳回的同编号条目保留不动。"""
     con.execute("DELETE FROM onto_object WHERE version=? AND status='draft' "
-                "AND COALESCE(json_extract(data_json, '$.attrs.origin'), '') != 'round'", (V.WORKING,))      # 单轮提炼的草稿不受影响
+                "AND COALESCE(json_extract(data_json, '$.attrs.origin'), '') NOT IN ('round', 'case')", (V.WORKING,))      # 单轮提炼、由案例归纳的草稿不受影响
     created, kept = [], []
     for it in items:
         if _row(con, it["id"]):
@@ -323,20 +325,77 @@ def list_items(con: sqlite3.Connection) -> list[dict]:
     return out
 
 
-EDITABLE = {"params", "text", "conditions", "trigger", "message", "skeleton", "name", "level"}
+EDITABLE = {"params", "text", "conditions", "trigger", "message", "skeleton", "name", "level", "auxiliary"}
 STATUSES = {"draft", "confirmed", "rejected"}
 
 
-def update(con: sqlite3.Connection, oid: str, changes: dict) -> dict:
+def patch(con: sqlite3.Connection, oid: str, fn) -> dict:
+    """改经验库里的一条（不影响已发布版本）。"""
+    r = _row(con, oid)
+    if not r:
+        raise KeyError(oid)
+    d = json.loads(r["data_json"])
+    fn(d)
+    con.execute("UPDATE onto_object SET data_json=? WHERE id=? AND version=?", (json.dumps(d, ensure_ascii=False), oid, V.WORKING))
+    con.commit()
+    return d
+
+
+def _params(old: dict, new: dict, user: str | None) -> dict:
+    """数值来源：专家改过或勾选确认的为“专家确认值”，保留原统计值；改回统计值且不勾选则恢复为统计来源。"""
+    if not isinstance(new, dict) or set(new) - set(old):
+        raise ValueError("参数只能修改已有的几项")
+    out = {}
+    for k, o in old.items():
+        n = new.get(k) or {}
+        st = o.get("stat") or {x: o.get(x) for x in ("median", "p25", "p75")}
+        v = {}
+        for x in ("median", "p25", "p75"):
+            y = n.get(x, o.get(x))
+            if isinstance(y, bool) or not isinstance(y, (int, float)) or not math.isfinite(y):
+                raise ValueError("参数要填数字")
+            v[x] = y
+        if not v["p25"] <= v["p75"]:
+            raise ValueError("常见范围的下限要小于上限")
+        base = {x: y for x, y in o.items() if x not in ("stat", "expert", "by")} | v
+        moved = any(v[x] != st[x] for x in v)
+        expert = moved or bool(n.get("expert", o.get("expert")))
+        out[k] = base | ({"stat": st, "expert": True, "by": user if moved or not o.get("expert") else o.get("by")} if expert else {})
+    return out
+
+
+def update(con: sqlite3.Connection, oid: str, changes: dict, user: str | None = None) -> dict:
     r = _row(con, oid)
     if not r:
         raise KeyError(oid)
     if r["status"] == "published":
         raise ValueError("已发布的经验不能直接修改：请先驳回，再重新提取或新建")
     d = json.loads(r["data_json"])
+    changes = dict(changes)
+    if d["type"] == "Case":
+        if set(changes) - {"text"}:
+            raise ValueError("历史案例是实际发生的记录，只能改文字说明；要改条件，请回到批次详情重新提炼这一轮")
+    if "bound" in changes:
+        from . import judge
+        if d["type"] != "StateJudgement":
+            raise ValueError("只有动态判断型经验有界限")
+        b = changes.pop("bound")
+        if isinstance(b, bool) or not isinstance(b, (int, float)):
+            raise ValueError("界限要填数字")
+        judge.set_bound(d["attrs"], b, user)
+    if "auxiliary" in changes:                      # 辅助条件：逐条存，在线只影响匹配程度
+        from . import situation as SI
+        t = SI.clean(changes["auxiliary"])
+        if errs := SI.problems(t):
+            raise ValueError("；".join(errs))
+        if d["type"] != "Experience":
+            raise ValueError("只有操作经验有辅助条件")
+        parts = ([] if not t else t["items"] if t["join"] == "and" else [t])
+        changes["auxiliary"] = [SI.expr({"join": "and", "items": [x]}) for x in parts]
+    if "params" in changes:
+        changes["params"] = _params(d["attrs"].get("params") or {}, changes["params"], user)
     if "situation" in changes:                      # 页面的条件组 → 表达式；单轮总结开头的情况一并改写
         from . import situation as SI
-        changes = dict(changes)
         t, risk, field = SI.clean(changes.pop("situation")), d["type"] == "RiskPattern", "trigger" if d["type"] == "RiskPattern" else "conditions"
         errs = SI.problems(t, risk)
         if risk and not any(SI.quantities()[x["q"]].get("risk") for x in SI.leaves(t)):
@@ -370,16 +429,23 @@ def update(con: sqlite3.Connection, oid: str, changes: dict) -> dict:
 
 def set_status(con: sqlite3.Connection, oid: str, status: str, user: str = "工艺工程师", level: str | None = None) -> None:
     """确认经验时由专家给定推荐级别（推荐 / 可选），不给则采用系统初值。"""
-    if status not in STATUSES:
-        raise ValueError(f"状态只能是 {sorted(STATUSES)}（发布请用“回放验证并发布”）")
     r = _row(con, oid)
     if not r:
         raise KeyError(oid)
+    if r["type"] == "Case":
+        from . import cases
+        if status not in cases.STATUSES:
+            raise ValueError("历史案例不能直接确认为经验：要有至少两个批次的相似做法，先归纳为候选经验")
+    elif status not in STATUSES:
+        raise ValueError(f"状态只能是 {sorted(STATUSES)}（发布请用“回放验证并发布”）")
     if r["status"] == "published" and status != "rejected":
         raise ValueError("已发布的经验只能驳回（下一版本不再携带）")
     d = json.loads(r["data_json"])
     d["attrs"]["confirmed_by" if status == "confirmed" else "status_by"] = user
     if status == "confirmed" and d["type"] == "Experience":
+        need, nb = D.offline_config()["extract"]["min_batches"], len({e["batch"] for e in d["attrs"].get("evidence", [])})
+        if nb < need:
+            raise ValueError(f"只有 {nb} 个批次的证据，至少要 {need} 个批次有相似做法才能确认为经验")
         lv = level or d["attrs"].get("level") or d["attrs"].get("level_suggested")
         if lv not in D.offline_config()["extract"]["levels"]:
             raise ValueError(f"推荐级别只能是 {list(D.offline_config()['extract']['levels'])}")

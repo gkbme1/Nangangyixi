@@ -1,8 +1,9 @@
-"""单轮提炼：选中一轮 → 一句操作总结 → 结构化规则 → 经验草稿。
+"""单轮提炼：选中一轮 → 一句操作总结 → 结构化规则 → 历史案例（问题轮为风险经验草稿）。
 
 总结和“文字 → 规则”两步可用大模型（config/ai.yaml，默认关闭），否则用模板与关键词。
 两种方式得到的规则都经 check() 校验；数值以本轮实测为参照，偏离时提示。
-保存的是草稿，之后与批量提取的经验走同一流程：专家确认 → 回放验证 → 发布。
+单轮只说明发生过，不能直接当经验：至少两个批次有相似做法才能归纳为候选经验（offline/cases.py）。
+风险经验只提示不给操作，单个已核实的问题轮即可成草稿，可信程度标为“低”。
 """
 from __future__ import annotations
 
@@ -346,7 +347,8 @@ def check(rule: dict, f: dict) -> tuple[list[str], list[str]]:
 
 # ------------------------------------------------------------------ 保存
 def item_id(f: dict) -> str:
-    return f"{'RISK' if f['kind'] == 'risk' else 'EXP'}-{f['block']}-1R-{f['batch']}-{f['no']}"
+    from . import cases
+    return f"RISK-{f['block']}-1R-{f['batch']}-{f['no']}" if f["kind"] == "risk" else cases.case_id(f["block"], f["batch"], f["no"])
 
 
 def save(con: sqlite3.Connection, onto: Ontology, f: dict, text: str, rule: dict, user: str) -> dict:
@@ -369,18 +371,16 @@ def save(con: sqlite3.Connection, onto: Ontology, f: dict, text: str, rule: dict
               "attrs": {**base, "acts_on": ["feed"], "trigger": SI.both_exprs(cond, trig), "message": text,
                         "observed": {"feed_step": f["feed_up"], "cot_drop_max": r["cot_drop_max"], "fg_margin_min": r["fg_margin_min"], "result": r["result"]}}}
     else:
-        params = {k: {"median": v, "p25": v, "p75": v, "n": 1, "unit": ec["params"][k]} for k, v in rule["params"].items() if v is not None}
-        it = {"type": "Experience", "name": f"{blk} 热值{hv}：{_say(rule['skeleton'])}",
-              "attrs": {**base, "level_suggested": cfg()["level"], "level": None, "acts_on": X._loop_kinds(onto, rule["skeleton"]),
-                        "conditions": cond, "scope": X._scope(ec, [r]), "range": X._range(ec, [r]), "hv_level": hv,
-                        "pooled": False, "skeleton": rule["skeleton"], "params": params, "measured": f["measured"],
-                        "effect": {k: r[k] for k in ("cot_drop_max", "settle_min", "fg_margin_min")} | {"rounds": 1, "batches": 1}, "text": text}}
+        # stated 是总结里写的数值，measured 是该轮实测；归纳时两者都不用，改用全部支持轮的统计
+        it = {"type": "Case", "name": f"{blk} 热值{hv}：{_say(rule['skeleton'])}",
+              "attrs": {**base, "conditions": cond, "hv_level": hv, "skeleton": rule["skeleton"], "stated": rule["params"],
+                        "measured": f["measured"], "text": text}}
     it["id"] = item_id(f)
     old = X._row(con, it["id"])
     if old and old["status"] in ("confirmed", "published"):
         raise ValueError(f"这一轮已提炼过，经验 {it['id']} 已确认或已发布。要重做，请先到经验库驳回它")
     con.execute("DELETE FROM onto_object WHERE id=? AND version=?", (it["id"], X.V.WORKING))
-    con.execute("INSERT INTO onto_object (id, version, type, data_json, status) VALUES (?,?,?,?,'draft')",
-                (it["id"], X.V.WORKING, it["type"], json.dumps(it, ensure_ascii=False)))
+    con.execute("INSERT INTO onto_object (id, version, type, data_json, status) VALUES (?,?,?,?,?)",
+                (it["id"], X.V.WORKING, it["type"], json.dumps(it, ensure_ascii=False), "case" if it["type"] == "Case" else "draft"))
     con.commit()
     return it

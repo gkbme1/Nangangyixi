@@ -42,13 +42,13 @@ def bound(onto: Ontology, code: str, type_: str, status: str | None = None) -> l
 LEVEL_ORDER = ("推荐", "可选")
 
 
-def match(e: Obj, ctx: dict[str, Any]) -> float | None:
-    """适用条件的匹配程度：当前工况中，经验证据覆盖到的维度占比（无可比维度时为 None）。"""
+def match(e: Obj, ctx: dict[str, Any], eng: Engine | None = None) -> float | None:
+    """辅助条件的匹配程度：证据覆盖到的工况维度 + 专家补充的辅助条件，满足的占比（都没有时为 None）。只影响排序，不决定是否适用。"""
     sc = e.attrs.get("scope") or {}
-    keys = [k for k in sc if ctx.get(k) is not None]
-    if not keys:
-        return None
-    return sum(str(ctx[k]) in sc[k] for k in keys) / len(keys)
+    ok = [str(ctx[k]) in sc[k] for k in sc if ctx.get(k) is not None]
+    if eng is not None:
+        ok += [_cond(eng, x, ctx, True) for x in e.attrs.get("auxiliary") or []]
+    return sum(ok) / len(ok) if ok else None
 
 
 def practice(e: Obj) -> str | None:
@@ -57,10 +57,10 @@ def practice(e: Obj) -> str | None:
     return sk[0] if sk else None
 
 
-def rank_key(e: Obj, ctx: dict[str, Any], prefer: str | None = None):
+def rank_key(e: Obj, ctx: dict[str, Any], prefer: str | None = None, eng: Engine | None = None):
     """候选排序（概要设计 v0.3 §3.3.4）：同一次投料保持同一做法 → 推荐级别 → 适用条件匹配程度 → 样本批次数；效果评价不参与。"""
     lv = e.attrs.get("level") or e.attrs.get("level_suggested")
-    m = match(e, ctx)
+    m = match(e, ctx, eng)
     return (0 if prefer is None or practice(e) == prefer else 1,
             LEVEL_ORDER.index(lv) if lv in LEVEL_ORDER else len(LEVEL_ORDER), -(m if m is not None else 0),
             -e.attrs.get("effect", {}).get("batches", 0), e.id)
@@ -80,7 +80,7 @@ def candidates(onto: Ontology, code: str, ctx: dict[str, Any], eng: Engine | Non
     eng = eng or Engine(onto)
     exps = [e for e in bound(onto, code, "Experience", "published")
             if _cond(eng, e.attrs.get("conditions"), ctx, True) and in_range(e, ctx)]
-    return sorted(exps, key=lambda o: rank_key(o, ctx, prefer))
+    return sorted(exps, key=lambda o: rank_key(o, ctx, prefer, eng))
 
 
 @dataclass

@@ -111,28 +111,31 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const steps = new Set(cmp.rounds.map((r) => r.feed_step))
   check('离线4 跨批次对比', heads.has('FEED_UP') && heads.has('FUEL_UP') && steps.size > 2 && /骨架/.test(body4), `骨架 ${cmp.skeletons.map((s) => s.skeleton).join(' / ')}；提量幅度 ${[...steps].sort().join(', ')}`)
 
-  // 4b. 单轮提炼：总结 → 规则 → 草稿
+  // 4b. 单轮提炼：总结 → 规则 → 历史案例 → 归纳为候选经验
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#2')}`)
   await page.getByRole('button', { name: '提炼成经验' }).click()
   await page.waitForSelector('.distill-rule table')
   const sum4 = await page.locator('.distill-text').inputValue()
   await shot('off4_distill')
-  await page.getByRole('button', { name: '存为经验草稿' }).click()
+  await page.getByRole('button', { name: '存为历史案例' }).click()
   const ok4 = await page.waitForSelector('.modal p.ok').then((e) => e.textContent())
-  check('离线4b 单轮提炼', /提量|加燃料/.test(sum4) && /已存为草稿 EXP-/.test(ok4), sum4)
+  await page.locator('.modal').getByRole('button', { name: '归纳为候选经验' }).click()
+  const ind4 = await page.locator('.modal p.ok', { hasText: '已归纳为候选经验' }).textContent()
+  await shot('off4_induced')
+  check('离线4b 单轮提炼', /提量|加燃料/.test(sum4) && /已存为历史案例 CASE-/.test(ok4) && /已归纳为候选经验 EXP-/.test(ind4), sum4)
 
   // 4b1. 批次未定用途：弹窗里直接确定为参考批次，已改的总结保留
   await api(`/api/batches/${normal.id}/review`, { usage: 'pending', reason: '' })
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#3')}`)
   await page.getByRole('button', { name: '提炼成经验' }).click()
   await page.waitForSelector('.distill-rule table')
-  const off = await page.getByRole('button', { name: '存为经验草稿' }).isDisabled()
+  const off = await page.getByRole('button', { name: '存为历史案例' }).isDisabled()
   await page.locator('.distill-text').fill((await page.locator('.distill-text').inputValue()) + '注意风门。')
   await page.getByRole('button', { name: '按总结重新生成规则' }).click()
   await page.waitForFunction(() => !document.querySelector('.distill-rule').disabled)
   await shot('off4_usage')
   await page.locator('.distill-usage').getByRole('button', { name: '确定为参考批次' }).click()
-  await page.waitForFunction(() => [...document.querySelectorAll('.modal button')].some((x) => x.textContent === '存为经验草稿' && !x.disabled))
+  await page.waitForFunction(() => [...document.querySelectorAll('.modal button')].some((x) => x.textContent === '存为历史案例' && !x.disabled))
   const kept4 = (await page.locator('.distill-text').inputValue()).endsWith('注意风门。')
   const use4 = (await api('/api/batches')).find((r) => r.id === normal.id).review.usage
   await shot('off4_usage_done')
@@ -192,7 +195,17 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const alt = items.find((i) => i.attrs.level_suggested === '可选')
   const risk = items.find((i) => i.type === 'RiskPattern')
   await shot('off5_extracted')
-  for (const it of [rec, risk]) {
+  const dyn = items.find((i) => i.id === 'DYN-A-LAG-F')
+  await page.locator('.exp-card', { hasText: rec.id }).first().click()
+  await page.locator('.exp-detail .questions li').first().waitFor({ timeout: 60000 })
+  const q5 = await page.locator('.exp-detail .questions li:not(.done)').count()
+  await page.locator('.exp-detail .questions input').first().fill('按规程执行')
+  await page.locator('.exp-detail').getByRole('button', { name: '保存意见' }).first().click()
+  await page.locator('.exp-detail .answer', { hasText: '按规程执行' }).waitFor({ timeout: 60000 })
+  await shot('off5_detail')
+  const det5 = await page.locator('.exp-detail').innerText()
+  check('离线5b 条件分类 / 来源 / 专家意见', q5 > 0 && /必要条件/.test(det5) && /辅助条件/.test(det5) && /历史中位数/.test(det5) && /可信程度/.test(det5), `待确认 ${q5} 项，已答复 1 项`)
+  for (const it of [rec, risk, dyn]) {
     await page.locator('.exp-card', { hasText: it.id }).first().click()
     await page.getByRole('button', { name: '确认', exact: true }).click()
     await sleep(400)
@@ -205,6 +218,16 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const lv = (await api('/api/experiences')).items.find((i) => i.id === rec?.id)?.attrs.level
   check('离线5 经验提取 / 确认 / 发布', rec && alt && risk && v1 !== v0 && /已发布/.test(msg5) && lv === '推荐',
     `草稿 ${items.length} 条（推荐 ${rec?.id}，另一种 ${alt?.id}，风险 ${risk?.id}：${risk?.attrs.message?.slice(0, 30)}…）；确认 ${rec?.id}（推荐级别 ${lv}）、${risk?.id} → ${msg5}`)
+
+  // 5c. 工况场景：样本数、数据不足、对应经验
+  await go(page, '/scenes')
+  await page.locator('.scene-list tr.pick').first().waitFor({ timeout: 60000 })
+  await page.getByRole('button', { name: '原料压力偏低' }).first().click()
+  const sc1 = await page.locator('.scene-detail').innerText()
+  await page.getByRole('button', { name: '已提量、未跟燃料' }).first().click()
+  const sc2 = await page.locator('.scene-detail').innerText()
+  await shot('off5_scenes')
+  check('离线5c 工况场景', /数据不足/.test(sc1) && /DYN-A-LAG-F/.test(sc2) && /已发布/.test(sc2), sc1.replace(/\s+/g, ' ').slice(0, 60))
 
   // 6. 本体浏览：循环块 A；原料总管供给 F-001、F-002
   await go(page, '/ontology')

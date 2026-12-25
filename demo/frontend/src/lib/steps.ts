@@ -31,5 +31,6 @@ export function human(text: string | null | undefined): string {
     .replace(/(?<![A-Za-z0-9-])([A-D]) (跳出|退出)判定/g, (_, c, w) => `“${stepName(c)}”${w}判定`)
     .replace(/回到 ([A-D])(?![A-Za-z0-9])/g, (_, c) => `回到“${stepName(c)}”`)
     .replace(/由 ([A-D]) 负荷回退/g, (_, c) => `由“${stepName(c)}”负荷回退`)
-    .replace(/^([A-D]) (热值|单轮)/, (_, c, w) => `${stepName(c)} ${w}`)
+    .replace(/^D 升 COT：/, '升 COT：')
+    .replace(/^([A-D]) (热值|单轮|案例|先|升)/, (_, c, w) => `${stepName(c)} ${w}`)
 }

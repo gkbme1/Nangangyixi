@@ -6,7 +6,7 @@ import type { OnlineConfig, Snapshot } from '../api'
 import { notify, useCanOperate } from '../lib/conn'
 import { SYMBOL_TEXT, fmtSim, useNav } from '../lib/useNav'
 import {
-  ConditionsPanel, ConstraintPanel, DataQualityPanel, EventFeed, LastDone, PermitPanel, PostPanel, SfcPanel, SuggestionCard, SummaryPanel, TrendPanel,
+  ConditionsPanel, ConstraintPanel, DataQualityPanel, EventFeed, HintPanel, LastDone, PermitPanel, PostPanel, SfcPanel, SuggestionCard, SummaryPanel, TrendPanel,
 } from '../components/NavParts'
 
 /** 在线导航（§10）：左 SFC；中 状态 + 建议卡 + 预测；右 约束面板；下 趋势与事件流。无执行按钮。 */
@@ -25,6 +25,7 @@ export default function NavigatePage() {
         <SfcPanel snap={snap} />
         <div className="nav-center">
           <StatusLine snap={snap} />
+          <HintPanel snap={snap} />
           {snap.first_out && <div className="panel viol-box"><b>联锁停车 · 首出：{snap.first_out.name}</b>
             <div>{snap.first_out.constraint} → {snap.first_out.interlock_name ?? '—'}（首出代码 {snap.first_out.code}）。导航停止给建议，转入异常状态。</div></div>}
           <DataQualityPanel snap={snap} />
