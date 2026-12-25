@@ -55,7 +55,8 @@ def all_rounds(con: sqlite3.Connection, onto: Ontology) -> list[dict]:
     rows = []
     for b in con.execute("SELECT id FROM batch ORDER BY start_ts"):
         rows.extend(D.round_features(con, b["id"], onto))
-    return rows
+    from . import scope
+    return scope.annotate(con, onto, rows)
 
 
 def _loop_kinds(onto: Ontology, skeleton: list[str]) -> list[str]:
@@ -129,7 +130,7 @@ def level_text(text: str, level: str, cfg: dict | None = None) -> str:
     return text
 
 
-def _experience(onto, cfg, blk, hv, code, ci, level, core, rs, cond, pooled, others, optional, say) -> dict:
+def _experience(onto, cfg, blk, hv, code, ci, level, core, rs, cond, pooled, others, say) -> dict:
     tpl = cfg["templates"]
     nb = len({r["batch"] for r in rs})
     base = [r for r in rs if not r.get("last_in_block")] if cfg.get("params_skip_last_round") else rs
@@ -145,8 +146,8 @@ def _experience(onto, cfg, blk, hv, code, ci, level, core, rs, cond, pooled, oth
         st = _stats([r.get(p) for r in top])
         if st:
             params[p] = {**st, "unit": unit}
-    share = {o: sum(o in r["skeleton"] for r in rs) / len(rs) for o in sorted(optional)}
-    skeleton = list(core) + [o for o, v in share.items() if v >= cfg["optional_share"]]
+    aux = [s for r in rs for s in r["practice"][len(r["core"]):]]
+    skeleton = list(core) + [s for s in sorted(set(aux)) if aux.count(s) * 2 >= len(rs)]       # 只有单轮级的伴随动作；风门这类事件级操作另成一条
     effect = {"cot_drop_max": _stats([r["cot_drop_max"] for r in rs])["median"],
               "settle_min": _stats([r["settle_min"] for r in rs])["median"],
               "fg_margin_min": (_stats([r["fg_margin_min"] for r in rs]) or {}).get("median"),
@@ -194,20 +195,19 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
     cfg = D.offline_config()["extract"]
     onto = onto or V.load_version(con)
     rounds = all_rounds(con, onto)
-    optional = set(cfg["optional_symbols"])
     skip_labels = set(cfg["exclude_round_labels"])
     sym_text = cfg["symbol_text"]
     tpl = cfg["templates"]
     say = lambda sk: "→".join(sym_text.get(s, s) for s in sk)
     use = set(cfg["usage_for_experience"])
-    good = [r for r in rounds if r.get("usage") in use and r["label"] not in skip_labels and _core(r["skeleton"], optional)]
+    good = [r for r in rounds if r.get("usage") in use and r["label"] not in skip_labels and r["core"]]
 
     items: list[dict] = []
     HV_ALL = ["低", "正常", "高"]
     # 1) 骨架聚类：同一循环块内骨架完全相同为一类（不分热值）
     classes: dict[tuple, list[dict]] = defaultdict(list)
     for r in good:
-        classes[(r["block"], _core(r["skeleton"], optional))].append(r)
+        classes[(r["block"], r["core"])].append(r)
     nbat = lambda rs: len({r["batch"] for r in rs})
     ok = lambda rs: nbat(rs) >= cfg["min_batches"] and len(rs) >= cfg["min_rounds"]
     blocks = sorted({b for b, _ in classes})
@@ -235,7 +235,7 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
             for hv, code, cond, grs, pooled in groups:
                 full = (cond + load_cond) if cond else load_cond.removeprefix(" and ")
                 items.append(_experience(onto, cfg, blk, hv, code, ci, level, core, grs, full, pooled,
-                                         cls[1:] if ci == 0 else [], optional, say))
+                                         cls[1:] if ci == 0 else [], say))
     # ---- 风险经验
     limits: dict[str, float] = {}
     for r in good:
@@ -268,8 +268,9 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
                                    "result": r["result"]},
                       "evidence": [{"batch": r["batch"], "rounds": [r["no"]]}], "sources": _sources(onto, cfg, blk),
                       "extracted_from": onto.version}})
-    from . import judge
-    items += judge.items(onto, good, lambda r: _core(r["skeleton"], optional), lambda b: _sources(onto, cfg, b))
+    from . import judge, ops, scope
+    items += judge.items(onto, good, lambda r: r["core"], lambda b: _sources(onto, cfg, b))
+    items += ops.items(onto, scope.analyse(con, onto, rounds), lambda b: _sources(onto, cfg, b))
     return save_drafts(con, items)
 
 
@@ -302,15 +303,24 @@ def _row(con, oid):
 
 def save_drafts(con: sqlite3.Connection, items: list[dict]) -> dict:
     """新提取结果替换旧草稿；已确认 / 已发布 / 驳回的同编号条目保留不动。"""
-    con.execute("DELETE FROM onto_object WHERE version=? AND status='draft' "
+    ans = {r["id"]: json.loads(r["a"]) for r in con.execute(                      # 专家已经写的意见带到新草稿
+        "SELECT id, json_extract(data_json, '$.attrs.answers') a FROM onto_object WHERE version=? AND status IN ('draft', 'fact')", (V.WORKING,)) if r["a"]}
+    # 专家给定过触发条件的操作经验保留；作用范围已改掉的除外
+    con.execute("DELETE FROM onto_object WHERE version=? AND type='OpExperience' AND status IN ('draft', 'fact') "
+                "AND (json_extract(data_json, '$.attrs.trigger_by') IS NULL OR id || json_extract(data_json, '$.attrs.op_scope') NOT IN (%s))"
+                % ",".join("?" * len(items)), (V.WORKING, *(i["id"] + str(i["attrs"].get("op_scope")) for i in items)))
+    con.execute("DELETE FROM onto_object WHERE version=? AND status='draft' AND type != 'OpExperience' "
                 "AND COALESCE(json_extract(data_json, '$.attrs.origin'), '') NOT IN ('round', 'case')", (V.WORKING,))      # 单轮提炼、由案例归纳的草稿不受影响
     created, kept = [], []
     for it in items:
         if _row(con, it["id"]):
             kept.append(it["id"])
             continue
-        con.execute("INSERT INTO onto_object (id, version, type, data_json, status) VALUES (?,?,?,?,'draft')",
-                    (it["id"], V.WORKING, it["type"], json.dumps(it, ensure_ascii=False)))
+        status = it.pop("status", "draft")
+        if it["id"] in ans:
+            it["attrs"]["answers"] = ans[it["id"]]
+        con.execute("INSERT INTO onto_object (id, version, type, data_json, status) VALUES (?,?,?,?,?)",
+                    (it["id"], V.WORKING, it["type"], json.dumps(it, ensure_ascii=False), status))
         created.append(it["id"])
     con.commit()
     return {"created": created, "kept": kept}
@@ -394,6 +404,16 @@ def update(con: sqlite3.Connection, oid: str, changes: dict, user: str | None = 
         changes["auxiliary"] = [SI.expr({"join": "and", "items": [x]}) for x in parts]
     if "params" in changes:
         changes["params"] = _params(d["attrs"].get("params") or {}, changes["params"], user)
+    status = r["status"]
+    if d["type"] == "OpExperience":
+        from . import ops, situation as SI
+        if set(changes) - {"situation", "trigger", "text", "name"}:
+            raise ValueError("操作经验只能改触发条件和文字；作用范围在“操作作用范围”表里改")
+        if "situation" in changes or "trigger" in changes:
+            t = SI.clean(changes.pop("situation", None))
+            if errs := SI.problems(t):
+                raise ValueError("；".join(errs))
+            status = ops.retrigger(d, changes.pop("trigger", None) or SI.expr(t), user)
     if "situation" in changes:                      # 页面的条件组 → 表达式；单轮总结开头的情况一并改写
         from . import situation as SI
         t, risk, field = SI.clean(changes.pop("situation")), d["type"] == "RiskPattern", "trigger" if d["type"] == "RiskPattern" else "conditions"
@@ -422,7 +442,7 @@ def update(con: sqlite3.Connection, oid: str, changes: dict, user: str | None = 
         else:
             d["attrs"][k] = v
     d["attrs"]["edited"] = True
-    con.execute("UPDATE onto_object SET data_json=? WHERE id=? AND version=?", (json.dumps(d, ensure_ascii=False), oid, V.WORKING))
+    con.execute("UPDATE onto_object SET data_json=?, status=? WHERE id=? AND version=?", (json.dumps(d, ensure_ascii=False), status, oid, V.WORKING))
     con.commit()
     return d
 
@@ -442,6 +462,12 @@ def set_status(con: sqlite3.Connection, oid: str, status: str, user: str = "工�
         raise ValueError("已发布的经验只能驳回（下一版本不再携带）")
     d = json.loads(r["data_json"])
     d["attrs"]["confirmed_by" if status == "confirmed" else "status_by"] = user
+    if d["type"] == "OpExperience":
+        from . import ops
+        why = ops.confirm_problem(d, D.offline_config()["extract"]["min_batches"])
+        if why and status == "confirmed":
+            raise ValueError(why)
+        status = "fact" if why and status == "draft" else status
     if status == "confirmed" and d["type"] == "Experience":
         need, nb = D.offline_config()["extract"]["min_batches"], len({e["batch"] for e in d["attrs"].get("evidence", [])})
         if nb < need:

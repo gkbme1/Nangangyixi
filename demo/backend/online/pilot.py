@@ -69,6 +69,8 @@ class Pilot(OperatorBot):
                     base = self.sim.cmd.get(tag, a["from"])
                     self.write(tag, round(base + (val - a["from"]), 3), f"按建议 #{sug['id']}")
             self.schedule_abs(a["t_s"], act)          # 建议的动作时刻已按参数组换算
+        if any(a["symbol"] == "FEED_UP" for a in use["actions"]):       # 风门不在单轮建议里：操作员按自己的判断调
+            self._damper(max(a["t_s"] for a in use["actions"]) / self.ts + 15)
         self.done_sugs.add(sug["id"])
         self.sub = "acting"
 

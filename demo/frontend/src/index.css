@@ -426,3 +426,8 @@ input.bound { width: 90px; }
 .hint-box { border-left: 4px solid #d98200; background: #fffaf0; } .hint-row { display: flex; gap: 10px; padding: 4px 0; } .hint-row > b { flex: none; min-width: 34px; }
 @media (max-width: 1000px) { .scene-main, .scene-grid { grid-template-columns: minmax(0, 1fr); } .scene-detail { position: static; max-height: none; } }
 .scenes .scene-grid table.grid td { white-space: normal; overflow-wrap: anywhere; } .scenes a, .case-detail a { color: var(--accent); }
+
+.scope-stage { background: #e8f1fc; color: #1a5fb4; } .scope-round { background: #eef0f3; color: var(--text-1, #333); } .scope-event { background: #fff3e0; color: #8a4f00; }
+.card11 th { width: 116px; text-align: left; white-space: nowrap; vertical-align: top; } table.grid.card11 td, table.grid.scope-table td { white-space: normal; overflow-wrap: anywhere; }
+.section details table.grid td:last-child { white-space: normal; }
+.op-hints .hint-row > .tag { align-self: flex-start; flex: none; } tr.best td { background: #e3f4ec; font-weight: 600; }

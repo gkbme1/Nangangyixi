@@ -8,11 +8,12 @@ rules:
   - id: RULE-A
     bind_to: A
     acts_on: [feed, heat, damper]
-    skeleton: [FEED_UP, FUEL_UP, DAMPER]
+    skeleton: [FEED_UP, FUEL_UP]
     applies_when: *hv_ok
     applies_text: *hv_ok_text
-    text: 每轮两炉膛各提量 2 t/h，30 s 后燃料按 2.4%/(t/h) 跟进，按氧含量调风门；稳定 3 min 后下一轮
+    text: 每轮两炉膛各提量 2 t/h，30 s 后燃料按 2.4%/(t/h) 跟进；稳定 3 min 后下一轮
     params: {feed_step: 2.0, fuel_ratio: 2.4, fuel_delay_s: 30, wait_min: 3}
+    # 风门是事件级操作：不随某一轮执行，本阶段内氧含量越过界限时单独提示
     damper_rule: {o2_low: 2.0, o2_high: 3.0, step: 3, text: "O2 < 2.0 → 风门 +3%；O2 > 3.0 → 风门 −3%"}
     source: [SRC-PROC-5.1.3.8.2, SRC-INTERVIEW-01]
   - {id: RULE-B,  bind_to: B, applies_when: *hv_ok, applies_text: *hv_ok_text,    acts_on: [feed, heat], skeleton: [FEED_UP, FUEL_UP],

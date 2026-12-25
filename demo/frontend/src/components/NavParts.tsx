@@ -567,7 +567,7 @@ export function TrendPanel({ snap }: { snap: Snapshot }) {
 const EV_ICON: Record<string, string> = {
   stage_change: '▶', suggestion: '◆', predicted_violation: '✕', executed: '✓', unsteady_op: '!', stay: '⏱', inferred: '?',
   field_confirm: '✓', permit_ok: '✓', alarm: '!', trip: '✕', abort: '✕', disturbance: '~', round_start: '·', round_end: '·',
-  suggestion_reject: '✕', suggestion_ack: '·', autopilot: '⚙', dynamic_hint: '△', finished: '■', session_start: '■',
+  suggestion_reject: '✕', suggestion_ack: '·', autopilot: '⚙', dynamic_hint: '△', op_hint: '△', finished: '■', session_start: '■',
 }
 const EV_CLASS: Record<string, string> = { predicted_violation: 'bad', trip: 'bad', abort: 'bad', unsteady_op: 'warn', stay: 'warn', alarm: 'warn', inferred: 'warn', disturbance: 'warn', dynamic_hint: 'warn' }
 
@@ -582,7 +582,7 @@ function rawEvText(e: NavEvent): string {
     case 'round_end': return `${e.round} 结束（稳态）`
     case 'executed': return `${e.round} 执行识别：${e.deviation.order_ok ? '顺序一致' : '顺序不同'}${e.deviation.missing.length ? `，遗漏 ${e.deviation.missing.join(',')}` : ''}；提量偏差 ${e.deviation.rows.filter((r: any) => r.symbol === 'FEED_UP' && r.diff !== null).map((r: any) => `${r.hearth} ${signed(r.diff)}`).join(' ') || '—'}`
     case 'unsteady_op': return `未稳态操作：${e.tag}（${sym(e.symbol)}），稳态重新计时`
-    case 'stay': case 'dynamic_hint': return e.text
+    case 'stay': case 'dynamic_hint': case 'op_hint': return e.text
     case 'inferred': return `步序 ${stepLabel(e.stage)} 系统推断完成，未人工确认`
     case 'field_confirm': return `外操确认：${e.text}（${e.by}）`
     case 'permit_ok': return `许可核对完成，进入主流程`
@@ -625,15 +625,19 @@ export function EventFeed({ events, filter }: { events: NavEvent[]; filter?: (e:
 // ------------------------------------------------------------- dynamic hints
 /** 动态判断型经验的在线提示：只提示观察、等待、暂停，没有执行按钮。 */
 export function HintPanel({ snap }: { snap: Snapshot }) {
-  if (!snap.hints?.length) return null
-  return (
+  return <>{!!snap.op_hints?.length && <div className="panel hint-box op-hints" role="status">
+    <div className="section-title">阶段 / 事件操作提示（仅供参考，由操作员判断是否需要）</div>
+    {snap.op_hints.map((h) => <div key={h.id} className="hint-row"><span className={`tag scope-${h.scope === '事件级' ? 'event' : 'stage'}`}>{h.scope}</span>
+      <div><b>{h.condition ? `${h.condition}：` : '本步通常要做：'}</b>历史做法 {h.action}
+        <div className="muted">{h.now && `当前 ${h.now} · `}{h.of_batches ? `${h.batches}/${h.of_batches} 个批次做过，每批次 ${h.usual} · ` : ''}依据：{h.source}{h.scope === '事件级' ? ' · 不固定在第几轮' : ` · 本次已做 ${h.done} 次`} · {h.id}</div></div></div>)}
+  </div>}{!!snap.hints?.length && (
     <div className="panel hint-box" role="status">
       <div className="section-title">动态判断（经验，仅供参考，不替代规程和联锁）</div>
       {snap.hints.map((h) => (
         <div key={h.id} className="hint-row"><b className="advice">{h.advice}</b>
           <div>{human(h.text)}<div className="muted">当前 {h.value} {h.unit}，界限 {h.bound} {h.unit}（{h.source}，{h.batches} 个批次） · {h.id}</div></div></div>))}
     </div>
-  )
+  )}</>
 }
 
 // ------------------------------------------------------------- summary

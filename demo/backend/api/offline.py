@@ -418,6 +418,8 @@ from ..offline import validate as VAL          # noqa: E402
 from ..offline import cases as CA              # noqa: E402
 from ..offline import evidence as EV           # noqa: E402
 from ..offline import scenes as SC             # noqa: E402
+from ..offline import ops as OP                # noqa: E402
+from ..offline import scope as OS              # noqa: E402
 from ..ontology import versions as _V          # noqa: E402
 
 _last_report: dict = {}
@@ -434,6 +436,9 @@ def experiences():
             e = i["attrs"].get("conditions") or i["attrs"].get("trigger")
             i["situation"] = SI.tree(e)
             i["situation_text"] = i["name"].split("：")[-1] if i["type"] == "StateJudgement" else SI.text(i["situation"]) if i["situation"] or not e else e
+            if i["type"] == OP.TYPE:
+                i["situation_text"] = OP.trigger_text(i["attrs"]) or ("进入本步后" if i["attrs"]["op_scope"] == OS.STAGE else "待分析")
+            i["op_scope"] = i["attrs"].get("op_scope", OS.ROUND)
             i["auxiliary"] = SI.tree(" and ".join(f"({x})" for x in i["attrs"].get("auxiliary") or []))
         return {"items": items, "current_version": _V.current_version(con), "n_reference": n_ref,
                 "levels": list(D.offline_config()["extract"]["levels"]),
@@ -495,7 +500,38 @@ def assess_experiences():
 
 
 def _assess(con, onto, rs, items) -> dict:
-    return {i["id"]: EV.assess(onto, i, rs, items, DI._cache["key"]) for i in items if i["type"] != "Case"}
+    key = DI._cache["key"]
+    ops = OS.analyse(con, onto, rs, key)
+    out = {i["id"]: EV.assess(onto, i, rs, items, key, ops) for i in items if i["type"] != "Case"}
+    by = {i["id"]: i for i in items}
+    for k, a in out.items():
+        a["moved_out"] = OP.moved_out(by[k], ops)
+        a["card"] = OP.card(by[k], a)
+    return out
+
+
+@router.get("/experiences/ops")
+def op_scopes():
+    """每种操作的作用范围（阶段级 / 单轮级 / 事件级）与变量清单。"""
+    def run(con, onto, rs, items):
+        gs = [{**g, "variables": [{"id": k, "label": v.get("label", k), "unit": v.get("unit")} for k, v in OS.variables().items() if v["group"] == g["id"]]} for g in OS.cfg()["groups"]]
+        return {"rows": OP.table(OS.analyse(con, onto, rs, DI._cache["key"])), "scopes": list(OS.SCOPES), "groups": gs, "unrecorded": OS.cfg().get("unrecorded", [])}
+    return _rated(run)
+
+
+class ScopeIn(BaseModel):
+    scope: str | None = None            # None：恢复系统初判
+
+
+@router.put("/experiences/ops/{key}")
+def set_op_scope(key: str, s: ScopeIn):
+    """专家改作用范围。只记下来，点“一键提取”后按新的范围重新生成。"""
+    def run(con, onto, rs, items):
+        if key not in {r["key"] for r in OS.analyse(con, onto, rs, DI._cache["key"]) if not r["leading"]}:
+            raise KeyError(key)
+        OS.set_override(con, key, s.scope, actor("工艺工程师"))
+        return {"ok": True}
+    return _rated(run)
 
 
 @router.get("/scenes")

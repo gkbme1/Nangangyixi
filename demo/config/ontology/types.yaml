@@ -17,6 +17,7 @@ types:
   Rule:         {category: knowledge, label: 默认规则, attrs: [skeleton, params, conditions]}
   Experience:   {category: knowledge, label: 操作经验, attrs: [conditions, skeleton, params, effect, evidence, text, status]}
   RiskPattern:  {category: knowledge, label: 风险经验, attrs: [trigger, message, evidence, status]}
+  OpExperience: {category: knowledge, label: 操作经验（阶段级 / 事件级）, attrs: [op_scope, trigger, symbol, text, evidence, status]}
   StateJudgement: {category: knowledge, label: 动态判断经验, attrs: [trigger, advice, bound, text, evidence, status]}
   Source:       {category: knowledge, label: 来源,     attrs: [kind, ref]}
   Param:        {category: knowledge, label: 参数,     attrs: [value, unit]}

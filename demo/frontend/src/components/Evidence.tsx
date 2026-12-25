@@ -4,7 +4,7 @@ import { exp, type Assess, type CaseRecord, type ExpItem, type OpResult, type Re
 import { human, roundLabel } from '../lib/steps'
 
 /** 经验的证据：可信程度、动态响应、操作结果、待专家确认的问题；历史案例详情。 */
-export const KIND: Record<string, string> = { Experience: '工况适用型', StateJudgement: '动态判断型', RiskPattern: '风险经验', Case: '历史案例' }
+export const KIND: Record<string, string> = { Experience: '工况适用型', StateJudgement: '动态判断型', RiskPattern: '风险经验', OpExperience: '操作时机型', Case: '历史案例' }
 const CLS: Record<string, string> = { 高: 'hi', 中: 'mid', 低: 'lo' }
 
 export const CredTag = ({ v, title }: { v?: string | null; title?: string }) => v ? <span className={`tag cred-${CLS[v] ?? 'lo'}`} title={title}>可信程度 {v}</span> : null

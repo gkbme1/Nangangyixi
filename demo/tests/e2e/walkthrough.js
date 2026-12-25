@@ -205,7 +205,20 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('off5_detail')
   const det5 = await page.locator('.exp-detail').innerText()
   check('离线5b 条件分类 / 来源 / 专家意见', q5 > 0 && /必要条件/.test(det5) && /辅助条件/.test(det5) && /历史中位数/.test(det5) && /可信程度/.test(det5), `待确认 ${q5} 项，已答复 1 项`)
-  for (const it of [rec, risk, dyn]) {
+  // 5d. 作用范围：风门是事件级，单独一条；没有稳定条件的只作历史操作事实
+  await page.getByRole('button', { name: '操作作用范围' }).click()
+  await page.waitForSelector('.scope-table')
+  const scopeTxt = await page.locator('.scope-table').innerText()
+  await page.locator('.scope-pick button', { hasText: '事件级' }).click()
+  await page.locator('.exp-card', { hasText: 'OP-DAMPER' }).click()
+  await page.waitForSelector('.card11')
+  const c11 = await page.locator('.exp-detail .card11 th').allInnerTexts()
+  const opTxt = await page.locator('.exp-detail').innerText()
+  await shot('off5_scope')
+  check('离线5d 作用范围与触发条件', /风门微调/.test(scopeTxt) && c11.length === 11 && /事件级/.test(opTxt) && /氧含量/.test(opTxt) && !/风门/.test(rec.attrs.text), `11 项：${c11.join('、')}`)
+  await page.locator('.scope-pick button', { hasText: '全部' }).click()
+  await page.getByRole('button', { name: '操作作用范围' }).click()
+  for (const it of [rec, risk, dyn, { id: 'OP-DAMPER' }]) {
     await page.locator('.exp-card', { hasText: it.id }).first().click()
     await page.getByRole('button', { name: '确认', exact: true }).click()
     await sleep(400)

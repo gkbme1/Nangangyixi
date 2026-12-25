@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type Assess, type ExpItem, type Scene, type Scenes } from '../api'
 import { CredTag, KIND } from '../components/Evidence'
+import { Card11 } from '../components/OpScope'
 import { human } from '../lib/steps'
 import { STATUS } from './Experiences'
 
@@ -34,7 +35,7 @@ export default function ScenesPage() {
       <div className="toolbar">
         <button className={`chip ${cat === '' ? 'on' : ''}`} onClick={() => setCat('')}>全部场景 <small className="muted">{d.scenes.length}</small></button>
         {d.categories.map((c) => <button key={c.id} className={`chip ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(c.id)}>{c.name}</button>)}
-        <span className="muted">参考批次 {d.counts.batches} 个、{d.counts.rounds} 轮；历史案例 {d.counts.cases}、工况适用型 {d.counts.experiences}、动态判断型 {d.counts.judgements}、风险经验 {d.counts.risks}</span>
+        <span className="muted">参考批次 {d.counts.batches} 个、{d.counts.rounds} 轮；历史案例 {d.counts.cases}、工况适用型 {d.counts.experiences}、动态判断型 {d.counts.judgements}、风险经验 {d.counts.risks}、操作时机型 {d.counts.ops}、历史操作事实 {d.counts.facts}</span>
       </div>
       <div className="scene-main">
         <div className="panel scene-list">
@@ -72,12 +73,12 @@ export default function ScenesPage() {
             <tbody>{Object.entries(d.credibility).map(([k, v]) => <tr key={k}><td><CredTag v={k} /></td><td className="num">{v.batches}</td><td className="num">{v.rounds}</td></tr>)}
               <tr><td><CredTag v="低" /></td><td colSpan={2}>达不到以上要求</td></tr></tbody></table>
           <p className="muted">参数分散或有未答复的做法冲突时会降级。分级门槛是假设值，在 config/offline.yaml 修改。</p></div>
-        <div className="panel"><h3 className="card-title">经验的结构</h3>
+        <div className="panel"><h3 className="card-title">经验的结构（统一 11 项）</h3>
           <table className="grid"><tbody>{d.fields.map((f) => <tr key={f.group}><th>{f.group}</th><td>{f.items}</td></tr>)}</tbody></table>
           <h3 className="card-title">数值来源</h3>
           <table className="grid"><tbody>{d.sources.map((f) => <tr key={f.name}><th><span className="src">{f.name}</span></th><td>{f.note}</td></tr>)}</tbody></table></div>
         <div className="panel"><h3 className="card-title">示例</h3>
-          <Example i={best('Experience')} a={rate} t="Experience" /><Example i={best('StateJudgement')} a={rate} t="StateJudgement" /></div>
+          <Example i={best('Experience')} a={rate} t="Experience" /><Example i={best('StateJudgement')} a={rate} t="StateJudgement" /><Example i={live.find((i) => i.type === 'OpExperience' && i.op_scope === '事件级' && i.status !== 'fact')} a={rate} t="OpExperience" /></div>
         <div className="panel wide"><h3 className="card-title">数据无法支持、待现场确认的事项</h3>
           <ul className="questions">
             {d.scenes.flatMap((s) => s.pending.map((p) => <li key={s.id + p}><button className="link" onClick={() => { setSelId(s.id); setCat(''); document.querySelector('.scene-main')?.scrollIntoView() }}>{s.name}</button>：{p}</li>))}
@@ -110,6 +111,7 @@ function SceneDetail({ s, min }: { s: Scene; min: number }) {
 function Example({ i, a, t }: { i?: ExpItem; a: Record<string, Assess>; t: string }) {
   if (!i) return <p className="muted">{KIND[t]}：还没有，先在经验库提取。</p>
   const r = a[i.id]
+  if (i.type === 'OpExperience') return <><b className="distill-sub">{KIND[t]}：<Link to={link(i.id)}>{i.name}</Link></b><Card11 rows={r?.card} /></>
   const row = (k: string, v: React.ReactNode) => <tr><th>{k}</th><td>{v}</td></tr>
   return <><b className="distill-sub">{KIND[t]}：<Link to={link(i.id)}>{human(i.name)}</Link></b>
     <table className="grid"><tbody>

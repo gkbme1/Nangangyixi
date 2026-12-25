@@ -24,7 +24,7 @@ export type ObjectDetail = {
     rules: Obj[]
     experiences: Obj[]
     risks: Obj[]
-    judgements?: Obj[]
+    judgements?: Obj[]; ops?: Obj[]
     constraints: Obj[]
     related_loops: ({ id: string; kind: string } & Record<string, any>)[]
     related_signals: ({ id: string; role: string; unit: string } & Record<string, any>)[]
@@ -122,14 +122,18 @@ export type Stat = { median: number; p25: number; p75: number; n?: number; unit?
   /** 专家确认过的数值：expert 为真，stat 保留原来的统计值 */
   expert?: boolean; by?: string | null; stat?: { median: number; p25: number; p75: number } }
 export type ExpItem = {
-  id: string; type: 'Experience' | 'RiskPattern' | 'StateJudgement' | 'Case'; name: string; status: string
+  id: string; type: 'Experience' | 'RiskPattern' | 'StateJudgement' | 'Case' | 'OpExperience'; name: string; status: string
   /** 当前情况的条件组；手写表达式还原不了时为 null */
   situation?: Situation | null; situation_text?: string; auxiliary?: Situation | null
+  /** 作用范围：阶段级 / 单轮级 / 事件级 */
+  op_scope?: string
   attrs: {
     bind_to: string; level?: string | null; level_suggested?: string; acts_on?: string[]; conditions?: string; hv_level?: string; pooled?: boolean
     scope?: Record<string, Record<string, number>>; sources?: string[]
     skeleton?: string[]; params?: Record<string, Stat>; effect?: Record<string, number | null>
-    evidence: { batch: string; rounds: number[] }[]; text?: string; trigger?: string; message?: string
+    op_scope?: string; stages?: string[]; symbol?: string; trigger_state?: string; found?: unknown
+    where?: { stages: Record<string, number>; in_round: number; between: number | null; round_no: RangeStat | null; load: RangeStat | null; into_s: RangeStat | null; after_main_s: RangeStat | null }
+    evidence: { batch: string; rounds: number[]; at?: { code: string; ts: string }[] }[]; text?: string; trigger?: string; message?: string
     observed?: Record<string, any>; extracted_from?: string; origin?: string; edited?: boolean; confirmed_by?: string
     cases?: string[]; distilled_by?: string; advice?: string; kind?: string; holdout?: { false: number; n: number } | null
     bound?: { value: number; unit: string; source: string; by?: string | null; stat: RangeStat & { batches: number } }
@@ -138,8 +142,15 @@ export type ExpItem = {
 export type RangeStat = { min: number; p25: number; median: number; p75: number; max: number; n: number; unit?: string | null; label?: string }
 export type Response = { stats: Record<string, RangeStat>; cot_dir: Record<string, number>; n: number }
 export type OpResult = { rounds: number; steady: number; next_round: number; cot_low: number; abnormal: number }
+export type CardRow = { label: string; text: string }
+export type OpCompare = { var: string; label: string; unit: string | null; use: string; side: string; auc: number; batches: number; batches_ok: number; did: RangeStat; not: RangeStat; ok: boolean }
+export type OpScopes = { scopes: string[]; unrecorded: string[]; groups: { id: string; name: string; note: string; variables: { id: string; label: string }[] }[]
+  rows: { key: string; symbol: string; name: string; stages: string[]; scope: string; suggest: string; scope_by: string | null; leading: boolean; near: boolean; why: string; times: number
+    batches: number; of_batches: number; per_batch: RangeStat; state: string | null; item: string | null }[] }
 /** 证据评估：条件分类、可信程度、冲突、待专家确认的问题 */
-export type Assess = { batches: number; rounds: number; credibility: string; why: string[]; open: number
+export type Assess = { card?: CardRow[]; moved_out?: string[]
+  op?: { compare: OpCompare[]; stale: boolean; fit: { did_ok: number; did: number; not_hit: number; not: number; by_batch: Record<string, number[]> } | null }
+  batches: number; rounds: number; credibility: string; why: string[]; open: number
   necessary: { q: string; text: string; basis: string; ok: boolean }[]
   auxiliary: { key: string; label: string; seen: Record<string, number> }[]
   conflicts: { id: string; text: string }[]; ranges: Record<string, RangeStat>; response: Response; result: OpResult | null
@@ -173,7 +184,7 @@ export const situation = {
 /** 单轮提炼：事实、总结、结构化规则 */
 export type DistillRule = { kind: 'experience' | 'risk'; situation: Situation | null; skeleton?: string[]
   params?: Record<string, number | null>; feed_limit?: number | null }
-export type DistillFacts = { batch: string; round: string; kind: 'experience' | 'risk'; blocked: string | null; need_reference: boolean; measured: Record<string, number>
+export type DistillFacts = { batch: string; round: string; kind: 'experience' | 'risk'; blocked: string | null; need_reference: boolean; others?: string[]; measured: Record<string, number>
   units: Record<string, string>; feed_up: number; feed_limit: number | null; n_ops: number; n_used: number; n_unlabeled: number
   peers: { rounds: number; batches: number; params: Record<string, Stat | null> } }
 export type DistillSummary = { facts: DistillFacts; text: string; by: 'ai' | 'template'; warnings: string[]; ai: { enabled: boolean; model?: string; host?: string } }
@@ -200,7 +211,8 @@ export type Report = {
   boundary: { mean_dev_s: number; limit_s: number; rounds_match: boolean
     batches: { batch: string; mean_dev_s: number; max_dev_s: number; worst: string; manual: number; changed_vs_stored: number; aborted: boolean
       rounds_rec: number; rounds_truth: number }[] }
-  advice: { blocks: Record<string, BlockAdvice>; risk_hits: { batch: string; round: string; kind: string; feed_up: number; hit: string[] }[]
+  advice: { ops?: { id: string; name: string; scope: string; trigger: string; ops: number; batches: number; covered: number | null; episodes: number | null; alone: { batch: string; stage: string; ts: string; s: number }[] | null }[]
+    blocks: Record<string, BlockAdvice>; risk_hits: { batch: string; round: string; kind: string; feed_up: number; hit: string[] }[]
     judgements?: { id: string; name: string; advice: string; holdout: { false: number; n: number } | null; reference: { batch: string; round: string; at_s: number }[]; n_reference: number
       problem: { batch: string; round: string; at_s: number }[]; n_problem: number }[] }
   elapsed_s: number; passed: boolean; can_publish: boolean; published?: string | null; reason?: string
@@ -211,6 +223,8 @@ export const exp = {
   extract: () => send<{ created: string[]; kept: string[] }>('POST', '/api/experiences/extract'),
   edit: (id: string, changes: Record<string, any>) => send<ExpItem>('PUT', `/api/experiences/${id}`, changes),
   assess: () => get<Record<string, Assess>>('/api/experiences/assess'),
+  ops: () => get<OpScopes>('/api/experiences/ops'),
+  setScope: (key: string, scope: string | null) => send('PUT', `/api/experiences/ops/${encodeURIComponent(key)}`, { scope }),
   caseOf: (id: string) => get<CaseRecord>(`/api/experiences/${id}/case`),
   induce: (id: string) => send<ExpItem>('POST', `/api/experiences/${id}/induce`),
   answer: (id: string, key: string, text: string) => send('POST', `/api/experiences/${id}/answer`, { key, text }),
@@ -291,6 +305,7 @@ export type Snapshot = {
   profile?: { name: string; time_scale: number; text: string }
   post: PostStatus | null; post_active: boolean; pred_checks: { round: string; cot_err: number; t: number }[]
   data_quality?: DataQuality
+  op_hints?: { id: string; name: string; scope: string; action: string; condition: string; now: string | null; done: number; usual: string | null; batches: number | null; of_batches: number | null; source: string; since: number }[]
   hints?: { id: string; name: string; advice: string; text: string; value: number; bound: number; unit: string; source: string; batches: number; since: number }[]
   first_out?: { code: number; constraint: string | null; name: string; interlock: string | null; interlock_name: string | null } | null
   full?: boolean; error?: string

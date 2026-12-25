@@ -144,8 +144,9 @@ def _add_experience(onto: Ontology, d: dict, status: str) -> None:
     a = d.get("attrs", {})
     onto.add(Obj(d["id"], d["type"], d.get("name", d["id"]), a, status))
     bind = a.get("bind_to")
-    if bind and f"SFC:{bind}" in onto.objects:
-        onto.rel(d["id"], "bound_to", f"SFC:{bind}")
+    for b in a.get("stages") or [bind]:              # 事件级操作可以属于几个阶段
+        if b and f"SFC:{b}" in onto.objects:
+            onto.rel(d["id"], "bound_to", f"SFC:{b}")
     fid = getattr(onto, "meta", {}).get("main_furnace", "F-001")
     for kind in a.get("acts_on", []):
         for lp in onto.loops_of_kind(fid, kind):

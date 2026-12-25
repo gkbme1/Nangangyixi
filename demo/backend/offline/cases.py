@@ -42,7 +42,7 @@ def migrate(con: sqlite3.Connection) -> list[str]:
 
 
 def _core(r: dict) -> tuple:
-    return X._core(r["skeleton"], set(D.offline_config()["extract"]["optional_symbols"]))
+    return r["core"]
 
 
 def support(onto: Ontology, case: dict, rounds: list[dict]) -> dict:
@@ -97,7 +97,7 @@ def induce(con: sqlite3.Connection, onto: Ontology, case: dict, rounds: list[dic
     hv = SI.hv_of(t) if t else a.get("hv_level") or "不分"
     e = a["evidence"][0]
     it = X._experience(onto, ec, blk, hv, "C", 0, D.offline_config()["distill"]["level"], _core(s["rounds"][0]), s["rounds"],
-                       a.get("conditions") or "", False, [], set(ec["optional_symbols"]), say)
+                       a.get("conditions") or "", False, [], say)
     it["id"] = f"EXP-{blk}-C-{e['batch']}-{e['rounds'][0]}"
     if t:
         it["attrs"]["text"] = SI.head(t) + it["attrs"]["text"].split("：", 1)[1]

@@ -86,4 +86,5 @@ def overview(onto: Ontology, rounds: list[dict], items: list[dict], assess: dict
             "credibility": E.cfg()["credibility"], "min_batches": ec["min_batches"], "min_rounds": ec["min_rounds"],
             "counts": {"cases": sum(i["type"] == "Case" for i in live), "experiences": sum(i["type"] == "Experience" for i in live),
                        "judgements": sum(i["type"] == "StateJudgement" for i in live), "risks": sum(i["type"] == "RiskPattern" for i in live),
+                       "ops": sum(i["type"] == "OpExperience" and i["status"] != "fact" for i in live), "facts": sum(i["status"] == "fact" for i in live),
                        "batches": len({r["batch"] for r in ref}), "rounds": len(ref)}}

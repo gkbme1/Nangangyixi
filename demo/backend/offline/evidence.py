@@ -120,7 +120,10 @@ def conflicts(item: dict, items: list[dict]) -> list[dict]:
     return [x for x in out if not (x["key"] in seen or seen.add(x["key"]))]
 
 
-def assess(onto: Ontology, item: dict, rounds: list[dict], items: list[dict], key=None) -> dict:
+def assess(onto: Ontology, item: dict, rounds: list[dict], items: list[dict], key=None, ops: list | None = None) -> dict:
+    if item["type"] == "OpExperience":
+        from . import ops as OP
+        return OP.assess(onto, item, ops or [], rounds, key)
     c, a = cfg(), item["attrs"]
     rs, answers = of_item(item, rounds), a.get("answers") or {}
     nb, nr = len({r["batch"] for r in rs}), len(rs)

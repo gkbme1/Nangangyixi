@@ -1,0 +1,61 @@
+# 变量清单：提取经验时看哪些变量、各作什么用。可以增减，改完在经验库点“一键提取”生效，不用重启。
+#   variables 的键沿用 offline.yaml → situation.quantities 的判定量；那里没有的，在这里写 label、expr（本体表达式）、unit。
+#   use（用途）决定变量怎么用：
+#     applies  判断经验是否适用，不当作触发原因
+#     progress 说明操作发生在什么位置。先后和负荷只说明位置，不当作触发原因
+#     round    单轮级的参数与响应；也参与触发条件的对比
+#     trigger  事件级操作优先从这里找触发条件
+#     guard    只作安全边界，不当作触发原因
+groups:
+  - {id: global, name: 全局工况, use: applies,  note: 整个投料过程基本不变，判断经验是否适用}
+  - {id: stage,  name: 阶段进度, use: progress, note: 说明操作发生在什么位置，不能证明为什么操作}
+  - {id: round,  name: 每轮过程, use: round,    note: 每轮都要看的参数与响应}
+  - {id: event,  name: 事件触发, use: trigger,  note: 寻找事件级操作的触发条件}
+  - {id: guard,  name: 全程约束, use: guard,    note: 安全边界，不当作触发原因；联锁和规程限值在本体约束里}
+variables:
+  hv_level: {group: global}
+  feed_type: {group: global}
+  charge_type: {group: global}
+  other_furnace: {group: global}
+  load_pct: {group: stage}
+  round_index: {group: stage}
+  feed_pv: {group: round}
+  qic_op: {group: round}
+  cot: {group: round}
+  cot_slope: {group: round}
+  cot_swing: {group: round}
+  o2: {group: event}
+  draft: {group: event}
+  nox: {group: event}
+  fg_p: {group: event}
+  feed_p: {group: event}
+  ds_ratio: {group: event}
+  vhs: {group: guard, label: 超高压蒸汽温度, expr: "vote(furnace.vhs, 'high')", unit: ℃}
+unrecorded: [火焰状态, 现场指令, 操作员的判断]      # 没有位号、历史数据里找不到，只能由专家补充
+
+# 作用范围初判：阶段级 / 单轮级 / 事件级。专家可在经验库改
+scope:
+  merge_s: 60                       # 同一操作相隔不到 60 s 算同一次（两炉膛先后动作）
+  seen_share: 0.1                   # 某阶段少于 10% 的轮出现，视为该阶段没有这个操作
+  round_share: 0.8                  # 出现过的各循环阶段合计，80% 以上的轮都有 → 单轮级
+  near: 0.1                         # 离上面的界限不到 0.1 → 提醒专家复核
+  stage_share: 0.8                  # 80% 以上批次在同一个非循环步序里都有 → 阶段级
+# 触发条件：同一批次内，比较“做了”之前与“没做”的那些轮在同一时刻的变量状态
+trigger:
+  before_s: 1                       # 取动作前 1 s 的状态
+  auc_min: 0.9                      # 同一批次内区分度不低于 0.9 才算能区分（0.5 等于看不出，1 为完全分开）
+  auc_batch: 0.8                    # 单个批次的区分度
+  batch_share: 0.8                  # 至少 80% 的批次各自也能区分
+  min_batches: 3                    # 至少 3 个批次既有“做了”又有“没做”才能比较
+  prefer: 0.03                      # 区分度相差不到 0.03 时，优先用“事件触发”组的变量
+  tolerance: 0.03                   # 各批次界限的容差（相对值），吸收测量噪声
+  response_s: 60                    # 操作后多久看参数响应
+  replay_every_s: 20                # 回放验证：每隔几秒看一次条件是否成立
+  replay_after_s: 60                # 条件成立后多久内有操作算“对得上”
+# 在线提示
+online:
+  hold_s: 5                         # 条件连续成立几秒才提示，避免噪声造成闪动
+  clear_s: 60                       # 条件连续不成立多少秒才撤下提示
+  quiet_s: 60                       # 刚做过这项操作，多少秒内不再提示
+# 操作的单位（写文字和 11 项输出时用）；开关类操作留空
+units: {FEED_UP: t/h, FEED_DOWN: t/h, FUEL_UP: "%", FUEL_DOWN: "%", COT_UP: "%", DAMPER: "%", DS_ADJ: kg/h, SEC_OPEN: ""}

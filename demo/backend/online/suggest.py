@@ -326,20 +326,7 @@ class Builder:
                         acts.append({"t_s": c["ds_after_s"] + i * stag + j, "hearth": hk, "loop": lp.id, "tags": self._tags(lp, "sp"),
                                      "symbol": "DS_ADJ", "role": "ds_sp", "from": round(cur, 1),
                                      "to": round(cur - drop_total / n, 1), "delta": round(-drop_total / n, 1)})
-        if "DAMPER" in skeleton or (rule and rule.attrs.get("damper_rule") and "FEED_UP" in skeleton):
-            dr = (rule.attrs.get("damper_rule") if rule else None) or {}
-            if isinstance(dr, dict) and dr:
-                o2 = sig_value(self.e, values, "furnace.o2")
-                step = dr["step"] if o2 < dr["o2_low"] else -dr["step"] if o2 > dr["o2_high"] else 0
-                if step:
-                    last = max((a["t_s"] for a in acts), default=0) + c["damper_after_s"]
-                    for i, (hk, lps) in enumerate(sorted(self.loops("damper").items())):
-                        for lp in lps:
-                            for tag in self._tags(lp, "op"):
-                                cur = float(values.get(tag, np.nan))
-                                acts.append({"t_s": last + i * stag, "hearth": hk, "loop": lp.id, "tags": [tag],
-                                             "symbol": "DAMPER", "role": "damper", "from": cur, "to": cur + step,
-                                             "delta": step, "note": f"O2 {o2:.2f}%：{dr.get('text', '')}"})
+        # 风门是事件级操作，不随某一轮给出，由 session 按条件单独提示
         acts.sort(key=lambda a: (a["t_s"], a["hearth"]))
         return acts, feed_step
 

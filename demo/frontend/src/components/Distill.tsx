@@ -99,7 +99,7 @@ export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClo
           <SituationEditor key={refNo} value={rule.situation} onChange={(s) => change({ situation: s })} block={seg.parent!} seg={seg.id} risk={risk}
             plus={risk && rule.feed_limit != null ? { q: 'p_feed_step', op: 'gt', value: rule.feed_limit } : undefined} />
           <div className="toolbar small">
-            {!risk && <span><b>怎么做</b>　动作 {(rule.skeleton ?? []).map((s) => SYMBOL_TEXT[s] ?? s).join(' → ') || '—'}</span>}
+            {!risk && <span><b>怎么做</b>　动作 {(rule.skeleton ?? []).map((s) => SYMBOL_TEXT[s] ?? s).join(' → ') || '—'}{!!f?.others?.length && <span className="muted">（本轮还有{f.others.map((s) => SYMBOL_TEXT[s] ?? s).join('、')}：不是每轮都做，单独分析，不写进单轮做法）</span>}</span>}
           </div>
           <table className="grid">
             <thead><tr><th>参数</th><th>规则取值</th><th>单位</th><th className="num">本轮实测</th><th className="num">{risk ? '参考批次最大提量' : `同类参考轮中位数（${f.peers.batches} 批 ${f.peers.rounds} 轮）`}</th></tr></thead>

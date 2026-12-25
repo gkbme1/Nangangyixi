@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from ..engine import advice
 from ..engine import dynamic as DY
 from ..engine.expr import Engine, ExprError
 from ..engine.sfc import SFCRunner
@@ -100,6 +101,11 @@ class NavSession:
                                sim_cfg=self.sim.cfg, profile=self.profile)
         from ..offline.data import offline_config
         self.tracker, self.hints, self._hinted = DY.Tracker(self.profile.time_scale, offline_config()["dynamic"]["low_step"]), [], set()       # 动态判断型经验
+        self.op_hints: list[dict] = []             # 阶段级、事件级操作经验的提示
+        self._op_last: dict[str, float] = {}       # 动作 → 最近一次的时刻
+        self._op_count: dict[str, int] = {}        # 本阶段内做过几次
+        self._op_since: dict[str, float] = {}      # 提示条件从何时起连续成立
+        self._op_true: dict[str, float] = {}       # 提示条件最近一次成立的时刻
         self.dyn_every = offline_config()["dynamic"]["eval_every_s"]
         self.builder.conditions = dict(self.sc.get("conditions", {}))     # 工况标签（原料、投料类型、另一台炉）
         self.pred_checks: list[dict] = []          # 每轮用实际动作回算的预测误差（置信度依据）
@@ -461,6 +467,7 @@ class NavSession:
         self._degraded_events()
         self._suggestion_cycle(prev_stage, prev_round)
         self._dynamic(t, self.ops[n_ops:], prev_stage)
+        self._op_scope(t, self.ops[n_ops:], prev_stage)
         if int(t) % self.cfg["session"]["trend_every_s"] == 0:
             self._trend_point()
         if self.runner.finished and not self.finished:
@@ -497,6 +504,68 @@ class NavSession:
             if a.get("log", True) and j.id not in was and (j.id, code or self.tracker.last_code) not in self._hinted:
                 self._hinted.add((j.id, code or self.tracker.last_code))
                 self._event("dynamic_hint", hint=j.id, advice=a["advice"], text=f"动态判断 {h['name']}：{a['advice']}（{h['value']:g} {h['unit']}，{h['source']} {h['bound']:g}）")
+
+    def _op_scope(self, t: float, new: list[dict], prev_stage) -> None:
+        """阶段级、事件级操作经验：条件成立或处在对应阶段时提示核对，不产生动作、不影响单轮建议。"""
+        from ..offline import ops as OP, scope as OS
+        c, k, code = OS.cfg(), self.profile.time_scale, self.runner.code
+        if code != prev_stage:
+            self._op_count, self._op_since = {}, {}
+        for o in new:
+            s = o["symbol"]
+            if s:
+                if t - self._op_last.get(s, -1e9) > c["scope"]["merge_s"] * k or s not in self._op_count:
+                    self._op_count[s] = self._op_count.get(s, 0) + 1
+                self._op_last[s] = t
+        if self.sug_paused or self.runner.finished or code is None:
+            self.op_hints = []
+            return
+        if int(t) % self.dyn_every:
+            return
+        ctx, was, out = self.builder.context(self.sim.values), {h["id"]: h for h in self.op_hints}, []
+        mine = advice.bound(self.onto, code, "OpExperience", "published")
+        for e in mine:
+            a = e.attrs
+            n = self._op_count.get(a["symbol"], 0)
+            on = advice._cond(self.eng, a["trigger"], ctx, True) if a.get("trigger") else a["op_scope"] == OS.STAGE
+            if a["op_scope"] == OS.STAGE:
+                on = on and n < a["count"]["median"]
+            out.append((e.id, on, {"name": OS.say(a["symbol"]), "scope": a["op_scope"], "action": OP.action_text(a), "condition": OP.trigger_text(a), "now": self._op_now(a.get("trigger"), ctx),
+                                   "done": n, "usual": OP._times(a["count"]), "batches": a["batches"], "of_batches": a["of_batches"], "source": OP.SOURCE if a["trigger_state"] == OP.STABLE else a["trigger_state"],
+                                   "text": a["text"]}, a["symbol"]))
+        rule = next((r.attrs["damper_rule"] for r in advice.bound(self.onto, code, "Rule") if isinstance(r.attrs.get("damper_rule"), dict)), None)
+        if rule and not any(e.attrs["symbol"] == "DAMPER" for e in mine):       # 没有已发布的经验时用规程默认界限
+            o2 = sig_value(self.eng, self.sim.values, "furnace.o2")
+            low = o2 < rule["o2_low"]
+            out.append((f"RULE-{code}", low or o2 > rule["o2_high"], {"name": OS.say("DAMPER"), "scope": OS.EVENT, "action": f"{OS.say('DAMPER')}，每次 {'+' if low else '−'}{rule['step']:g} %",
+                        "condition": f"氧含量{'低于' if low else '高于'} {rule['o2_low' if low else 'o2_high']:g} %", "now": f"氧含量 {o2:.2f} %", "done": self._op_count.get("DAMPER", 0), "usual": None,
+                        "batches": None, "of_batches": None, "source": "默认规则（假设）", "text": rule.get("text", "")}, "DAMPER"))
+        self.op_hints = []
+        for i, on, h, sym in out:
+            quiet = h["scope"] == OS.EVENT and t - self._op_last.get(sym, -1e9) < c["online"]["quiet_s"] * k
+            if on:
+                self._op_true[i] = t
+            stay = i in was and h["scope"] == OS.EVENT and t - self._op_true[i] < c["online"]["clear_s"] * k        # 在界限附近来回跳时不闪
+            if quiet or not (on or stay):
+                self._op_since.pop(i, None)
+                continue
+            since = self._op_since.setdefault(i, t)
+            if h["scope"] == OS.EVENT and not stay and t - since < c["online"]["hold_s"] * k:
+                continue
+            self.op_hints.append({"id": i, **h, "since": was[i]["since"] if i in was else t})
+            if i not in was:
+                self._event("op_hint", hint=i, text=f"{h['scope']}操作提示：{h['condition'] + '，' if h['condition'] else ''}历史做法 {h['action']}（{h['source']}）")
+
+    def _op_now(self, expr: str | None, ctx: dict) -> str | None:
+        """条件里各变量的当前值。"""
+        from ..offline import situation as SI
+        out = []
+        for x in SI.leaves(SI.tree(expr)) if expr else []:
+            q = SI.quantities()[x["q"]]
+            v = [f"{i:.4g}" if isinstance(i, (int, float)) else str(i) for i in SI._values(self.eng, q, ctx) if i is not None]
+            if v:
+                out.append(f"{q['label']} {' / '.join(v)} {q.get('unit') or ''}".strip())
+        return "，".join(out) or None
 
     def _disturbance(self) -> None:
         d = self.sc.get("disturbance")
@@ -855,7 +924,7 @@ class NavSession:
                 "finished": self.finished, "result": self.result, "summary": self.summary,
                 "last_done": self._last_done(), "confirm_pending": self._confirm_pending(),
                 "recent_ops": self.ops[-self.cfg["session"]["recent_ops"]:], "burners": self.sim.m["burners_per_hearth"],
-                "status": self._status(steady, el, need), "hints": self.hints,
+                "status": self._status(steady, el, need), "hints": self.hints, "op_hints": self.op_hints,
                 "furnace": self.fid, "other_furnace": self.other, "conditions": self.conditions,
                 "profile": self.profile.info(),
                 "post": self.post, "post_active": self.post_active, "pred_checks": self.pred_checks[-5:],

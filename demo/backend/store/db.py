@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS annotation (
   id INTEGER PRIMARY KEY AUTOINCREMENT, op_log_id INTEGER, segment_id INTEGER,
   label TEXT, note TEXT, user TEXT, ts TEXT
 );
+-- 专家改过的操作作用范围（阶段级 / 单轮级 / 事件级），重新提取时沿用
+CREATE TABLE IF NOT EXISTS op_scope (
+  key TEXT PRIMARY KEY, scope TEXT, user TEXT, ts TEXT
+);
 CREATE TABLE IF NOT EXISTS onto_object (
   id TEXT, version TEXT, type TEXT, data_json TEXT, status TEXT, PRIMARY KEY (id, version)
 );

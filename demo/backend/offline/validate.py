@@ -149,9 +149,10 @@ def _advice_eval(con, cand: Ontology, cur: Ontology | None) -> dict:
         h = advice.risk_hits(cand, r["block"], ctx, {"feed_step": r["feed_up"]}, ec)
         hits.append({"batch": r["batch"], "round": r["round"], "kind": info["kind"], "feed_up": r["feed_up"],
                      "hit": [x.id for x in h]})
-    from . import judge
+    from . import judge, ops, scope
+    oe = cand.by_type("OpExperience")
     js = cand.by_type("StateJudgement")
-    return {"blocks": out, "risk_hits": hits, "judgements": [
+    return {"blocks": out, "risk_hits": hits, "ops": ops.replay(con, cand, rounds, oe, scope.analyse(con, cand, rounds)) if oe else [], "judgements": [
         {**x, "name": cand[x["id"]].name, "advice": cand[x["id"]].attrs["advice"], "holdout": cand[x["id"]].attrs.get("holdout")}
         for x in (judge.replay(cand, rounds, js) if js else [])]}
 
@@ -180,7 +181,7 @@ def validate(con: sqlite3.Connection, db_path=None, workers: int | None = None, 
     report = {
         "ts": datetime.now().isoformat(timespec="seconds"), "base_version": cur_v,
         "to_publish": new_exp, "to_withdraw": dropped,
-        "experiences_in_candidate": sorted(o.id for o in cand.by_type("Experience", "RiskPattern", "StateJudgement")),
+        "experiences_in_candidate": sorted(o.id for o in cand.by_type("Experience", "RiskPattern", "StateJudgement", "OpExperience")),
         "boundary": {"mean_dev_s": round(mean, 2), "limit_s": cfg["max_mean_dev_s"], "batches": per,
                      "rounds_match": all(p["rounds_rec"] == p["rounds_truth"] for p in per) if per else False},
         "advice": _advice_eval(con, cand, cur),
