@@ -118,7 +118,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const sum4 = await page.locator('.distill-text').inputValue()
   await shot('off4_distill')
   await page.getByRole('button', { name: '存为历史案例' }).click()
-  const ok4 = await page.waitForSelector('.modal p.ok').then((e) => e.textContent())
+  const ok4 = await page.locator('.modal p.ok', { hasText: '已存为' }).textContent()
   await page.locator('.modal').getByRole('button', { name: '归纳为候选经验' }).click()
   const ind4 = await page.locator('.modal p.ok', { hasText: '已归纳为候选经验' }).textContent()
   await shot('off4_induced')

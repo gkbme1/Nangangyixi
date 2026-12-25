@@ -112,4 +112,4 @@ def induce(con: sqlite3.Connection, onto: Ontology, case: dict, rounds: list[dic
     con.execute("INSERT INTO onto_object (id, version, type, data_json, status) VALUES (?,?,?,?,'draft')",
                 (it["id"], X.V.WORKING, it["type"], json.dumps(it, ensure_ascii=False)))
     con.commit()
-    return it
+    return {**it, "status": "draft"}
