@@ -442,3 +442,6 @@ input.bound { width: 90px; }
 .stage-head { position: sticky; top: -10px; z-index: 2; margin: 0 0 8px -10px; padding: 7px 10px; font-size: 14px; background: color-mix(in srgb, var(--c) 16%, #fff); border-radius: 0 6px 6px 0; }
 .stage-head b { font-size: 16px; margin-right: 4px; } .stage-head small { color: var(--text-2); margin-left: 6px; }
 .type-title { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 8px 0 4px; }
+
+.distill-review { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 8px 12px; margin: 8px 0; } .distill-review p { margin: 6px 0; } .distill-review table.grid { background: #fff; } .distill-review table.grid td { white-space: normal; }
+.distill-rule input[type=checkbox] { width: auto; } .distill-text[readonly] { background: #f7f8fa; }

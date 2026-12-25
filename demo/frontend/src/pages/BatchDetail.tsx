@@ -194,7 +194,7 @@ export default function BatchDetailPage() {
             {SEG_LABELS.map(([v, t]) => <button key={v} className={`chip small ${sel.label === v ? 'on' : ''}`} onClick={() => label({ segment_id: sel.id }, sel.label, v)}>{t}</button>)}
           </span>}
           <span className="spacer" />
-          {sel.kind === 'round' && <button className="btn primary" title="把这一轮的操作总结成一句话，再转成结构化规则" onClick={() => setDistilling(true)}>提炼成经验</button>}
+          {sel.kind === 'round' && <button className="btn primary" title="把这一轮的操作整理成规则和一句总结" onClick={() => setDistilling(true)}>提炼成经验</button>}
           <button className="btn" onClick={() => setWhole(!whole)}>{whole ? '定位到选中段' : '看全程'}</button>
           <button className="btn" onClick={() => { setSelId(null); selKey.current = null; setEditing(false); setBrush(null); setAlarm(null) }}>取消选中</button>
           {!editing && <button className="btn" onClick={() => { setEditing(true); setBrush(null) }}>调整边界</button>}

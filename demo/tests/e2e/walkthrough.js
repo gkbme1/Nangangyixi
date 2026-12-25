@@ -111,7 +111,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const steps = new Set(cmp.rounds.map((r) => r.feed_step))
   check('离线4 跨批次对比', heads.has('FEED_UP') && heads.has('FUEL_UP') && steps.size > 2 && /骨架/.test(body4), `骨架 ${cmp.skeletons.map((s) => s.skeleton).join(' / ')}；提量幅度 ${[...steps].sort().join(', ')}`)
 
-  // 4b. 单轮提炼：总结 → 规则 → 历史案例 → 归纳为候选经验
+  // 4b. 单轮提炼：规则 + 总结 → 历史案例 → 归纳为候选经验
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#2')}`)
   await page.getByRole('button', { name: '提炼成经验' }).click()
   await page.waitForSelector('.distill-rule table')
@@ -130,18 +130,18 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.getByRole('button', { name: '提炼成经验' }).click()
   await page.waitForSelector('.distill-rule table')
   const off = await page.getByRole('button', { name: '存为历史案例' }).isDisabled()
-  await page.locator('.distill-text').fill((await page.locator('.distill-text').inputValue()) + '注意风门。')
-  await page.getByRole('button', { name: '按总结重新生成规则' }).click()
-  await page.waitForFunction(() => !document.querySelector('.distill-rule').disabled)
+  const ro4 = await page.locator('.distill-text').evaluate((e) => e.readOnly)            // 没接 AI：文字只读，改表单刷新文字
+  await page.getByLabel('每轮提量').fill('2.25')
+  await page.waitForFunction(() => document.querySelector('.distill-text').value.includes('2.25 t/h'))
   await shot('off4_usage')
   await page.locator('.distill-usage').getByRole('button', { name: '确定为参考批次' }).click()
   await page.waitForFunction(() => [...document.querySelectorAll('.modal button')].some((x) => x.textContent === '存为历史案例' && !x.disabled))
-  const kept4 = (await page.locator('.distill-text').inputValue()).endsWith('注意风门。')
+  const kept4 = (await page.locator('.distill-text').inputValue()).includes('2.25 t/h')
   const use4 = (await api('/api/batches')).find((r) => r.id === normal.id).review.usage
   await shot('off4_usage_done')
-  check('离线4b 弹窗确定参考批次', off && kept4 && use4 === 'reference', `确定前不能保存 ${off}；总结保留 ${kept4}；用途 ${use4}`)
+  check('离线4b 弹窗确定参考批次', off && ro4 && kept4 && use4 === 'reference', `确定前不能保存 ${off}；文字只读 ${ro4}，改动保留 ${kept4}；用途 ${use4}`)
 
-  // 4b2. 当前情况条件组：加条件 → 自动试算 → 改写总结
+  // 4b2. 当前情况条件组：加条件 → 自动试算，文字自动刷新
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#4')}`)
   await page.getByRole('button', { name: '提炼成经验' }).click()
   await page.locator('.sit-trial p.ok').waitFor()
@@ -154,14 +154,14 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.locator('.sit-leaf.yes', { has: page.getByLabel('加减') }).waitFor()
   const tri = await page.locator('.sit-trial').innerText()
   await shot('off4_situation')
-  await page.getByRole('button', { name: '按规则改写总结' }).click()
   await page.waitForFunction(() => document.querySelector('.distill-text').value.includes('低低联锁值+20'))
   check('离线4b 当前情况条件组', /参考轮 \d+\/\d+ 符合/.test(tri), tri.match(/本阶段.*/)?.[0])
 
-  // 4c. 界面配置 AI：测试连接 → 保存即生效（不重启）→ 关闭后回到内置规则
+  // 4c. 界面配置 AI：测试连接 → 保存即生效（不重启）→ 改文字 → 核对差异 → 采用
   const stub = require('http').createServer((q, r) => { let b = ''; q.on('data', (x) => (b += x)); q.on('end', () => {
     const sys = JSON.parse(b).messages[0].content
-    const out = sys.includes('JSON') ? '{"hv_level":"正常","load":[0,70],"skeleton":["FEED_UP","FUEL_UP"],"params":{"feed_step":3,"fuel_ratio":2.5}}' : sys.includes('连接测试') ? '正常' : '桩服务写的总结：每炉膛提量 3 t/h。'
+    const out = sys.includes('JSON') ? JSON.stringify({ situation: { join: 'and', items: [{ q: 'hv_level', op: 'eq', value: '正常' }, { q: 'load_pct', op: 'between', value: [0, 70] }, { q: 'cot_swing', op: 'lt', value: 5, scope: 'both' }] },
+      skeleton: ['FEED_UP', 'FUEL_UP'], params: { feed_step: 3, fuel_ratio: 2.5, fuel_delay_s: 60, wait_min: 2 }, unmapped: ['投料前 10 分钟'] }) : '正常'
     r.end(JSON.stringify({ choices: [{ message: { content: out } }] })) }) })
   await new Promise((r) => stub.listen(0, '127.0.0.1', r))
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#3')}`)
@@ -177,7 +177,17 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await dlg.locator('p.ok', { hasText: '连接正常' }).waitFor()
   await shot('off4_ai')
   await dlg.getByRole('button', { name: '保存' }).click()
-  await page.waitForFunction(() => document.querySelector('.distill-text')?.value.startsWith('桩服务写的总结'))
+  await page.waitForFunction(() => !document.querySelector('.distill-text').readOnly)
+  if (await dlg.count()) await page.locator('.modal').last().getByRole('button', { name: '关闭' }).click()
+  await page.locator('.distill-text').fill('热值正常、负荷 0～70% 时，投料前 10 分钟 COT 波动小于 5 度：每炉膛提量 3 t/h，60 s 后按 2.5 %/(t/h) 跟燃料，等待 2 min。')
+  const lock4 = await page.getByRole('button', { name: '存为历史案例' }).isDisabled()
+  await page.getByRole('button', { name: '让 AI 更新规则' }).click()
+  const rev4 = await page.locator('.distill-review').innerText()
+  await shot('off4_review')
+  await page.getByRole('button', { name: '采用这些修改' }).click()
+  await page.waitForFunction(() => document.querySelector('.distill-text').value.includes('COT 波动 小于 5'))
+  const save4 = await page.getByRole('button', { name: '存为历史案例' }).isEnabled()
+  check('离线4d 改文字由 AI 解析并确认', lock4 && save4 && /COT 波动/.test(rev4) && /规则表达不了/.test(rev4) && /10 没有进入规则/.test(rev4), rev4.replace(/\s+/g, ' ').slice(0, 120))
   const cfg4 = await api('/api/admin/ai')
   const off4 = await api('/api/admin/ai', { ...cfg4, enabled: false, key: '' })
   stub.close()

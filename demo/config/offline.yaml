@@ -59,14 +59,6 @@ validate:
 # 单轮提炼（批次详情 → 选中一轮 → 提炼成经验）
 distill:
   level: 可选                       # 单轮证据少，推荐级别初值为“可选”，由专家确认时决定
-  # 文字 → 动作：按出现的先后排成骨架；前面带 negate 里的字则视为不做
-  keywords:
-    FEED_UP: [提量, 提进料, 提高进料, 加进料]
-    FUEL_UP: [跟燃料, 加燃料, 提燃料, 燃料跟进, 提高 QIC, 提高QIC]
-    COT_UP: [升 COT, 升COT, 提 COT, 提COT]
-    DAMPER: [风门]
-    DS_ADJ: [调 DS, 调DS, 降 DS, 降DS, 稀释蒸汽]
-  negate: [不, 无需, 没有, 别]
   need:                             # 提量的阶段 / 不提量的阶段（升 COT）各需要哪些参数才能保存
     feed: [feed_step, fuel_ratio]
     heat: [fuel_delta]

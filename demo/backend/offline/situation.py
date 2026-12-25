@@ -1,4 +1,4 @@
-"""经验的“当前情况”：条件组 ⇄ 本体表达式 ⇄ 文字，以及用历史轮试算。
+"""经验的“当前情况”：条件组 ⇄ 本体表达式、条件组 → 文字，以及用历史轮试算。
 
 条件组（页面编辑的形式）：
   组    {"join": "and" | "or", "items": [组或条件, …]}
@@ -250,7 +250,7 @@ def _read(n, c: dict):
     return _const(n)
 
 
-# ------------------------------------------------------------------ 条件组 ⇄ 文字
+# ------------------------------------------------------------------ 条件组 → 文字
 def _dur(s: float) -> str:
     return f"{s / 60:g} 分钟" if s >= 60 and s % 30 == 0 else f"{s:g} 秒"
 
@@ -282,117 +282,6 @@ def text(t) -> str:
 def head(t, end: str = "：") -> str:
     s = text(t)
     return s + ("" if re.search(r"[一-鿿）]$", s) else " ") + "时" + end
-
-
-_HEAD = re.compile(r"(?<!同)时(?=[：:，,。]|每|先|升|单|再|约|提|加)")
-
-
-_ACT = re.compile(r"提量|提高|增加|降低|减量|跟进|跟燃料|加燃料|补燃料|升\s*COT|微调|调风门|调整|先|再|等待")
-
-
-def split_head(s: str) -> tuple[str, str]:
-    """总结 → （情况部分，操作部分）。“……时，某条件：操作”“某条件，某条件：操作”里的条件都归情况部分。"""
-    m = _HEAD.search(s)
-    c = re.search(r"[：:]", s)
-    if not m or (c and c.start() < m.start()):
-        return (s[:c.start()], s[c.end():].strip()) if c and not _ACT.search(s[:c.start()]) else \
-            (s[:m.start()], s[m.end():].lstrip("：:，, ")) if m else ("", s)
-    head, rest = s[:m.start()], s[m.end():]
-    if c and c.start() >= m.end() and not _ACT.search(s[m.end():c.start()]):      # “时”与冒号之间还有条件
-        more = s[m.end():c.start()].strip("，,、 ")
-        return (f"{head}、{more}" if more else head), s[c.end():].lstrip("：:，, ")
-    while (n := re.match(r"\s*[，,、]\s*([^，,、。；;：:]+)(?=[，,、])", rest)) and _leaf(n[1].strip()):      # 没有冒号：逐段看是不是条件
-        head, rest = f"{head}、{n[1].strip()}", rest[n.end():]
-    return head, rest.lstrip("：:，, ")
-
-
-def stray(s: str) -> list[str]:
-    """操作部分里写成条件样子的片段。"""
-    return [x.strip() for x in re.split(r"[，,。；;、]", s) if x.strip() and _leaf(x.strip())]
-
-
-def parse(s: str) -> tuple[dict | None, list[str]]:
-    """情况部分的文字 → 条件组；看不懂的片段原样返回，不猜。“、且，”是同时满足，“或”是满足任一，括号分组。"""
-    toks = [x for x in re.split(r"([（）()]|，?并且|，?且|、|，|,|或者|或)", s) if x and x.strip()]
-    bad: list[str] = []
-    pos = 0
-
-    def peek():
-        return toks[pos] if pos < len(toks) else None
-
-    def level(ops, sub, join):
-        nonlocal pos
-        items = [sub()]
-        while peek() is not None and peek().strip("，") in ops:
-            pos += 1
-            items.append(sub())
-        return {"join": join, "items": [i for i in items if i]}
-
-    def atom():
-        nonlocal pos
-        k = peek()
-        if k is None or k in "）)":
-            return None
-        pos += 1
-        if k in "（(":
-            t = either()
-            if peek() in ("）", ")"):
-                pos += 1
-            return t
-        if re.fullmatch(r"\s*不限(工况|热值|负荷)?\s*", k):
-            return None
-        x = _leaf(k.strip())
-        if x is None:
-            bad.append(k.strip())
-        return x
-
-    def every():
-        return level(("且", "并且", "、", "", ","), atom, "and")
-
-    def either():
-        return level(("或", "或者"), every, "or")
-
-    t = either()
-    while pos < len(toks):                              # 多出来的右括号等
-        pos += 1
-        t = {"join": "and", "items": [t, either()]}
-    return clean(t), bad
-
-
-def _leaf(s: str):
-    s = re.sub(r"^[当在]\s*", "", s)
-    x: dict = {}
-    m = re.search(r"\s*持续\s*(\d+(?:\.\d+)?)\s*(秒|s|分钟|min)$", s)
-    if m:
-        x["hold_s"] = float(m[1]) * (60 if m[2] in ("分钟", "min") else 1)
-        s = s[:m.start()]
-    for k, w in SCOPE.items():
-        if s.startswith(w):
-            x["scope"], s = k, s[len(w):].lstrip("的 ")
-    for k, q in sorted(quantities().items(), key=lambda i: -len(i[1]["label"])):
-        if not s.replace(" ", "").startswith(q["label"].replace(" ", "")):
-            continue
-        rest = re.sub(r"^" + r"\s*".join(map(re.escape, q["label"].replace(" ", ""))), "", s).strip()
-        x["q"] = k
-        rest = re.sub(r"^(幅度|范围)(?=\W|在|小|大|不|低|高|超)", "", rest).strip()
-        if q.get("values"):
-            m = re.fullmatch(r"(不是|不为|为|是)?\s*偏?(" + "|".join(sorted(map(re.escape, q["values"]), key=len, reverse=True)) + ")", rest)
-            if m:
-                return {**x, "op": "ne" if (m[1] or "").startswith("不") else "eq", "value": m[2]}
-            continue
-        n = r"(-?\d+(?:\.\d+)?)"
-        u = r"\s*(?:" + ("℃|°C|度" if q.get("unit") == "℃" else re.escape(q.get("unit") or "")) + r")?"
-        if m := re.fullmatch(rf"(?:在|为|介于)?\s*{n}{u}\s*[～~–—至到-]\s*{n}{u}", rest):
-            return {**x, "op": "between", "value": [float(m[1]), float(m[2])]}
-        if m := re.fullmatch(rf"(?:在|为)?\s*{n}{u}\s*(之内|以内|内|以下|之下|以上|之上)", rest):
-            return {**x, "op": "ge" if m[2].endswith("上") else "le", "value": float(m[1])}
-        w = {"不低于": "ge", "大于等于": "ge", "≥": "ge", ">=": "ge", "不高于": "le", "不超过": "le", "小于等于": "le", "≤": "le", "<=": "le",
-             "大于": "gt", "高于": "gt", "超过": "gt", ">": "gt", "小于": "lt", "低于": "lt", "<": "lt"}
-        lim = "|".join(map(re.escape, q.get("limits") or {})) or r"(?!)"
-        if m := re.fullmatch(rf"({'|'.join(w)})\s*(?:{n}|({lim})(?:\s*([+-])\s*(\d+(?:\.\d+)?))?){u}", rest):
-            v = float(m[2]) if m[2] else {"limit": m[3], "offset": float(m[5] or 0) * (-1 if m[4] == "-" else 1)}
-            return {**x, "op": w[m[1]], "value": v}
-    return None
 
 
 def hv_of(t) -> str:

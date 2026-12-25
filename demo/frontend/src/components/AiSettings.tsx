@@ -34,11 +34,11 @@ export function AiDialog({ onClose, onSaved }: { onClose: () => void; onSaved?: 
         run('正在保存…', async () => {
           const r = await ai.save(input())
           load(r); onSaved?.(r.ai)
-          return { ok: true, text: r.ai.enabled ? '已保存，AI 已开启，立即生效' : '已保存，AI 未开启，使用内置规则' }
+          return { ok: true, text: r.ai.enabled ? '已保存，AI 已开启，立即生效' : '已保存，AI 未开启。总结和规则由系统生成，不受影响' }
         })
       }}>
         <fieldset disabled={!old || !!busy}>
-          <label className="check"><input type="checkbox" checked={f.enabled} onChange={(e) => edit({ enabled: e.target.checked })} /> 开启 AI（用于“提炼成经验”的总结和规则）</label>
+          <label className="check"><input type="checkbox" checked={f.enabled} onChange={(e) => edit({ enabled: e.target.checked })} /> 开启 AI（用于“提炼成经验”里，把改过的总结文字解析成规则）</label>
           <label htmlFor="ai-url">服务地址</label>
           <input id="ai-url" value={f.base_url} placeholder="如 http://10.0.0.8:8000/v1" onChange={(e) => edit({ base_url: e.target.value })} />
           <label htmlFor="ai-model">模型名</label>
@@ -53,7 +53,7 @@ export function AiDialog({ onClose, onSaved }: { onClose: () => void; onSaved?: 
         </fieldset>
         {moved && !key && <p className="warn-text">△ 服务地址换了，原来的密钥不会发给新地址；新服务需要密钥时请重新填写</p>}
         {old?.key_state === 'unreadable' && !key && !clear && !moved && <p className="warn-text">△ 已保存的密钥读不出来（可能换了 Windows 用户），请重新填写</p>}
-        <p className="muted">服务要提供 /chat/completions 接口。开启后，提炼时会把本轮的操作记录、统计值和异常核实原因发送到上面的地址，曲线不发送。测试连接只发一句固定的话。</p>
+        <p className="muted">服务要提供 /chat/completions 接口。总结和规则由系统生成，不经过 AI；只有点“让 AI 更新规则”时，才把框里的总结文字（问题轮含核实原因）发送到上面的地址，操作记录和曲线不发送。测试连接只发一句固定的话。</p>
         <div className="toolbar small">
           <button className="btn primary" disabled={!old || !!busy}>保存</button>
           <button type="button" className="btn" disabled={!old || !!busy || !f.base_url.trim() || !f.model.trim()}

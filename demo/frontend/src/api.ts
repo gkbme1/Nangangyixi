@@ -184,17 +184,20 @@ export const situation = {
 /** 单轮提炼：事实、总结、结构化规则 */
 export type DistillRule = { kind: 'experience' | 'risk'; situation: Situation | null; skeleton?: string[]
   params?: Record<string, number | null>; feed_limit?: number | null }
-export type DistillFacts = { batch: string; round: string; kind: 'experience' | 'risk'; blocked: string | null; need_reference: boolean; others?: string[]; measured: Record<string, number>
+export type DistillFacts = { batch: string; round: string; kind: 'experience' | 'risk'; blocked: string | null; need_reference: boolean; others?: string[]; feed: boolean; measured: Record<string, number>
   units: Record<string, string>; feed_up: number; feed_limit: number | null; n_ops: number; n_used: number; n_unlabeled: number
   peers: { rounds: number; batches: number; params: Record<string, Stat | null> } }
-export type DistillSummary = { facts: DistillFacts; text: string; by: 'ai' | 'template'; warnings: string[]; ai: { enabled: boolean; model?: string; host?: string } }
-export type DistillResult = { rule: DistillRule; by?: 'ai' | 'template'; errors: string[]; warnings: string[]; text?: string | null }
+export type DistillSummary = { facts: DistillFacts; rule: DistillRule; text: string | null; errors: string[]; warnings: string[]; ai: { enabled: boolean; model?: string; host?: string } }
+/** 文字总由规则写出；条件没填完时 text 为 null */
+export type DistillResult = { rule: DistillRule; errors: string[]; warnings: string[]; text: string | null }
+/** AI 从改过的文字解析出的规则，确认后才采用 */
+export type DistillReview = DistillResult & { changes: { label: string; old: string | null; new: string | null }[]; missing: string[] }
 export const distill = {
   facts: (sid: number) => get<DistillFacts>(`/api/segments/${sid}/distill/facts`),
   summary: (sid: number) => send<DistillSummary>('POST', `/api/segments/${sid}/distill/summary`),
-  rule: (sid: number, text: string) => send<DistillResult>('POST', `/api/segments/${sid}/distill/rule`, { text }),
+  review: (sid: number, text: string, rule: DistillRule) => send<DistillReview>('POST', `/api/segments/${sid}/distill/rule`, { text, rule }),
   check: (sid: number, rule: DistillRule) => send<DistillResult>('POST', `/api/segments/${sid}/distill/check`, { rule }),
-  save: (sid: number, text: string, rule: DistillRule) => send<ExpItem & { support: CaseSupport | null }>('POST', `/api/segments/${sid}/distill/save`, { text, rule }),
+  save: (sid: number, rule: DistillRule) => send<ExpItem & { support: CaseSupport | null }>('POST', `/api/segments/${sid}/distill/save`, { rule }),
 }
 /** AI 设置：密钥只提交不回显；key 为 null 沿用已保存的，空串清除 */
 export type AiSettings = { enabled: boolean; base_url: string; model: string; timeout_s: number; key_state: 'saved' | 'env' | 'unreadable' | 'none'; api_key_env: string }

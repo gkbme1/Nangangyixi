@@ -1,4 +1,4 @@
-"""“当前情况”：条件组 ⇄ 表达式 ⇄ 文字；引擎逐秒跟踪持续时间；在线与历史片段判定一致；坏点不算符合。"""
+"""“当前情况”：条件组 ⇄ 表达式、条件组 → 文字；引擎逐秒跟踪持续时间；在线与历史片段判定一致；坏点不算符合。"""
 import numpy as np
 import pytest
 
@@ -22,8 +22,6 @@ COT = {"q": "cot", "op": "between", "value": [780, 800.5], "scope": "both"}
 ])
 def test_round_trip(t):
     assert SI.clean(t) == t and SI.tree(SI.expr(t)) == t
-    assert SI.split_head(SI.head(t) + "每炉膛提量 2 t/h。") == (SI.text(t) + ("" if SI.head(t)[-3] != " " else " "), "每炉膛提量 2 t/h。")
-    assert SI.parse(SI.text(t)) == (t, [])
     SI.check_expr(load_definitions(), SI.expr(t))
 
 
@@ -96,29 +94,6 @@ def test_prime_shortcut_equals_second_by_second():
     e2.prime(data, [*ex, "hold(both(h.cot_avg > 0), 1)"])                        # 有 hold → 逐秒
     for q, b in (("slope(h.cot_avg, 60)", {"h": e1.hearths[0]}), ("h.fg_p_vote", {"h": e1.hearths[1]}), ("load_pct", {})):
         assert e1._val(e1.eval(q, b)) == pytest.approx(e2._val(e2.eval(q, b))), q
-
-
-SW = {"q": "cot_swing", "op": "le", "value": 3, "scope": "both"}
-LOAD = {"q": "load_pct", "op": "between", "value": [50, 70]}
-
-
-@pytest.mark.parametrize("s", [
-    "热值正常、负荷 50～70% 时，COT波动在3之内：每炉膛提量 3 t/h，约 84 s 后跟燃料。",
-    "热值正常、负荷 50~70%、COT 波动在 3 ℃ 以内时：每炉膛提量 3 t/h，约 84 s 后跟燃料。",
-    "热值正常，负荷50-70%，COT波动不超过3度：每炉膛提量 3 t/h，约 84 s 后跟燃料。",
-    "热值正常、负荷 50～70% 时，COT 波动幅度小于等于 3，每炉膛提量 3 t/h，约 84 s 后跟燃料。",
-])
-def test_conditions_written_in_various_places(s):
-    cond, act = SI.split_head(s)
-    assert act == "每炉膛提量 3 t/h，约 84 s 后跟燃料。" and SI.parse(cond) == (G("and", HV, LOAD, SW), [])
-
-
-def test_unknown_or_misplaced_conditions_are_reported_not_dropped():
-    cond, act = SI.split_head("热值正常时，风很大：每炉膛提量 2 t/h。")
-    assert SI.parse(cond) == (G("and", HV), ["风很大"]) and act.startswith("每炉膛")
-    assert SI.split_head("热值正常时，每炉膛提量 2 t/h，再微调风门：完成。") == ("热值正常", "每炉膛提量 2 t/h，再微调风门：完成。")
-    assert SI.split_head("单轮每炉膛提量超过 3 t/h 有风险：COT 下跌")[0] == ""
-    assert SI.stray("每炉膛提量 2 t/h，COT 波动在 3 以内，约 60 s 后跟燃料") == ["COT 波动在 3 以内"]
 
 
 def test_swing_is_max_minus_min_in_window():

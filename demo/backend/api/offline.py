@@ -628,37 +628,33 @@ def _distill(sid: int, fn):
 
 @router.post("/segments/{sid}/distill/summary")
 def distill_summary(sid: int):
-    """本轮事实 + 一句操作总结。"""
-    return _distill(sid, lambda con, onto, f: {"facts": {k: v for k, v in f.items() if k != "_round"}, **DI.summarize(f), "ai": LLM.public()})
+    """本轮事实 + 系统算出的规则 + 由规则写出的总结。不用大模型。"""
+    return _distill(sid, lambda con, onto, f: {"facts": {k: v for k, v in f.items() if k != "_round"}, **DI.result(DI.draft(f), f), "ai": LLM.public()})
 
 
 @router.get("/segments/{sid}/distill/facts")
 def distill_facts(sid: int):
-    """只取本轮事实（确定批次用途后刷新用），不重新总结，不调用大模型。"""
+    """只取本轮事实（确定批次用途后刷新用），不重新生成规则。"""
     return _distill(sid, lambda con, onto, f: {k: v for k, v in f.items() if k != "_round"})
 
 
 @router.post("/segments/{sid}/distill/rule")
 def distill_rule(sid: int, d: DistillIn):
-    """按（可能修改过的）总结生成结构化规则。"""
-    return _distill(sid, lambda con, onto, f: DI.structure(d.text, f))
+    """用户改过文字：大模型解析成规则，列出与当前规则的差异，由用户确认后才采用。"""
+    return _distill(sid, lambda con, onto, f: DI.review(d.text, d.rule, f))
 
 
 @router.post("/segments/{sid}/distill/check")
 def distill_check(sid: int, d: DistillIn):
-    """手工改了规则后重新校验。"""
-    def run(con, onto, f):
-        rule = DI.normalize(d.rule, f)
-        errors, warnings = DI.check(rule, f)
-        return {"rule": rule, "errors": errors, "warnings": warnings, "text": DI.render(rule, f) if not errors else None}
-    return _distill(sid, run)
+    """手工改了规则：重新校验，并按规则重写总结。"""
+    return _distill(sid, lambda con, onto, f: DI.result(DI.normalize(d.rule, f), f))
 
 
 @router.post("/segments/{sid}/distill/save")
 def distill_save(sid: int, d: DistillIn):
     """存为历史案例（问题轮为风险经验草稿），并给出其他参考批次里有多少相似做法。"""
     def run(con, onto, f):
-        it = DI.save(con, onto, f, d.text, d.rule, actor("工艺工程师"))
+        it = DI.save(con, onto, f, d.rule, actor("工艺工程师"))
         s = CA.support(onto, it, DI.rounds(con, onto)) if it["type"] == "Case" else None
         return {**it, "status": "case" if s else "draft", "support": s and {k: v for k, v in s.items() if k != "rounds"}}
     return _distill(sid, run)

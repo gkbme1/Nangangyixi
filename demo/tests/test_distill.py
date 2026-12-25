@@ -1,4 +1,4 @@
-"""单轮提炼：总结 ↔ 规则往返、校验、草稿与批量提取互不影响、大模型接入与失败回退。"""
+"""单轮提炼：规则与总结同源、改文字由大模型解析并列出差异、校验、草稿与批量提取互不影响、大模型接入与失败回退。"""
 import json
 import os
 import shutil
@@ -44,38 +44,43 @@ def by_strategy(c, s):
 
 
 @pytest.mark.parametrize("strategy,code", [("feed_first", "A#2"), ("fuel_first", "A#2"), ("feed_first", "B#1"), ("feed_first", "D#1")])
-def test_summary_round_trips_to_rule(env, strategy, code):
+def test_rule_and_text_come_from_the_same_facts(env, strategy, code, monkeypatch):
+    monkeypatch.setattr(llm, "chat", lambda *a: pytest.fail("系统生成不该调用大模型"))
     sid = seg(env, by_strategy(env, strategy), code)
     s = post(env, sid, "summary").json()
-    r = post(env, sid, "rule", text=s["text"]).json()
-    assert s["by"] == r["by"] == "template" and not s["ai"]["enabled"] and not r["errors"]
-    for k, v in s["facts"]["measured"].items():
-        assert r["rule"]["params"][k] == pytest.approx(v, abs=0.06), k
-    assert r["rule"]["skeleton"] == s["facts"]["skeleton"]
+    r, m = s["rule"], s["facts"]["measured"]
+    assert not s["errors"] and r["skeleton"] == s["facts"]["skeleton"] and r["situation"] == s["facts"]["situation"]
+    for k, v in m.items():
+        assert r["params"][k] == pytest.approx(v, abs=0.51 if k == "fuel_delay_s" else 0.06), k
+    for k, v in r["params"].items():
+        assert v is None or f"{abs(v):g}" in s["text"], k                              # 规则里的数值原样出现在文字里
+    assert ("先加燃料" in s["text"]) == (r["skeleton"][0] == "FUEL_UP")
+    assert post(env, sid, "check", rule=r).json()["text"] == s["text"]
 
 
-def test_edited_summary_changes_rule_and_bad_values_are_refused(env):
+def test_form_edit_rewrites_text_and_bad_values_are_refused(env):
     sid = seg(env, by_strategy(env, "feed_first"), "A#2")
-    t = "热值正常、负荷 10～60% 时：先加燃料，按 2.5 %/(t/h) 折算，约 90 秒后每炉膛提量 1.5 t/h，不调风门；稳定后等待 4 分钟再进行下一轮。"
-    r = post(env, sid, "rule", text=t).json()
-    assert r["rule"]["skeleton"] == ["FUEL_UP", "FEED_UP"] and r["rule"]["situation"]["items"][1]["value"] == [10, 60]
-    assert r["rule"]["params"] == {"feed_step": 1.5, "fuel_ratio": 2.5, "fuel_delay_s": -90, "wait_min": 4}
-    assert any("动作顺序" in w for w in r["warnings"])
-    miss = post(env, sid, "rule", text="热值正常时每炉膛提量 2 t/h。").json()
-    assert any("燃料跟进比例" in e for e in miss["errors"])                       # 没写的不拿实测值代填
-    assert post(env, sid, "save", text="x", rule=miss["rule"]).status_code == 400
-    bad = {**r["rule"], "params": {**r["rule"]["params"], "feed_step": 99}}
-    assert "超出合理范围" in post(env, sid, "save", text=t, rule=bad).json()["detail"]
-    back = post(env, sid, "check", rule={**r["rule"], "params": {**r["rule"]["params"], "feed_step": 1.8}}).json()
-    assert "1.8 t/h" in back["text"] and post(env, sid, "rule", text=back["text"]).json()["rule"]["params"]["feed_step"] == 1.8
+    s = post(env, sid, "summary").json()
+    rule = s["rule"]
+    with_ = lambda **p: {**rule, "params": {**rule["params"], **p}}
+    r = post(env, sid, "check", rule=with_(feed_step=1.875)).json()
+    assert "1.875 t/h" in r["text"] and any("与本轮实测" in w for w in r["warnings"])       # 不取整，文字与规则一致
+    r = post(env, sid, "check", rule={**with_(fuel_delay_s=-90), "skeleton": ["FUEL_UP", "FEED_UP"]}).json()
+    assert r["text"].split("：")[1].startswith("先加燃料") and "90 s" in r["text"] and any("动作顺序" in w for w in r["warnings"]) and not r["errors"]
+    assert any("燃料跟进比例" in e for e in post(env, sid, "check", rule=with_(fuel_ratio=None)).json()["errors"])
+    assert post(env, sid, "save", rule=with_(fuel_ratio=None)).status_code == 400
+    assert "超出合理范围" in post(env, sid, "save", rule=with_(feed_step=99)).json()["detail"]
+    r = post(env, sid, "rule", text="随便改改", rule=rule)                                  # 没接大模型：不猜文字
+    assert r.status_code == 400 and "直接修改下面的规则" in r.json()["detail"]
+    it = post(env, sid, "save", text="别的文字", rule=rule).json()
+    assert it["attrs"]["text"] == s["text"]                                              # 保存的文字总由规则写出
 
 
 def test_draft_survives_extract_then_confirms_and_publishes(env):
     bid = by_strategy(env, "feed_first")
     sid = seg(env, bid, "A#2")
-    text = post(env, sid, "summary").json()["text"]
-    rule = post(env, sid, "rule", text=text).json()["rule"]
-    it = post(env, sid, "save", text=text, rule=rule).json()
+    rule = post(env, sid, "summary").json()["rule"]
+    it = post(env, sid, "save", rule=rule).json()
     assert it["type"] == "Case" and it["status"] == "case" and it["attrs"]["evidence"] == [{"batch": bid, "rounds": [2]}]
     assert it["support"]["ok"] and it["support"]["batches"] >= it["support"]["need"] == 2
     status = lambda i, s: env.post(f"/api/experiences/{i}/status", json={"status": s})
@@ -83,7 +88,7 @@ def test_draft_survives_extract_then_confirms_and_publishes(env):
     assert r.status_code == 400 and "历史案例" in r.json()["detail"]
     rec = env.get(f"/api/experiences/{it['id']}/case").json()
     assert rec["ops"][0]["at_s"] == 0 and rec["result"]["steady"] == 1 and rec["measured"]["feed_step"] == rule["params"]["feed_step"]
-    assert post(env, sid, "save", text=text, rule=rule).json()["id"] == it["id"]       # 草稿可重做，不重复
+    assert post(env, sid, "save", rule=rule).json()["id"] == it["id"]       # 草稿可重做，不重复
     env.post("/api/experiences/extract")
     items = {i["id"]: i for i in env.get("/api/experiences").json()["items"]}
     assert items[it["id"]]["status"] == "case" and len(items) > 1
@@ -102,17 +107,14 @@ def test_draft_survives_extract_then_confirms_and_publishes(env):
 def test_situation_in_distill_edit_trial_and_replay(env):
     """情况条件组：总结往返、试算、存草稿、经验库修改、回放验证用真实信号判定。"""
     sid = seg(env, by_strategy(env, "feed_first"), "A#3")
-    text = post(env, sid, "summary").json()["text"]
-    rule = post(env, sid, "rule", text=text).json()["rule"]
+    rule = post(env, sid, "summary").json()["rule"]
     cot = {"q": "cot", "op": "ge", "value": {"limit": "规程下限", "offset": 5}, "scope": "both", "hold_s": 60}
     rule["situation"]["items"].append(cot)
     r = post(env, sid, "check", rule=rule).json()
     assert "两炉膛 COT 不低于 规程下限+5 ℃ 持续 1 分钟" in r["text"] and not r["errors"]
-    assert post(env, sid, "rule", text=r["text"]).json()["rule"]["situation"] == r["rule"]["situation"]
-    odd = post(env, sid, "rule", text=r["text"].replace("热值正常", "热值正常、风很大")).json()
-    assert any("风很大" in w for w in odd["warnings"]) and odd["rule"]["situation"] == r["rule"]["situation"]
     rule["situation"]["items"][-1]["value"] = None
-    assert "还没有填完" in post(env, sid, "save", text=text, rule=rule).json()["detail"]
+    assert post(env, sid, "check", rule=rule).json()["text"] is None
+    assert "还没有填完" in post(env, sid, "save", rule=rule).json()["detail"]
 
     t = lambda sit, **kw: env.post("/api/situation/trial", json={"block": "A", "situation": sit, "segment_id": sid} | kw).json()
     ok, no = t(r["rule"]["situation"]), t({"join": "and", "items": [{**cot, "value": 900}]})
@@ -123,7 +125,7 @@ def test_situation_in_distill_edit_trial_and_replay(env):
     v = env.get("/api/situation/values", params={"block": "A", "segment_id": sid}).json()
     assert len(v["cot"]["values"]) == 2 and v["cot"]["ref"][0] < v["cot"]["ref"][1]
 
-    case = post(env, sid, "save", text=r["text"], rule=r["rule"]).json()
+    case = post(env, sid, "save", rule=r["rule"]).json()
     it = env.post(f"/api/experiences/{case['id']}/induce").json()
     assert "h.cot_avg" in it["attrs"]["conditions"]
     edit = lambda **kw: env.put(f"/api/experiences/{it['id']}", json=kw)
@@ -151,12 +153,12 @@ def test_set_reference_unblocks_save(env):
     try:
         s = post(env, sid, "summary").json()
         assert s["facts"]["need_reference"] and "参考批次" in s["facts"]["blocked"]
-        rule = post(env, sid, "rule", text=s["text"]).json()["rule"]
-        assert post(env, sid, "save", text=s["text"], rule=rule).status_code == 400
+        rule = s["rule"]
+        assert post(env, sid, "save", rule=rule).status_code == 400
     finally:
         assert review("reference").status_code == 200
     assert not facts()["need_reference"] and not facts()["blocked"]
-    assert post(env, sid, "save", text=s["text"], rule=rule).status_code == 200
+    assert post(env, sid, "save", rule=rule).status_code == 200
     env.post("/api/annotations", json={"segment_id": sid, "label": "under"})
     assert facts()["blocked"] and not facts()["need_reference"]                 # 与用途无关的限制不给按钮
 
@@ -165,9 +167,9 @@ def test_eligibility_and_risk(env):
     ab = next(b for b in env.get("/api/batches").json() if b["result"] == "abnormal")
     sid = seg(env, ab["id"], ab["prescreen"]["issue_round"])
     s = post(env, sid, "summary").json()
-    r = post(env, sid, "rule", text=s["text"]).json()
-    assert s["facts"]["kind"] == "risk" and not s["facts"]["blocked"] and r["rule"]["feed_limit"] < s["facts"]["feed_up"]
-    it = post(env, sid, "save", text=s["text"], rule=r["rule"]).json()
+    r = s
+    assert s["facts"]["kind"] == "risk" and not s["facts"]["blocked"] and f"{r['rule']['feed_limit']:g} t/h" in s["text"] and r["rule"]["feed_limit"] < s["facts"]["feed_up"]
+    it = post(env, sid, "save", rule=r["rule"]).json()
     assert it["type"] == "RiskPattern" and it["attrs"]["trigger"].startswith("proposed.feed_step >")
     assert "没有超过正常做法" in post(env, seg(env, ab["id"], "A#1"), "summary").json()["facts"]["blocked"]
     ref = by_strategy(env, "fuel_first")
@@ -195,7 +197,7 @@ class _LLM(BaseHTTPRequestHandler):
         pass
 
 
-def test_llm_used_checked_and_falls_back(env, tmp_path, monkeypatch):
+def test_llm_reviews_edited_text_and_lists_differences(env, tmp_path, monkeypatch):
     srv = HTTPServer(("127.0.0.1", 0), _LLM)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     (tmp_path / "ai.yaml").write_text(f"enabled: true\nbase_url: http://127.0.0.1:{srv.server_port}/v1\nmodel: m1\n", encoding="utf-8")
@@ -205,23 +207,30 @@ def test_llm_used_checked_and_falls_back(env, tmp_path, monkeypatch):
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     sid = seg(env, by_strategy(env, "feed_first"), "A#3")
     try:
-        _LLM.replies = ["<think>…</think>每炉膛提量 77.7 t/h。",
-                        '```json\n{"hv_level":"正常","load":[0,70],"skeleton":["FEED_UP","FUEL_UP","EVIL"],"params":{"feed_step":3,"fuel_ratio":"2.7","x":1}}\n```', 401, "不是 JSON",
-                        json.dumps({"situation": {"join": "and", "items": [{"q": "hv_level", "op": "eq", "value": "正常"},
-                                    {"q": "cot", "op": "ge", "value": {"limit": "规程下限", "offset": 5}, "hold_s": 60}, {"q": "made_up", "op": "gt", "value": 1}]},
-                                    "skeleton": ["FEED_UP"], "params": {"feed_step": 2}}, ensure_ascii=False)]
-        s = post(env, sid, "summary").json()
-        assert s["by"] == "ai" and s["text"] == "每炉膛提量 77.7 t/h。" and "77.7" in s["warnings"][0]
-        path, auth, body = _LLM.seen[0]
-        assert path == "/v1/chat/completions" and auth == "Bearer k-test" and body["model"] == "m1"
-        r = post(env, sid, "rule", text=s["text"]).json()
-        assert r["by"] == "ai" and r["rule"]["skeleton"] == ["FEED_UP", "FUEL_UP"] and "x" not in r["rule"]["params"]
-        s = post(env, sid, "summary").json()
-        assert s["by"] == "template" and "401" in s["warnings"][0] and "k-test" not in json.dumps(s)
-        assert post(env, sid, "rule", text=s["text"]).json()["by"] == "template"
-        r = post(env, sid, "rule", text="热值正常且 COT 高时，每炉膛提量 2 t/h").json()          # AI 直接给条件组，不认识的判定量去掉并提示
-        assert r["by"] == "ai" and [x["q"] for x in r["rule"]["situation"]["items"]] == ["hv_level", "cot"]
-        assert any("不认识的判定量" in w for w in r["warnings"]) and "cot：COT" in json.dumps(_LLM.seen[-1][2], ensure_ascii=False)
+        now = post(env, sid, "summary").json()["rule"]
+        assert not _LLM.seen                                                             # 系统生成时不联系大模型
+        sit = lambda *x: {"join": "and", "items": [*now["situation"]["items"], *x]}
+        ai = lambda **k: json.dumps({"situation": now["situation"], "skeleton": now["skeleton"], "params": now["params"], "unmapped": []} | k, ensure_ascii=False)
+        ask = lambda t: post(env, sid, "rule", text=t, rule=now)
+        swing = {"q": "cot_swing", "op": "lt", "value": 3, "scope": "both"}
+        _LLM.replies = [ai(), "<think>…</think>```json\n" + ai(situation=sit(swing), params={**now["params"], "feed_step": "2.5", "x": 1}, unmapped=["投料前 10 分钟"]) + "\n```",
+                        ai(situation=sit({"q": "made_up", "op": "gt", "value": 1}), skeleton=["FUEL_UP", "FEED_UP", "EVIL"], params={**now["params"], "fuel_delay_s": 84}), 401, "不是 JSON"]
+        same = ask(post(env, sid, "check", rule=now).json()["text"]).json()
+        assert same["changes"] == [] and same["rule"] == now and not any("没有进入规则" in w for w in same["warnings"])
+        r = ask("投料前 10 分钟 COT 波动小于 3 度，每炉膛提量 2.5 t/h").json()
+        assert [(c["label"], c["old"], c["new"]) for c in r["changes"]] == [
+            ("条件", None, "两炉膛 COT 波动 小于 3 ℃"), ("每轮提量", f"{now['params']['feed_step']:g} t/h/炉膛", "2.5 t/h/炉膛")]
+        assert r["missing"] == ["投料前 10 分钟"] and any("10 没有进入规则" in w for w in r["warnings"])       # 不只靠大模型自报
+        assert "COT 波动 小于 3 ℃" in r["text"] and "x" not in r["rule"]["params"]
+        path, auth, body = _LLM.seen[-1]
+        assert path == "/v1/chat/completions" and auth == "Bearer k-test" and body["model"] == "m1" and "cot：COT" in body["messages"][0]["content"]
+        assert set(json.loads(body["messages"][1]["content"])) == {"kind", "text"}         # 只发文字，不发操作记录
+        r = ask("先加燃料").json()
+        assert r["rule"]["skeleton"] == ["FUEL_UP", "FEED_UP"] and r["rule"]["params"]["fuel_delay_s"] == -84 and "动作顺序" in [c["label"] for c in r["changes"]]
+        assert any("不认识的判定量" in w for w in r["warnings"])
+        for _ in range(2):                                                               # 调用失败：不改规则，不猜
+            r = ask("x")
+            assert r.status_code == 400 and "规则没有改动" in r.json()["detail"] and "k-test" not in r.text
     finally:
         srv.shutdown()
 
