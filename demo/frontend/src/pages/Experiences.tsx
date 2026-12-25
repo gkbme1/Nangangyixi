@@ -107,6 +107,7 @@ export default function ExperiencesPage() {
         <ol>
           <li><b>做法一致</b>　本次投料已采用某种做法（先提量或先加燃料）时，后续优先保持同一做法。</li>
           <li><b>推荐级别</b>　专家定为“推荐”的优先于“可选”。</li>
+          <li><b>条件更具体</b>　一条经验的适用条件完全包含在另一条里、限定得更细时，优先用更细的那条。两条互不包含就不比这一项。</li>
           <li><b>匹配程度</b>　当前工况与证据覆盖的工况、专家补充的辅助条件对得上的比例越高越优先。</li>
           <li><b>样本批次数</b>　支撑的批次越多越优先。</li>
         </ol>
@@ -264,6 +265,7 @@ function Detail({ item, rate, levels, onChanged, setErr, onRenew }: { onRenew: (
         <div className="section-title">{a.origin === 'round' ? '操作总结（可修改）' : '文本（模板生成，可修改）'}</div>
         <textarea rows={4} value={text} disabled={!editable} onChange={(e) => setText(e.target.value)} />
       </div>
+      {isExp && !sitDirty && !!item.related?.length && item.status !== 'rejected' && <Related item={item} level={level} levels={levels} />}
       <div className="toolbar">
         {editable && <button className="btn" disabled={!dirty} onClick={save}>保存修改</button>}
         {isExp && item.status !== 'published' && <span className="lv-pick">推荐级别
@@ -278,6 +280,21 @@ function Detail({ item, rate, levels, onChanged, setErr, onRenew }: { onRenew: (
       </div>
     </div>
   )
+}
+
+/** 与已确认 / 已发布经验的包含关系：按当前所选级别说明在线会先用哪条 */
+function Related({ item, level, levels }: { item: ExpItem; level: string; levels: string[] }) {
+  const n = item.attrs.effect?.batches ?? 0
+  const rank = (l: string | null) => { const k = levels.indexOf(l ?? ''); return k < 0 ? levels.length : k }
+  return <div className="section related">{item.related!.map((r) => {
+    const d = rank(level) - rank(r.level)                       // > 0：本条级别较低
+    const wins = d < 0 || (d === 0 && r.narrower)
+    const lose = r.narrower && !wins
+    return <p key={r.id} className={lose ? 'warn-text' : 'muted'}>{lose ? '△' : '·'} {r.narrower ? <>本条比 <b>{r.id}</b> 更具体（多限定：{r.extra}）。</> : <><b>{r.id}</b> 比本条更具体（多限定：{r.extra}）。</>}
+      {lose ? `但 ${r.id} 是“${r.level}”，本条是“${level}”，两条都适用时在线仍先用 ${r.id}。要优先用本条，请把级别改为“${r.level}”。`
+        : `两条都适用时，在线先用${wins ? '本条' : ` ${r.id}`}${d ? '（推荐级别更高）' : ''}。`}
+      {wins && r.narrower && n < r.batches && `本条只有 ${n} 批支撑，${r.id} 有 ${r.batches} 批，请确认值得优先。`}
+      {!r.same_practice && '两条做法不同，本次投料已用其中一种做法时，会先保持那种做法。'}</p> })}</div>
 }
 
 function ReportView({ r }: { r: Report }) {

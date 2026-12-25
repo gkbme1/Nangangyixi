@@ -37,6 +37,30 @@ def sig_value(eng, values, expr, binding=None, how="mean") -> float:
 FIRST_TEXT = {"FEED_UP": "先提量", "FUEL_UP": "先加燃料", "COT_UP": "升 COT"}
 
 
+def extra_text(b, a, eng: Engine | None = None) -> str:
+    """b 比 a 多限定了什么：b 里不能由 a 推出的那些条件。"""
+    from ..engine.specific import implies
+    from ..offline import situation as SI
+    ca, cb = a.attrs.get("conditions"), b.attrs.get("conditions")
+    t = SI.tree(cb)
+    if not t:
+        return cb or "—"
+    parts = [i for i in t["items"] if not implies(ca, SI.expr(i), eng)] if t["join"] == "and" else [t]
+    return "、".join(SI.text(i) for i in parts) or SI.text(t)
+
+
+def compare_params(a, b) -> str:
+    """a 的幅度，与 b 不同的逐项列出。"""
+    from ..offline.data import offline_config
+    from ..offline.distill import NAMES
+    unit, out = offline_config()["extract"]["params"], []
+    for k, v in (a.attrs.get("params") or {}).items():
+        x, y = v.get("median"), (b.attrs.get("params", {}).get(k) or {}).get("median")
+        if x is not None and x != y:
+            out.append(f"{NAMES.get(k, k)} {x:g} {unit.get(k, '')}".strip() + f"（本条 {'—' if y is None else f'{y:g}'}）")
+    return "，".join(out) or "数值与本条相同"
+
+
 def selection(cands: list, ctx: dict, prefer: str | None, eng: Engine | None = None) -> dict | None:
     """多条已发布经验同时适用时的择优说明；cands 已按 advice.rank_key 排好。只有一条时不说明。"""
     if len(cands) < 2:
@@ -48,10 +72,15 @@ def selection(cands: list, ctx: dict, prefer: str | None, eng: Engine | None = N
     nb = lambda e: e.attrs.get("effect", {}).get("batches", 0)
     why = {"practice": lambda: f"保持本次做法（{FIRST_TEXT.get(prefer, prefer)}）",
            "level": lambda: f"推荐级别更高（{lv(a)}；次选 {b.id} 为{lv(b)}）",
+           "specific": lambda: f"适用条件更具体（比 {b.id} 多限定：{extra_text(a, b, eng)}）",
            "match": lambda: f"匹配程度更高（{pct(a)}；次选 {b.id} 为 {pct(b)}）",
            "batches": lambda: f"样本批次数更多（{nb(a)} 批；次选 {b.id} 为 {nb(b)} 批）",
            "id": lambda: f"与次选 {b.id} 各项相同，按编号先后"}[by]()
-    return {"n": len(cands), "by": by, "next": b.id, "text": f"同时适用 {len(cands)} 条已发布经验，按排序规则优先选用本条：{why}"}
+    note = None
+    if by == "specific":                            # 样本少的压过样本多的，要让操作员看得到
+        few = f"，但只有 {nb(a)} 批支撑（{b.id} 有 {nb(b)} 批）" if nb(a) < nb(b) else f"（{nb(a)} 批支撑）"
+        note = f"条件更具体{few}；通用经验 {b.id}：{compare_params(b, a)}"
+    return {"note": note, "n": len(cands), "by": by, "next": b.id, "text": f"同时适用 {len(cands)} 条已发布经验，按排序规则优先选用本条：{why}"}
 
 
 class Builder:

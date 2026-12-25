@@ -11,6 +11,7 @@ from typing import Any
 
 from ..ontology.model import Obj, Ontology
 from .expr import Engine, ExprError
+from .specific import narrower
 
 
 @dataclass
@@ -58,7 +59,8 @@ def practice(e: Obj) -> str | None:
 
 
 def rank_key(e: Obj, ctx: dict[str, Any], prefer: str | None = None, eng: Engine | None = None):
-    """候选排序（概要设计 v0.3 §3.3.4）：同一次投料保持同一做法 → 推荐级别 → 适用条件匹配程度 → 样本批次数；效果评价不参与。"""
+    """逐项比较的依据（概要设计 v0.3 §3.3.4）；“适用条件更具体”是两两关系，在 ranked() 里处理，位于推荐级别之后。
+    同一次投料保持同一做法 → 推荐级别 → 适用条件匹配程度 → 样本批次数；效果评价不参与。"""
     lv = e.attrs.get("level") or e.attrs.get("level_suggested")
     m = match(e, ctx, eng)
     return (0 if prefer is None or practice(e) == prefer else 1,
@@ -69,9 +71,29 @@ def rank_key(e: Obj, ctx: dict[str, Any], prefer: str | None = None, eng: Engine
 RANK_BY = ("practice", "level", "match", "batches", "id")      # 与 rank_key 各项一一对应
 
 
+def more_specific(b: Obj, a: Obj, eng: Engine | None = None) -> bool:
+    """b 的必要条件比 a 更具体：b 成立时 a 必然成立，反过来不一定。"""
+    return narrower(b.attrs.get("conditions"), a.attrs.get("conditions"), eng)
+
+
+def ranked(exps: list[Obj], ctx: dict[str, Any], prefer: str | None = None, eng: Engine | None = None) -> list[Obj]:
+    """做法一致 → 推荐级别 → 适用条件更具体 → 匹配程度 → 样本批次数。
+    包含关系不是全序（多数经验互不包含），所以前两项相同的一组里逐个取：先排除“还有更具体的没取”的，再按其余各项取第一。"""
+    key = {e.id: rank_key(e, ctx, prefer, eng) for e in exps}
+    left, out = sorted(exps, key=lambda e: key[e.id]), []
+    over = {e.id: {b.id for b in exps if b is not e and key[b.id][:2] == key[e.id][:2] and more_specific(b, e, eng)} for e in exps}
+    while left:
+        e = next(e for e in left if not over[e.id] & {x.id for x in left})
+        out.append(e)
+        left.remove(e)
+    return out
+
+
 def decided_by(first: Obj, second: Obj, ctx: dict[str, Any], prefer: str | None = None, eng: Engine | None = None) -> str:
-    """第一名凭哪一项排在第二名前面：直接比较 rank_key，取第一个不同的项。只用于说明，不参与排序。"""
+    """第一名凭哪一项排在第二名前面：直接比较 rank_key，取第一个不同的项；级别相同而更具体的记为 specific。只用于说明，不参与排序。"""
     a, b = (rank_key(e, ctx, prefer, eng) for e in (first, second))
+    if a[:2] == b[:2] and more_specific(first, second, eng):
+        return "specific"
     return next((n for n, x, y in zip(RANK_BY, a, b) if x != y), "id")
 
 
@@ -89,7 +111,7 @@ def candidates(onto: Ontology, code: str, ctx: dict[str, Any], eng: Engine | Non
     eng = eng or Engine(onto)
     exps = [e for e in bound(onto, code, "Experience", "published")
             if _cond(eng, e.attrs.get("conditions"), ctx, True) and in_range(e, ctx)]
-    return sorted(exps, key=lambda o: rank_key(o, ctx, prefer, eng))
+    return ranked(exps, ctx, prefer, eng)
 
 
 @dataclass
@@ -131,7 +153,7 @@ def _exp_choice(e: Obj) -> Choice:
 
 def select(onto: Ontology, code: str, ctx: dict[str, Any], eng: Engine | None = None,
            prefer: str | None = None) -> Choice | None:
-    """1 取已发布且条件成立的经验；2 多条时按 做法一致 → 推荐级别 → 匹配程度 → 样本批次数 排序；3 无则默认规则；4 幅度取 median。"""
+    """1 取已发布且条件成立的经验；2 多条时按 做法一致 → 推荐级别 → 适用条件更具体 → 匹配程度 → 样本批次数 排序；3 无则默认规则；4 幅度取 median。"""
     r = resolve(onto, code, ctx, eng, prefer)
     return r.choice
 

@@ -125,6 +125,8 @@ export type ExpItem = {
   id: string; type: 'Experience' | 'RiskPattern' | 'StateJudgement' | 'Case' | 'OpExperience'; name: string; status: string
   /** 当前情况的条件组；手写表达式还原不了时为 null */
   situation?: Situation | null; situation_text?: string; auxiliary?: Situation | null
+  /** 与已确认 / 已发布经验的包含关系：narrower 表示本条更具体 */
+  related?: { id: string; narrower: boolean; level: string | null; batches: number; same_practice: boolean; extra: string }[]
   /** 作用范围：阶段级 / 单轮级 / 事件级 */
   op_scope?: string
   attrs: {
@@ -260,7 +262,7 @@ export type Suggestion = {
   option?: { id: string; level: string; batches: number | null; text: string; full_text?: string } | null
   practice?: { symbol: string | null; kept: boolean }
   /** 多条已发布经验同时适用时的择优说明；只有一条时为空 */
-  selection?: { n: number; by: 'practice' | 'level' | 'match' | 'batches' | 'id'; next: string; text: string } | null
+  selection?: { n: number; by: 'practice' | 'level' | 'specific' | 'match' | 'batches' | 'id'; next: string; text: string; note?: string | null } | null   // note：条件更具体但样本少时的提醒
   /** 覆盖情况（v0.3 §3.3.5、表 3-6）：uncovered = 无规则 / 经验覆盖（只给参照案例）；conflict = 规则冲突 */
   coverage?: { status: 'ok' | 'uncovered' | 'conflict'; text?: string; rules?: { id: string; applies: string | null }[] }
   cases?: RefCase[]

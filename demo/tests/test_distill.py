@@ -147,6 +147,16 @@ def test_situation_in_distill_edit_trial_and_replay(env):
     d = edit(situation=swing(600, 4)).json()["attrs"]
     assert "swing(h.cot_avg, 600) < 4" in d["conditions"] and "前 10 分钟内 COT 波动 小于 4 ℃" in d["text"] and "小于 9" not in d["text"]
     edit(situation=never)
+    rows = {i["id"]: i for i in env.get("/api/experiences").json()["items"]}                # 与已确认 / 已发布经验的包含关系
+    for x in rows[it["id"]]["related"]:
+        assert rows[x["id"]]["status"] in ("confirmed", "published") and x["extra"] and x["id"] != it["id"]
+    wide = next(i for i in rows.values() if i["type"] == "Experience" and i["attrs"]["bind_to"] == "A" and i["status"] == "draft" and i["id"] != it["id"]
+                and i["situation"] and i["attrs"]["conditions"] != rows[it["id"]]["attrs"]["conditions"])
+    env.put(f"/api/experiences/{wide['id']}", json={"situation": {"join": "and", "items": never["items"][:2]}})
+    env.post(f"/api/experiences/{wide['id']}/status", json={"status": "confirmed"})
+    rel = {r["id"]: r for r in next(i for i in env.get("/api/experiences").json()["items"] if i["id"] == it["id"])["related"]}[wide["id"]]
+    assert rel["narrower"] and "不低于 900 ℃" in rel["extra"] and rel["batches"] >= 1
+    env.post(f"/api/experiences/{wide['id']}/status", json={"status": "draft"})
     assert edit(conditions="no_such == 1").status_code == 400 and edit(conditions="hv_level ==").status_code == 400
     assert edit(situation={"join": "and", "items": [{"q": "p_feed_step", "op": "gt", "value": 1}]}).status_code == 400
     env.post(f"/api/experiences/{it['id']}/status", json={"status": "confirmed"})

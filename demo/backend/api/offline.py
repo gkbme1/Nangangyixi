@@ -11,9 +11,13 @@ import pandas as pd
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from ..engine import advice
+from ..engine.expr import Engine
 from ..offline import data as D
 from ..offline import review as RV
 from ..offline import situation as SI
+from ..online import suggest as SG
+from ..ontology.model import Obj
 from ..store.timeseries import read_wide
 from .access import actor
 
@@ -425,6 +429,15 @@ from ..ontology import versions as _V          # noqa: E402
 _last_report: dict = {}
 
 
+def _related(a: Obj, b: Obj, eng: Engine) -> dict | None:
+    """a 与 b 的适用条件谁更具体；互不包含时返回 None。"""
+    up = advice.more_specific(a, b, eng)
+    if not up and not advice.more_specific(b, a, eng):
+        return None
+    return {"id": b.id, "narrower": up, "level": b.attrs.get("level") or b.attrs.get("level_suggested"), "batches": b.attrs.get("effect", {}).get("batches", 0),
+            "same_practice": advice.practice(a) == advice.practice(b), "extra": SG.extra_text(a, b, eng) if up else SG.extra_text(b, a, eng)}
+
+
 @router.get("/experiences")
 def experiences():
     con = _con()
@@ -440,6 +453,13 @@ def experiences():
                 i["situation_text"] = OP.trigger_text(i["attrs"]) or ("进入本步后" if i["attrs"]["op_scope"] == OS.STAGE else "待分析")
             i["op_scope"] = i["attrs"].get("op_scope", OS.ROUND)
             i["auxiliary"] = SI.tree(" and ".join(f"({x})" for x in i["attrs"].get("auxiliary") or []))
+        eng = Engine(_onto())
+        live = [i for i in items if i["type"] == "Experience" and i["status"] in ("confirmed", "published")]
+        obj = lambda i: Obj(i["id"], "Experience", i["name"], i["attrs"], i["status"])
+        for i in items:                             # 与已确认 / 已发布经验的包含关系：确认时提醒在线会先用哪条
+            if i["type"] == "Experience" and i["status"] != "rejected":
+                i["related"] = [r for x in live if x["id"] != i["id"] and x["attrs"]["bind_to"] == i["attrs"]["bind_to"]
+                                and (r := _related(obj(i), obj(x), eng))]
         return {"items": items, "current_version": _V.current_version(con), "n_reference": n_ref,
                 "levels": list(D.offline_config()["extract"]["levels"]),
                 "last_report": _last_report.get("report")}

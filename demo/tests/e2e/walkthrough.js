@@ -284,7 +284,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await pr.locator('summary').click()
   const prT = await pr.locator('ol').innerText()
   await shot('off5_pick_rule')
-  check('离线5f 择优规则说明', shut && ['做法一致', '推荐级别', '匹配程度', '样本批次数'].every((x, k, a) => prT.indexOf(x) > (k ? prT.indexOf(a[k - 1]) : -1)), prT.replace(/\s+/g, ' ').slice(0, 80))
+  check('离线5f 择优规则说明', shut && ['做法一致', '推荐级别', '条件更具体', '匹配程度', '样本批次数'].every((x, k, a) => prT.indexOf(x) > (k ? prT.indexOf(a[k - 1]) : -1)), prT.replace(/\s+/g, ' ').slice(0, 80))
 
   // 6. 本体浏览：循环块 A；原料总管供给 F-001、F-002
   await go(page, '/ontology')

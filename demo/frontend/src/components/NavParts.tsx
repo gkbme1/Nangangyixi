@@ -275,6 +275,7 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
       </div>
       {g?.text && <div className="sug-text">{human(g.text)}</div>}
       {sug.practice?.kept && <div className="muted">本次投料保持同一做法（{sym(sug.practice.symbol ?? '')}在先）</div>}
+      {sug.selection?.note && <div className="muted pick-note">{sug.selection.note}</div>}
       {sug.option && (
         <div className="option-line" title={human(sug.option.full_text)}>可选做法 <b>{sug.option.id}</b>（{sug.option.level}{sug.option.batches ? `，${sug.option.batches} 个批次` : ''}）：{sug.option.text}</div>
       )}
