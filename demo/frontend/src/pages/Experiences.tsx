@@ -4,6 +4,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { SituationEditor } from '../components/Situation'
 import { SYMBOL_TEXT } from '../lib/useNav'
 import { exp, type Assess, type ExpItem, type Report, type Stat } from '../api'
+import { STAGE_COLOR } from '../lib/viz'
+import { getStages, stageOf, stepName, stepNo } from '../lib/steps'
 import { Card11, OpDetail, SCOPES, ScopePanel, ScopeTag } from '../components/OpScope'
 import { CaseDetail, Credibility, KIND, OpResultView, Questions, ResponseTable } from '../components/Evidence'
 
@@ -13,6 +15,9 @@ const COND: Record<string, string> = { hv_level: '热值', feed_type: '原料', 
 const EFFECT: Record<string, string> = { cot_drop_max: 'COT 最大跌幅 ℃', settle_min: '回稳 min', fg_margin_min: '燃料气压力余量 kPa', rounds: '轮数', batches: '批次数' }
 
 /** 经验库（§8.5 第 7 条、§10）：提取 → 编辑 / 确认 / 驳回 → 回放验证并发布。 */
+const GROUPS: ExpItem['type'][] = ['Experience', 'OpExperience', 'StateJudgement', 'RiskPattern', 'Case']
+const colorOf = (c: string) => ({ '--c': STAGE_COLOR[stageOf(c)?.color ?? 'gray'] }) as React.CSSProperties
+
 export default function ExperiencesPage() {
   const [items, setItems] = useState<ExpItem[]>([])
   const [ver, setVer] = useState<string | null>(null)
@@ -22,6 +27,7 @@ export default function ExperiencesPage() {
   const [tab, setTab] = useState('all')
   const [kind, setKind] = useState('all')
   const [scope, setScope] = useState('all')
+  const [stage, setStage] = useState('all')
   const [showOps, setShowOps] = useState(false)
   const [nExtract, setNExtract] = useState(0)
   const [rate, setRate] = useState<Record<string, Assess> | null>(null)
@@ -51,9 +57,13 @@ export default function ExperiencesPage() {
   useEffect(() => { const i = items.find((i) => i.id === selId); if (i?.type === 'Case') setTab('case'); else if (i?.status === 'fact') setTab('fact') }, [selId, items.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const shown = items.filter((i) => (tab === 'case') === (i.type === 'Case') && (tab === 'fact') === (i.status === 'fact') && (tab === 'all' || tab === 'case' || i.status === tab) && (tab === 'case' || ((kind === 'all' || i.type === kind) && (scope === 'all' || i.op_scope === scope))))
   const at = (i: ExpItem) => i.attrs.stages ?? [i.attrs.bind_to]
-  const order = ['13', 'A', '17', '18', 'B', '19', 'C', 'D', '21']
-  const blocks = [...new Set(shown.flatMap(at))].sort((a, b) => order.indexOf(a) - order.indexOf(b))
-  const open = (id: string) => { const i = items.find((x) => x.id === id); if (!i) { setErr(`还没有 ${id}，请先点“一键提取”`); return } setTab(i.status === 'fact' ? 'fact' : 'all'); setKind('all'); setScope('all'); setSelId(id) }
+  const order = getStages().flatMap((g) => g.codes).filter((c) => c !== 'PREP')
+  const nAt = (c: string) => shown.filter((i) => at(i).includes(c))
+  const cur = stage !== 'all' && nAt(stage).length ? stage : 'all'                // 换了筛选后这个阶段没有内容时，退回全部
+  const blocks = cur === 'all' ? order.filter((c) => shown.some((i) => at(i)[0] === c)) : [cur]
+  const inBlock = (c: string) => (cur === 'all' ? shown.filter((i) => at(i)[0] === c) : nAt(c))
+  const pick = (c: string) => { setStage(c); const list = nAt(c); if (c !== 'all' && list.length && !list.some((i) => i.id === selId)) setSelId(GROUPS.flatMap((g) => list.filter((i) => i.type === g))[0].id) }
+  const open = (id: string) => { const i = items.find((x) => x.id === id); if (!i) { setErr(`还没有 ${id}，请先点“一键提取”`); return } setTab(i.status === 'fact' ? 'fact' : 'all'); setKind('all'); setScope('all'); setStage('all'); setSelId(id) }
   const sel = items.find((i) => i.id === selId) ?? null
   const nConfirmed = counts.confirmed ?? 0
 
@@ -92,18 +102,27 @@ export default function ExperiencesPage() {
         : tab === 'fact' ? '历史上做过，但没有找到稳定的触发条件。只作记录，不能确认，也不会发布；专家补充条件后才成为草稿。'
         : '发布之前都是候选经验，仅供参考；统计值来自历史做法，不是规程，也不代替联锁。'}</p>
 
+      <div className="stage-tabs" role="group" aria-label="投料阶段">
+        <button className={`stage-tab ${cur === 'all' ? 'on' : ''}`} aria-pressed={cur === 'all'} onClick={() => pick('all')}><b>全部阶段</b><span>{shown.length} 条</span></button>
+        {order.map((c) => { const n = nAt(c).length, r = nAt(c).filter((i) => i.type === 'RiskPattern').length
+          return <button key={c} data-code={c} className={`stage-tab ${cur === c ? 'on' : ''}`} style={colorOf(c)} aria-pressed={cur === c} disabled={!n} onClick={() => pick(c)}>
+            <b>{stepNo(c)}</b><span>{stepName(c)}</span><small>{n ? `${n} 条` : '暂无'}{r > 0 && <em> · 风险 {r}</em>}</small></button> })}
+      </div>
       <div className="exp-main">
         <div className="panel exp-list">
           {!shown.length && <p className="muted">{tab === 'case' ? '还没有历史案例。在批次详情选中一轮，点“提炼成经验”。' : items.length ? '没有符合筛选的经验。' : '还没有经验。先在批次页面识别、标注，然后点“一键提取”。'}</p>}
           {blocks.map((b) => (
-            <div key={b}>
-              <div className="section-title">步序 {stepLabel(b)}</div>
-              {shown.filter((i) => at(i)[0] === b).map((i) => (
+            <div key={b} className="stage-group" style={colorOf(b)}>
+              <div className="stage-head"><b>步序 {stepNo(b)}</b> {stepName(b)} <small>{inBlock(b).length} 条</small></div>
+              {GROUPS.map((g) => { const list = inBlock(b).filter((i) => i.type === g); return !!list.length && <div key={g} className="type-group">
+              {tab !== 'case' && <div className="type-title">{KIND[g]} <small>{list.length}</small></div>}
+              {list.map((i) => (
                 <div key={i.id} className={`exp-card ${selId === i.id ? 'on' : ''} ${i.type === 'RiskPattern' ? 'risk' : ''}`} onClick={() => setSelId(i.id)}>
                   <div className="exp-head">
                     <b>{i.id}</b>
                     <span className={`st st-${i.status}`}>{STATUS[i.status] ?? i.status}</span>
                     {i.type !== 'Case' && <ScopeTag v={i.op_scope} />}
+                    {at(i).length > 1 && <span className="tag" title="同一条经验在几个阶段都适用">跨阶段：{at(i).map(stepName).join('、')}</span>}
                     {i.type !== 'Experience' ? i.type !== 'Case' && <span className="tag">{KIND[i.type]}{i.attrs.advice && ` · ${i.attrs.advice}`}</span> :
                       <span className={`tag ${i.attrs.level ? 'lv-set' : ''}`} title={i.attrs.level ? '专家确定的推荐级别' : '系统初值，确认时由专家给定'}>
                         {i.attrs.level ?? `${i.attrs.level_suggested}?`}</span>}
@@ -115,7 +134,7 @@ export default function ExperiencesPage() {
                   </div>
                   <div className="exp-text">{human(i.attrs.text ?? i.attrs.message)}</div>
                   <div className="exp-sit"><b>{i.type === 'RiskPattern' ? '触发' : i.type === 'StateJudgement' ? '状态' : i.type === 'OpExperience' ? '时机' : '适用'}</b> {i.situation_text}</div>
-                </div>))}
+                </div>))}</div> })}
             </div>))}
         </div>
         <div className="panel exp-detail">

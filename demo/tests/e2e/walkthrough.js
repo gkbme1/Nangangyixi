@@ -217,6 +217,13 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('off5_scope')
   check('离线5d 作用范围与触发条件', /风门微调/.test(scopeTxt) && c11.length === 11 && /事件级/.test(opTxt) && /氧含量/.test(opTxt) && !/风门/.test(rec.attrs.text), `11 项：${c11.join('、')}`)
   await page.locator('.scope-pick button', { hasText: '全部' }).click()
+  // 5e. 按阶段切换：只剩该阶段的经验，跨阶段的经验在每个阶段都能看到
+  await page.locator('.stage-tab[data-code="B"]').click()
+  const stHeads = await page.locator('.stage-head').allInnerTexts(), idsB = await page.locator('.exp-card .exp-head > b').allInnerTexts()
+  await shot('off5_stage')
+  await page.locator('.stage-tab', { hasText: '全部阶段' }).click()
+  const nHeads = await page.locator('.stage-head').count()
+  check('离线5e 按阶段分类', stHeads.length === 1 && /70–90/.test(stHeads[0]) && idsB.includes('OP-DAMPER') && !idsB.some((x) => /-A-/.test(x)) && nHeads > 3, `${stHeads[0].replace(/\s+/g, ' ')}；全部阶段共 ${nHeads} 组`)
   await page.getByRole('button', { name: '操作作用范围' }).click()
   for (const it of [rec, risk, dyn, { id: 'OP-DAMPER' }]) {
     await page.locator('.exp-card', { hasText: it.id }).first().click()

@@ -431,3 +431,14 @@ input.bound { width: 90px; }
 .card11 th { width: 116px; text-align: left; white-space: nowrap; vertical-align: top; } table.grid.card11 td, table.grid.scope-table td { white-space: normal; overflow-wrap: anywhere; }
 .section details table.grid td:last-child { white-space: normal; }
 .op-hints .hint-row > .tag { align-self: flex-start; flex: none; } tr.best td { background: #e3f4ec; font-weight: 600; }
+
+/* 经验库：按投料阶段分 */
+.stage-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 6px; margin-bottom: 10px; }
+.stage-tab { --c: #7d8594; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; font: inherit; text-align: left; color: var(--text); background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--c); border-radius: 6px; cursor: pointer; }
+.stage-tab b { font-size: 15px; } .stage-tab small { color: var(--text-2); } .stage-tab em { font-style: normal; color: #c62828; }
+.stage-tab:hover:not(:disabled) { border-color: var(--c); } .stage-tab:disabled { opacity: .5; cursor: default; }
+.stage-tab.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, #fff); box-shadow: 0 0 0 1px var(--c); font-weight: 600; }
+.stage-group { border-left: 4px solid var(--c); padding-left: 10px; margin-bottom: 18px; }
+.stage-head { position: sticky; top: -10px; z-index: 2; margin: 0 0 8px -10px; padding: 7px 10px; font-size: 14px; background: color-mix(in srgb, var(--c) 16%, #fff); border-radius: 0 6px 6px 0; }
+.stage-head b { font-size: 16px; margin-right: 4px; } .stage-head small { color: var(--text-2); margin-left: 6px; }
+.type-title { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 8px 0 4px; }
