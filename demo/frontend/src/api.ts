@@ -52,6 +52,31 @@ export const api = {
   object: (id: string, v?: string) => get<ObjectDetail>(`/api/ontology/object/${encodeURIComponent(id)}?${q(v)}`),
 }
 
+// ------------------------------------------------------------------ 策略与机制（只读）
+export type MechMark = 'assumed' | 'calibrate' | null
+export type MechTable = { id: string; module: 'segment' | 'distill' | 'online'; title: string; note: string | null; file: string
+  rows: { path: string; label: string; value: unknown; text: string; mark: MechMark; unused: boolean }[] }
+/** items 为空表示这个判据的写法无法自动译成中文，到本体浏览看原文 */
+export type MechCrit = { id: string; expr: string; head: string; items: string[] }
+export type Mechanisms = {
+  version: string
+  segmentation: {
+    steps: { id: string; code: string; loop: boolean; range: { load_min: number; load_max: number } | null; field: boolean; leading: string[]
+      criteria: { purpose: 'exit' | 'done' | 'done_manual' | 'done_inferred'; expr: string; text: string | null }[]; permit: { auto: string[]; manual: string[] } | null }[]
+    steady: MechCrit | null; abort: MechCrit | null
+    symbols: { loop: string; direction: string; symbol: string; text: string; in_block: string[] | null }[]
+  }
+  tables: MechTable[]
+  rules: { id: string; code: string; text: string; loop: boolean; applies_when: string | null; applies_text: string | null }[]
+  constraints: { total: number; interlock: number; cross: number; procedure: number
+    items: { id: string; name: string; interlock: boolean; cross: boolean; op: string; limit: number | [number, number]; limit_by_furnace: Record<string, number> | null
+      yellow: number | null; red: number | null; delay_s: number | null; unit: string; action: string; codes: string[] }[] }
+  judgements: { name: string; advice: string; practices: string[]; basis: string }[]
+  option_max: number
+  assumed: { what: string; text: string | null; file: string; mark: MechMark }[]
+}
+export const meta = { mechanisms: () => get<Mechanisms>('/api/meta/mechanisms') }
+
 // ------------------------------------------------------------------ offline
 export type SegBrief = { kind: string; code: string; s: number; e: number }
 export type BatchRow = {

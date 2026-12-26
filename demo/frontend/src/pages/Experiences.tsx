@@ -7,6 +7,7 @@ import { exp, type Assess, type ExpItem, type Report, type Stat } from '../api'
 import { STAGE_COLOR } from '../lib/viz'
 import { getStages, stageOf, stepName, stepNo } from '../lib/steps'
 import { Card11, OpDetail, SCOPES, ScopePanel, ScopeTag } from '../components/OpScope'
+import { RankRules } from '../components/RankRules'
 import { CaseDetail, Credibility, KIND, OpResultView, Questions, ResponseTable } from '../components/Evidence'
 
 export const STATUS: Record<string, string> = { case: '历史案例', fact: '历史操作事实', draft: '草稿', confirmed: '已确认', published: '已发布', rejected: '驳回', withdrawn: '已撤回' }
@@ -103,14 +104,7 @@ export default function ExperiencesPage() {
         : '发布之前都是候选经验，仅供参考；统计值来自历史做法，不是规程，也不代替联锁。'}</p>
       {tab !== 'case' && tab !== 'fact' && <details className="pick-rule">
         <summary>多条经验同时适用时，在线只给 1 条主建议，最多附带 1 条可选做法 <span className="muted">怎么选</span></summary>
-        <p>只在已发布、且当前情况符合适用条件的工况适用型经验里选，按下面的顺序比较，前一项分不出先后才看下一项：</p>
-        <ol>
-          <li><b>做法一致</b>　本次投料已采用某种做法（先提量或先加燃料）时，后续优先保持同一做法。</li>
-          <li><b>推荐级别</b>　专家定为“推荐”的优先于“可选”。</li>
-          <li><b>条件更具体</b>　一条经验的适用条件完全包含在另一条里、限定得更细时，优先用更细的那条。两条互不包含就不比这一项。</li>
-          <li><b>匹配程度</b>　当前工况与证据覆盖的工况、专家补充的辅助条件对得上的比例越高越优先。</li>
-          <li><b>样本批次数</b>　支撑的批次越多越优先。</li>
-        </ol>
+        <RankRules />
         <p className="muted">可选做法是排在后面、动作顺序与主建议不同的第一条。选用的理由写在导航页建议卡的“依据”里。风险经验和操作提示不参与排序，符合条件时单独提示。</p>
       </details>}
 

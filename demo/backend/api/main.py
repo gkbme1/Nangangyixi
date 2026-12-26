@@ -141,6 +141,12 @@ _offline.ctx.update(con=lambda: con(), onto=lambda v: onto(v), db_path=lambda: D
 router.include_router(_offline.router)
 
 
+from . import mechanisms as _mechanisms  # noqa: E402
+
+_mechanisms.ctx.update(onto=lambda v: onto(v))
+router.include_router(_mechanisms.router)
+
+
 @router.get("/api/display/steps")
 def display_steps():
     """步序显示名（config/ui.yaml）：规程编号 + 名称，页面用它代替内部 SFC 代码。"""

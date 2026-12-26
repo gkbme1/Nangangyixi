@@ -1,0 +1,134 @@
+# “策略与机制”页面的说明文字（只用于显示）。这里只写名称、单位和标记，不写阈值数值：
+# 数值由 backend/api/mechanisms.py 按 path 从正在生效的配置和本体里读取。随程序走，改这里不影响任何计算。
+#   file  offline / online / variables（业务配置）或 round（本体的轮次口径）
+#   text  数值的写法，{v} 是读到的值；字典用 {键}。pct: true 先乘 100；names: true 把判定量换成中文名；span: true 列表写成“a～b”
+#   mark  assumed  配置里已注明【假设】的演示值；calibrate  按演示数据设定的统计门槛，配置里没有现场依据，上真实装置要重新标定
+#   unused: true   已登记，但当前程序没有读取它
+tables:
+  - id: round
+    module: segment
+    title: 轮次切分口径
+    file: round
+    rows:
+      - {path: first_round_requires_steady, label: 每个提量阶段的第 1 轮也要先达到稳态, mark: assumed}
+      - {path: quiet_s, label: 动作小到没有打破稳态时，末次动作后再稳定多久算本轮结束, text: "{v} 秒", mark: assumed}
+      - {path: fallback_load_s, label: 负荷低于本阶段下限（略留余地）多久后判为负荷回退, text: "{v} 秒", mark: assumed}
+      - {path: fallback_move, label: 负荷回退后转到负荷所在的阶段，轮号接着编}
+      - {path: merge_window_s, label: 相邻动作合并窗口, text: "{v} 秒", unused: true}
+  - id: review
+    module: distill
+    title: 批次初筛
+    note: 只给意见，用途由工艺专家确定。
+    file: offline
+    rows:
+      - {path: review.group_by, label: 按哪些工况分组比较用时, names: true}
+      - {path: review.time_ratio_flag, label: 用时偏长, text: "超过同组中位数的 {v} 倍", mark: calibrate}
+      - {path: review.cot_low_flag, label: COT 波动大, text: "投料中 COT 最低值低于 {v} ℃", mark: calibrate}
+      - {path: review.round_median_min_flag, label: 调整后响应偏慢, text: "每轮回稳中位数超过 {v} 分钟", mark: calibrate}
+      - {path: review.ops_per_round_flag, label: 调整频繁, text: "每轮平均操作超过 {v} 条", mark: calibrate}
+  - id: extract
+    module: distill
+    title: 经验提取门槛
+    note: 单轮案例归纳为候选经验时，也用同一个“最少批次数”。
+    file: offline
+    rows:
+      - {path: extract.min_batches, label: 一类做法最少来自几个参考批次, text: "{v} 批", mark: calibrate}
+      - {path: extract.min_rounds, label: 一类做法最少几轮, text: "{v} 轮", mark: calibrate}
+      - {path: extract.layer_by, label: 参数按哪些工况分层统计, names: true}
+      - {path: extract.layer_min_batches, label: 热值以外的工况，每个取值至少几批才单独分层, text: "{v} 批", mark: calibrate}
+      - {path: extract.params_skip_last_round, label: 阶段内最后一轮（补齐零头）不计入参数统计}
+      - {path: extract.range_margin.hv_value, label: 经验的热值适用范围, text: "证据批次的热值范围两端各放宽 {v}", mark: calibrate}
+      - {path: distill.level, label: 由案例归纳的经验，推荐级别初值, text: "{v}（专家确认时可改）"}
+  - id: credibility
+    module: distill
+    title: 可信程度
+    note: 达不到“中”的为“低”。各批次做法差别大、有未确认的做法冲突，各降一级。只用于提示，不影响在线排序。
+    file: offline
+    rows:
+      - {path: evidence.credibility.高, label: 高, text: "至少 {batches} 批且 {rounds} 轮", mark: calibrate}
+      - {path: evidence.credibility.中, label: 中, text: "至少 {batches} 批且 {rounds} 轮", mark: calibrate}
+      - {path: evidence.spread_max, label: 各批次差别大, text: "常见范围宽度超过中位数的 {v}%", pct: true, mark: calibrate}
+      - {path: evidence.conflict_diff, label: 同一做法幅度不一致, text: "提量中位数相差超过 {v}%", pct: true, mark: calibrate}
+  - id: scope
+    module: distill
+    title: 作用范围初判
+    note: 每轮的主导动作一定是单轮级。初判结果专家可在经验库里改。
+    file: variables
+    rows:
+      - {path: scope.round_share, label: 判为单轮级, text: "{v}% 以上的轮都有这个操作", pct: true, mark: calibrate}
+      - {path: scope.stage_share, label: 阶段级的依据充分, text: "{v}% 以上的批次都在同一个非循环步序里做过", pct: true, mark: calibrate}
+      - {path: scope.seen_share, label: 视为该阶段没有这个操作, text: "不到 {v}% 的轮出现", pct: true, mark: calibrate}
+      - {path: scope.near, label: 提醒专家复核, text: "离单轮级界限不到 {v} 个百分点", pct: true, mark: calibrate}
+      - {path: scope.merge_s, label: 同一操作算作一次, text: "相隔不超过 {v} 秒", mark: calibrate}
+  - id: trigger
+    module: distill
+    title: 事件级操作的触发条件检验
+    note: 同一批次内，比较“做了”之前和“没做”的那些轮。通不过检验的只记为历史操作事实，不生成规则。
+    file: variables
+    rows:
+      - {path: trigger.min_batches, label: 至少几个批次能对照, text: "{v} 批", mark: calibrate}
+      - {path: trigger.auc_min, label: 总体区分度, text: "不低于 {v}（0.5 为看不出差别，1 为完全分开）", mark: calibrate}
+      - {path: trigger.auc_batch, label: 单个批次的区分度, text: "不低于 {v}", mark: calibrate}
+      - {path: trigger.batch_share, label: 各自也能区分的批次比例, text: "不低于 {v}%", pct: true, mark: calibrate}
+      - {path: trigger.prefer, label: 优先选用“事件触发”类变量, text: "区分度相差不到 {v} 时", mark: calibrate}
+      - {path: trigger.tolerance, label: 各批次界限的容差, text: "{v}%", pct: true, mark: calibrate}
+  - id: dynamic
+    module: distill
+    title: 动态判断的统计口径
+    file: offline
+    rows:
+      - {path: dynamic.min_rounds, label: 一个阶段、一种做法最少几轮才统计, text: "{v} 轮", mark: calibrate}
+      - {path: dynamic.eval_every_s, label: 在线多久判断一次, text: "{v} 秒"}
+      - {path: dynamic.low_step, label: COT 仍在下降, text: "比上次记录的低点再低 {v} ℃", mark: calibrate}
+      - {path: evidence.outlier, label: 界限偏大时提醒复核, text: "历史最大值超过常见范围上限的 {v} 倍", mark: calibrate}
+  - id: validate
+    module: distill
+    title: 回放验证
+    file: offline
+    rows:
+      - {path: validate.max_mean_dev_s, label: 允许发布的条件, text: "自动识别的边界平均偏差小于 {v} 秒", mark: calibrate}
+  - id: cases
+    module: online
+    title: 历史参照案例
+    note: 只从专家定为“参考”的批次里找，只展示当时怎么做、结果如何，不给数值建议。
+    file: online
+    rows:
+      - {path: cases.filter, label: 先按哪些工况筛选, names: true}
+      - {path: cases.load_tol, label: 负荷相差不超过, text: "{v}%", mark: calibrate}
+      - {path: cases.pre_s, label: 比较最近多久的走势, text: "{v} 秒", mark: calibrate}
+      - {path: cases.scales, label: 多大差别算一个单位, text: "热值 {hv}、燃料气压力 {fg_p} kPa、原料压力 {feed_p} MPa、COT {cot} ℃、负荷 {load}%、进料 {feed} t/h、燃料输出 {qic}%", mark: calibrate}
+      - {path: cases.weights, label: 工况、走势、负荷的权重, text: "{cond} : {trend} : {load}", mark: calibrate}
+      - {path: cases.min_similarity, label: 最低相似度, text: "{v}（完全相同为 1）", mark: calibrate}
+      - {path: cases.top_k, label: 最多列几个, text: "{v} 个"}
+      - {path: cases.recheck_s, label: 没有建议时多久重新判断一次, text: "{v} 秒"}
+  - id: quality
+    module: online
+    title: 数据质量检查
+    file: online
+    rows:
+      - {path: quality.stale_s, label: 判为断数, text: "测量值 {v} 秒一点不变", mark: calibrate}
+      - {path: quality.stale_skip_zero, label: 数值恰为 0 时不判断数}
+      - {path: quality.ranges.cot_avg, label: COT 量程（℃），超出即坏值, span: true, mark: assumed}
+      - {path: quality.ranges.feed_pv, label: 进料量量程（t/h）, span: true, mark: assumed}
+      - {path: quality.ranges.fg_p, label: 底部燃料气压力量程（kPa）, span: true, mark: assumed}
+      - {path: quality.ranges.feed_p, label: 原料压力量程（MPa）, span: true, mark: assumed}
+  - id: predictor
+    module: online
+    title: 预测与置信度
+    note: 不满足适用范围或误差要求时置信度为低，不显示预测曲线，只给规则或经验建议。
+    file: online
+    rows:
+      - {path: predictor.horizon_s, label: 向前预测多久, text: "{v} 秒", mark: calibrate}
+      - {path: predictor.valid.hv, label: 适用的热值范围, span: true, mark: assumed}
+      - {path: predictor.valid.load_pct, label: 适用的负荷范围（%）, span: true, mark: assumed}
+      - {path: predictor.max_cot_err, label: 本次投料的 COT 平均预测误差上限, text: "{v} ℃", mark: assumed}
+      - {path: predictor.check_rounds, label: 误差看最近几轮, text: "{v} 轮", mark: assumed}
+      - {path: predictor.ci, label: 置信区间, text: "COT 增益 ±{cot_gain}%、原料总管增益 ±{header_gain}%", pct: true, mark: assumed}
+  - id: alternative
+    module: online
+    title: 预测越界时的备选
+    file: online
+    rows:
+      - {path: suggestion.two_step_factor, label: 压力余量不足时，本轮提量改为原来的, text: "{v}%，分两步执行", pct: true, mark: calibrate}
+      - {path: suggestion.two_step_gap_s, label: 两步之间间隔, text: "{v} 秒", mark: calibrate}
+      - {path: suggestion.fuel_lead_s, label: COT 偏低时，最多提前多久先加燃料, text: "{v} 秒", mark: calibrate}

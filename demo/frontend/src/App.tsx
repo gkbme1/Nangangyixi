@@ -5,6 +5,7 @@ import BatchesPage from './pages/Batches'
 import BatchDetailPage from './pages/BatchDetail'
 import ComparePage from './pages/Compare'
 import ExperiencesPage from './pages/Experiences'
+import MechanismsPage from './pages/Mechanisms'
 import ScenesPage from './pages/Scenes'
 import OnlineStartPage from './pages/OnlineStart'
 import NavigatePage from './pages/Navigate'
@@ -19,6 +20,7 @@ function Home() {
     { t: '离线', d: '批次总览、详情、跨批次对比、经验库、工况场景', s: '已可用', href: '/batches' },
     { t: '在线', d: '导航、建议卡、约束面板、模拟 DCS、自动演示', s: '已可用', href: '/online' },
     { t: '本体浏览', d: '对象、关系、判据 / 规则 / 经验、版本', s: '已可用', href: '/ontology' },
+    { t: '策略与机制', d: '阶段怎么切分、经验怎么提炼、建议怎么选、哪些可以改', s: '只读说明', href: '/mechanisms' },
   ]
   const [live, setLive] = useState<any | null>(null)
   useEffect(() => { online.sessions().then((r) => setLive(r.find((x) => x.live) ?? null)).catch(() => {}) }, [])
@@ -64,6 +66,7 @@ export default function App() {
         <NavLink to="/scenes">工况场景</NavLink>
         <NavLink to="/online">在线</NavLink>
         <NavLink to="/ontology">本体浏览</NavLink>
+        <NavLink to="/mechanisms">策略与机制</NavLink>
         <span className="spacer" />
         {me?.can_admin && <button className="top-btn" onClick={() => setAiOpen(true)}>AI 设置</button>}
       </header>
@@ -73,6 +76,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/ontology" element={<OntologyPage />} />
+          <Route path="/mechanisms" element={<MechanismsPage />} />
           <Route path="/batches" element={<BatchesPage />} />
           <Route path="/batches/:id" element={<BatchDetailPage />} />
           <Route path="/compare" element={<ComparePage />} />
