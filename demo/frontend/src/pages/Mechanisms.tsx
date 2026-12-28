@@ -21,6 +21,8 @@ const Crit = ({ c }: { c: MechCrit }) => c.items.length
   ? <>{c.head && <p>{c.head}：</p>}<ul>{c.items.map((x) => <li key={x}>{x}</li>)}</ul></>
   : <p className="muted">这个判据的写法无法自动译成文字，请到<Link to={onto(c.id)}>本体浏览</Link>查看原文。</p>
 
+const Flow = ({ steps }: { steps: [string, ReactNode][] }) => <ol className="mech-flow">{steps.map(([t, d], i) => <li key={t}><b><i>{i + 1}</i>{t}</b><span>{d}</span></li>)}</ol>
+
 /** 第 2 页主干：三步，每步几张短卡片。 */
 const Step = ({ n, t, d, foot, children }: { n: string; t: string; d: string; foot?: string; children: ReactNode }) => <section className="mech-step">
   <h3><span>第{n}步</span>{t}<small>{d}</small></h3><div className="mech-items">{children}</div>{foot && <p className="muted">{foot}</p>}</section>
@@ -150,6 +152,12 @@ function Online({ m }: { m: Mechanisms }) {
   const applies = [...new Set(m.rules.map((r) => r.applies_text).filter(Boolean))] as string[]
   const lim = (i: (typeof c.items)[number]) => Array.isArray(i.limit) ? `${i.limit[0]}～${i.limit[1]}` : `${i.op === 'ge' ? '≥' : '≤'} ${i.limit}`
   return <>
+    <Flow steps={[
+      ['认位置、认工况', '状态机判断当前在哪个步序，实时读取热值、负荷、压力等工况。'],
+      ['挑做法', '优先用已发布的经验，按 5 级排序选 1 条；没有适用的经验，退回默认规则；默认规则也不适用，只给历史参照案例。'],
+      ['做预测、防越界', '推演动作之后 COT 和压力的走势。预测压力余量不足或 COT 偏低时，自动生成备选方案。'],
+      ['独立监护', '后台一直盯着历史风险、事件级操作的时机和动态偏离。全程只提建议，不自动执行。'],
+    ]} />
     <div className="mech-cards two">
       <div className="card"><h4>多条经验同时适用时怎么选</h4><RankRules />
         <p>每次只给 <b>1 条主建议</b>{m.option_max > 0 && <>，最多附带 <b>{m.option_max} 条可选做法</b>（动作顺序与主建议不同的下一条）</>}。选用理由写在建议卡的“依据”里。</p></div>
@@ -215,6 +223,7 @@ const EDIT: { how: string; cls: string; rows: [string, string, string][] }[] = [
 function Editable({ m }: { m: Mechanisms }) {
   const n = (k: MechMark) => m.assumed.filter((a) => a.mark === k)
   return <>
+    <p className="mech-key"><b>本体管工艺知识与经验（带版本管理），业务配置管统计与预测门槛，程序固定通用引擎与算法。</b></p>
     <table className="grid mech-edit"><thead><tr><th>维护方式</th><th>内容</th><th>在哪里改</th><th>什么时候生效</th></tr></thead>
       <tbody>{EDIT.map((g) => g.rows.map((r, i) => <tr key={r[0]}>{!i && <th rowSpan={g.rows.length} className={g.cls}>{g.how}</th>}<td>{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td></tr>))}</tbody></table>
     <h4>上真实装置前要重新标定的数值</h4>

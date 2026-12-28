@@ -501,3 +501,8 @@ input.bound { width: 90px; }
 .mech-item i { margin-right: 6px; font-style: normal; color: var(--accent); } .mech-item p b { font-weight: 600; }
 .mech-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 4px 0 0; } .mech-kinds dt { font-weight: 600; } .mech-kinds dd { margin: 0; }
 @media (max-width: 1000px) { .mech-items, .mech-kinds { grid-template-columns: minmax(0, 1fr); } }
+/* 横向流程：步数不限，等宽排列 */
+.mech-flow { list-style: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 20px; padding: 0 !important; margin: 0 0 12px !important; }
+.mech-flow li { position: relative; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fafbfc; } .mech-flow b { display: block; } .mech-flow i { margin-right: 6px; font-style: normal; color: var(--accent); }
+.mech-flow li + li::before { content: '→'; position: absolute; left: -17px; top: 50%; transform: translateY(-50%); color: #a0a7b3; }
+@media (max-width: 1000px) { .mech-flow { grid-auto-flow: row; } .mech-flow li + li::before { left: 50%; top: -11px; transform: translate(-50%, -50%) rotate(90deg); } }
