@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { meta, type MechCrit, type MechMark, type Mechanisms } from '../api'
 import { RankRules } from '../components/RankRules'
 import { human, stageOf, stepName, stepNo } from '../lib/steps'
@@ -16,7 +16,6 @@ const PURPOSE = { exit: '退出', done: '完成', done_manual: '完成', done_in
 const MARK = { assumed: ['假设', '配置里已注明是演示用的假设值'], calibrate: ['待标定', '按演示数据设定的统计门槛，配置里没有现场依据'] } as const
 const Mark = ({ v }: { v: MechMark }) => v ? <span className={`tag mark-${v}`} title={MARK[v][1]}>{MARK[v][0]}</span> : null
 const onto = (id: string) => `/ontology?obj=${encodeURIComponent(id)}`
-const go = (id: string) => document.getElementById(`mech-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
 const Crit = ({ c }: { c: MechCrit }) => c.items.length
   ? <>{c.head && <p>{c.head}：</p>}<ul>{c.items.map((x) => <li key={x}>{x}</li>)}</ul></>
@@ -24,9 +23,10 @@ const Crit = ({ c }: { c: MechCrit }) => c.items.length
 
 const Flow = ({ steps }: { steps: [string, ReactNode][] }) => <ol className="mech-flow">{steps.map(([t, d]) => <li key={t}><b>{t}</b><span>{d}</span></li>)}</ol>
 
-function Tables({ m, module, open }: { m: Mechanisms; module: string; open: string[] }) {
+/** 具体门槛一律默认收起，页面先露出主干逻辑。 */
+function Tables({ m, module }: { m: Mechanisms; module: string }) {
   return <div className="mech-tables">{m.tables.filter((t) => t.module === module).map((t) => (
-    <details key={t.id} open={open.includes(t.id)}>
+    <details key={t.id}>
       <summary><b>{t.title}</b> <span className="muted">{t.rows.length} 项</span></summary>
       {t.note && <p className="muted">{t.note}</p>}
       <table className="grid"><tbody>{t.rows.map((r) => (
@@ -59,7 +59,7 @@ function Segment({ m }: { m: Mechanisms }) {
       </ul></div>
       <div className="card"><h4>什么时候中止</h4>{s.abort && <Crit c={s.abort} />}<p className="muted">一旦成立，当前轮和当前步序立即结束，批次记为中止。</p></div>
     </div>
-    <Tables m={m} module="segment" open={['round']} />
+    <Tables m={m} module="segment" />
     <details><summary><b>日志里的操作怎么认成动作</b> <span className="muted">{s.symbols.length} 条对应关系</span></summary>
       <p className="muted">先由位号找到所属回路，再看设定值是增大还是减小。</p>
       <table className="grid"><thead><tr><th>回路</th><th>变化</th><th>所在阶段</th><th>认作</th></tr></thead>
@@ -93,7 +93,7 @@ function Distill({ m }: { m: Mechanisms }) {
     ]} />
     <p className="muted">从异常批次或问题轮提炼的，直接成为风险经验草稿。没有接入 AI 时文字只读，其余功能不受影响。</p>
     <div className="toolbar"><h4>当前生效的门槛</h4><Link to="/experiences">去经验库</Link></div>
-    <Tables m={m} module="distill" open={['review', 'extract', 'credibility', 'validate']} />
+    <Tables m={m} module="distill" />
     <details><summary><b>动态判断看哪些情况</b> <span className="muted">{m.judgements.length} 种</span></summary>
       <table className="grid"><thead><tr><th>情况</th><th>提示</th><th>适用做法</th><th>界限取自</th></tr></thead>
         <tbody>{m.judgements.map((j) => <tr key={j.name}><td>{j.name}</td><td><b>{j.advice}</b></td><td>{j.practices.join('、')}</td><td>{j.basis}</td></tr>)}</tbody></table>
@@ -127,7 +127,7 @@ function Online({ m }: { m: Mechanisms }) {
       <tr><td><b>始终</b></td><td>导航只提建议，没有执行按钮；联锁由安全仪表系统独立动作，不受导航影响</td></tr>
     </tbody></table>
     <div className="toolbar"><h4>当前生效的规则与门槛</h4><Link to="/online">去在线导航</Link></div>
-    <details open><summary><b>默认规则</b> <span className="muted">{m.rules.length} 条，其中 {loops.length} 条用于逐轮调整</span></summary>
+    <details><summary><b>默认规则</b> <span className="muted">{m.rules.length} 条，其中 {loops.length} 条用于逐轮调整</span></summary>
       {applies.map((t) => <p key={t} className="muted">逐轮调整的适用范围：{t}</p>)}
       <table className="grid"><tbody>{m.rules.map((r) => <tr key={r.id}><td>{stepNo(r.code)} {stepName(r.code)}</td><td>{r.text}</td><td>{r.loop && <Mark v="assumed" />}</td><td><Link to={onto(r.id)}>查看</Link></td></tr>)}</tbody></table>
     </details>
@@ -138,7 +138,7 @@ function Online({ m }: { m: Mechanisms }) {
           <td>{lim(i)} {i.unit}{i.limit_by_furnace && Object.entries(i.limit_by_furnace).map(([f, v]) => <span key={f} className="muted"> · {f} 为 {v}</span>)}{!!i.delay_s && <span className="muted"> · 持续 {i.delay_s} 秒</span>}</td>
           <td>{i.yellow ?? '—'}</td><td>{i.red ?? '—'}</td><td>{i.interlock ? i.action : '提示超出规程范围'}</td></tr>)}</tbody></table>
     </details>
-    <Tables m={m} module="online" open={['cases', 'quality', 'predictor', 'alternative']} />
+    <Tables m={m} module="online" />
   </>
 }
 
@@ -174,16 +174,20 @@ function Editable({ m }: { m: Mechanisms }) {
     <table className="grid mech-edit"><thead><tr><th>维护方式</th><th>内容</th><th>在哪里改</th><th>什么时候生效</th></tr></thead>
       <tbody>{EDIT.map((g) => g.rows.map((r, i) => <tr key={r[0]}>{!i && <th rowSpan={g.rows.length} className={g.cls}>{g.how}</th>}<td>{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td></tr>))}</tbody></table>
     <h4>上真实装置前要重新标定的数值</h4>
-    <p><Mark v="assumed" />{MARK.assumed[1]}，共 {n('assumed').length} 项；<Mark v="calibrate" />{MARK.calibrate[1]}，共 {n('calibrate').length} 项。演示用的历史批次由模拟器生成，由它们统计出的经验参数和动态界限也要用现场数据重新提取。</p>
-    {(['assumed', 'calibrate'] as const).map((k) => <details key={k} open={k === 'assumed'}><summary><b>{MARK[k][0]}</b> <span className="muted">{n(k).length} 项</span></summary>
+    <p>演示用的历史批次由模拟器生成，由它们统计出的经验参数和动态界限也要用现场数据重新提取。</p>
+    <details className="mech-assumed"><summary><b>共 {n('assumed').length} 项假设、{n('calibrate').length} 项待标定</b> <span className="muted">点开看明细</span></summary>
+      {(['assumed', 'calibrate'] as const).map((k) => <div key={k}><p><Mark v={k} /> {MARK[k][1]}</p>
       <table className="grid"><thead><tr><th>内容</th><th>当前值</th><th>所在文件</th></tr></thead>
-        <tbody>{n(k).map((a) => <tr key={a.file + a.what + a.text}><td>{a.what}</td><td>{a.text ?? '到本体浏览查看'}</td><td className="muted">{a.file}</td></tr>)}</tbody></table></details>)}
+        <tbody>{n(k).map((a) => <tr key={a.file + a.what + a.text}><td>{a.what}</td><td>{a.text ?? '到本体浏览查看'}</td><td className="muted">{a.file}</td></tr>)}</tbody></table></div>)}
+    </details>
   </>
 }
 
 export default function MechanismsPage() {
   const [m, setM] = useState<Mechanisms>()
   const [err, setErr] = useState('')
+  const [sp, setSp] = useSearchParams()                       // 标签记在地址里：从本体浏览返回时仍在原来那一页
+  const cur = SECTIONS.find((s) => s.id === sp.get('tab')) ?? SECTIONS[0]
   useEffect(() => { meta.mechanisms().then(setM).catch((e) => setErr(String(e))) }, [])
   if (!m) return <div className="page"><h2>策略与机制</h2>{err ? <p className="error">{err}</p> : <p className="muted">读取中…</p>}</div>
   const body: Record<string, ReactNode> = { segment: <Segment m={m} />, distill: <Distill m={m} />, online: <Online m={m} />, edit: <Editable m={m} /> }
@@ -191,8 +195,9 @@ export default function MechanismsPage() {
     <div className="page mech">
       <div className="toolbar"><h2>策略与机制</h2><span className="tag">本体 {m.version}</span>
         <span className="muted">只读。数值取自当前本体版本和正在生效的配置；选“快速”参数组演示时，时间类数值按比例缩短。</span></div>
-      <nav className="mech-nav" aria-label="本页内容">{SECTIONS.map((s, i) => <button key={s.id} className="chip" onClick={() => go(s.id)}>{i + 1} {s.t}</button>)}</nav>
-      {SECTIONS.map((s, i) => <section key={s.id} id={`mech-${s.id}`} className="panel mech-sec"><h3>{i + 1} {s.t}</h3>{body[s.id]}</section>)}
+      <div className="mech-nav" role="tablist" aria-label="本页内容">{SECTIONS.map((s, i) => (
+        <button key={s.id} role="tab" aria-selected={s === cur} className={`chip ${s === cur ? 'on' : ''}`} onClick={() => setSp({ tab: s.id }, { replace: true })}>{i + 1} {s.t}</button>))}</div>
+      <section key={cur.id} id={`mech-${cur.id}`} role="tabpanel" aria-label={cur.t} className="panel mech-sec">{body[cur.id]}</section>
     </div>
   )
 }

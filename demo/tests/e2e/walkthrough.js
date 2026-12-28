@@ -311,15 +311,29 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await go(page, '/')
   await page.locator('.tile', { hasText: '策略与机制' }).click()
   await page.waitForSelector('.mech-sec')
-  await page.locator('.mech details:not([open]) > summary').evaluateAll((xs) => xs.forEach((x) => x.click()))
-  const mt = await page.locator('.mech').innerText()
+  let mt = '', opened = 0
+  const tabs = page.locator('.mech-nav [role=tab]'), nTabs = await tabs.count()
+  for (let i = 0; i < nTabs; i++) {                                     // 逐个标签：门槛表默认全收起，点开后再核对数值
+    await tabs.nth(i).click()
+    await page.waitForSelector(`.mech-nav [role=tab]:nth-child(${i + 1})[aria-selected=true]`)
+    opened += await page.locator('.mech details[open]').count()
+    await page.locator('.mech details > summary').evaluateAll((xs) => xs.forEach((x) => x.click()))
+    mt += await page.locator('.mech').innerText()
+    await page.screenshot({ path: OUT + `off7_mechanisms_${i + 1}.png`, fullPage: true })
+  }
+  const nMark = (k) => mech.assumed.filter((a) => a.mark === k).length
+  const marked = mt.includes(`共 ${nMark('assumed')} 项假设、${nMark('calibrate')} 项待标定`)
   const lost = mech.tables.flatMap((t) => t.rows).filter((r) => !mt.includes(r.text)).map((r) => r.label)
   const codes = mt.match(/\b(FEED_UP|FUEL_UP|cot_avg|load_pct|min_batches|slope\(|hold\(|CRIT:|SFC:)/g) ?? []
-  await page.screenshot({ path: OUT + 'off7_mechanisms.png', fullPage: true })
+  await tabs.nth(1).click()
+  await tabs.nth(0).click()
   await page.locator('.mech-steps tbody a').nth(2).click()
   await page.waitForSelector('.detail .det-name')
-  check('离线7 策略与机制', mt.includes(`本体 ${mech.version}`) && !lost.length && !codes.length && page.url().includes('/ontology?obj=SFC'),
-    `本体 ${mech.version}，门槛 ${mech.tables.flatMap((t) => t.rows).length} 项全部显示；缺 ${lost.join('、') || '无'}；内部代码 ${codes.join('、') || '无'}`)
+  const ontoUrl = page.url()
+  await page.goBack()                                                   // 返回后回到原标签
+  await page.waitForSelector('.mech-steps')
+  check('离线7 策略与机制', nTabs === 4 && opened === 0 && marked && mt.includes(`本体 ${mech.version}`) && !lost.length && !codes.length && ontoUrl.includes('/ontology?obj=SFC'),
+    `本体 ${mech.version}，${nTabs} 个标签，默认展开 ${opened} 处，门槛 ${mech.tables.flatMap((t) => t.rows).length} 项全部显示；缺 ${lost.join('、') || '无'}；内部代码 ${codes.join('、') || '无'}`)
 
   // ================================================================ 在线（S2）
   // 1. 选 S2 启动（10×）→ 许可：DCS 面板切运行、开切断阀；导航页勾人工项

@@ -451,18 +451,19 @@ input.bound { width: 90px; }
 .related p { margin: 3px 0; font-size: 13px; }
 /* 策略与机制 */
 .mech { max-width: 1400px; margin: 0 auto; }
-.mech-nav { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; background: var(--bg); }
-.mech-sec { padding: 12px 16px; scroll-margin-top: 52px; font-size: 13px; line-height: 1.6; }
-.mech-sec h3 { margin: 0 0 6px; font-size: 16px; } .mech-sec h4 { margin: 12px 0 6px; font-size: 13px; }
+.mech-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 8px; }
+.mech-sec > :first-child { margin-top: 0; }
+.mech-sec { padding: 12px 16px; font-size: 13px; line-height: 1.6; }
+.mech-sec h4 { margin: 12px 0 6px; font-size: 13px; }
 .mech-sec p { margin: 4px 0; } .mech-sec ul, .mech-sec ol { margin: 4px 0; padding-left: 20px; }
 .mech-sec table.grid th, .mech-sec table.grid td { white-space: normal; vertical-align: top; position: static; }
 .mech-steps td:first-child, .mech-steps td:nth-child(2) { white-space: nowrap !important; } .mech-steps td:first-child { padding-left: 14px !important; }
-.mech-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; } .mech-cards.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mech-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; } .mech-cards.two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 .mech-cards .card { padding: 8px 12px; margin: 0; } .mech-cards h4 { margin-top: 0; }
-.mech-tables { columns: 2; column-gap: 10px; margin-top: 10px; } .mech-tables details { break-inside: avoid; margin-bottom: 10px; }
-.mech-sec .toolbar { align-items: baseline; } .mech-sec .tag { white-space: nowrap; }
-.mech-sec details { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-top: 10px; } .mech-tables details { margin-top: 0; }
-.mech-sec summary { cursor: pointer; } .mech-tables + details { margin-top: 0; }
+.mech-tables { columns: 2; column-gap: 10px; margin-top: 6px; } .mech-tables details { break-inside: avoid; margin-bottom: 6px; }
+.mech-sec .toolbar { align-items: baseline; margin: 0; } .mech-sec .tag { white-space: nowrap; }
+.mech-sec details { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; margin-top: 6px; } .mech-sec .mech-tables details { margin-top: 0; }
+.mech-sec summary { cursor: pointer; }
 .mech-tables td:last-child { width: 72px; text-align: right; } .mech-tables td:first-child { width: 46%; }
 .mech-flow { list-style: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px; padding: 0 !important; margin: 8px 0 12px !important; }
 .mech-flow li { position: relative; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: #fafbfc; } .mech-flow b { display: block; } .mech-flow span { font-size: 12px; color: var(--text-2); }
