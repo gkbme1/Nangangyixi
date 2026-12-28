@@ -355,14 +355,19 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const marked = mt.includes(`共 ${nMark('assumed')} 项假设、${nMark('calibrate')} 项待标定`)
   const lost = mech.tables.flatMap((t) => t.rows).filter((r) => !mt.includes(r.text)).map((r) => r.label)
   const codes = mt.match(/\b(FEED_UP|FUEL_UP|cot_avg|load_pct|min_batches|slope\(|hold\(|CRIT:|SFC:)/g) ?? []
-  await tabs.nth(1).click()
+  await tabs.nth(1).click()                                             // 第 2 页主干：三步依次排列，细节默认收起
+  await page.waitForSelector('.mech-step')
+  const steps3 = await page.locator('.mech-step h3').allInnerTexts(), kinds4 = await page.locator('.mech-kinds dt').allInnerTexts()
+  const folds = await page.locator('#mech-distill details').count(), trunk = steps3.length === 3 && ['事先有什么', '提炼的时候怎么做', '怎么出来结果'].every((x, k) => steps3[k].includes(x))
+    && kinds4.join() === '单轮做法,事件级操作,动态判断,风险经验' && folds === mech.tables.filter((t) => t.module === 'distill').length + 3 && !(await page.locator('#mech-distill details[open]').count())
+  await shot('off7_distill')
   await tabs.nth(0).click()
   await page.locator('.mech-steps tbody a').nth(2).click()
   await page.waitForSelector('.detail .det-name')
   const ontoUrl = page.url()
   await page.goBack()                                                   // 返回后回到原标签
   await page.waitForSelector('.mech-steps')
-  check('离线7 策略与机制', nTabs === 4 && opened === 0 && marked && facts && mt.includes(`本体 ${mech.version}`) && !lost.length && !codes.length && ontoUrl.includes('/ontology?obj=SFC'),
+  check('离线7 策略与机制', nTabs === 4 && opened === 0 && trunk && marked && facts && mt.includes(`本体 ${mech.version}`) && !lost.length && !codes.length && ontoUrl.includes('/ontology?obj=SFC'),
     `本体 ${mech.version}，${nTabs} 个标签，默认展开 ${opened} 处，门槛 ${mech.tables.flatMap((t) => t.rows).length} 项全部显示；缺 ${lost.join('、') || '无'}；内部代码 ${codes.join('、') || '无'}`)
 
   // ================================================================ 在线（S2）
