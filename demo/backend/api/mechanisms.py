@@ -55,6 +55,7 @@ def show(r: dict, v: Any) -> str:
         return r["text"].format(**{k: _g(x, pct) for k, x in v.items()})
     if isinstance(v, list):
         qs = D.offline_config()["situation"]["quantities"]
+        v = [r.get("say", {}).get(x, x) if isinstance(x, str) else x for x in v]
         s = "～".join(_g(x, pct) for x in v) if r.get("span") else "、".join(qs.get(x, {}).get("label", str(x)) if r.get("names") else _g(x, pct) for x in v)
     else:
         s = _g(v, pct)

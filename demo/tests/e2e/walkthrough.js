@@ -321,6 +321,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
     mt += await page.locator('.mech').innerText()
     await page.screenshot({ path: OUT + `off7_mechanisms_${i + 1}.png`, fullPage: true })
   }
+  const facts = ['不依赖大模型', '首次加燃料的时刻 − 首次提量的时刻', '超过同阶段全部正常参考轮的最大提量'].every((x) => mt.includes(x))
   const nMark = (k) => mech.assumed.filter((a) => a.mark === k).length
   const marked = mt.includes(`共 ${nMark('assumed')} 项假设、${nMark('calibrate')} 项待标定`)
   const lost = mech.tables.flatMap((t) => t.rows).filter((r) => !mt.includes(r.text)).map((r) => r.label)
@@ -332,7 +333,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const ontoUrl = page.url()
   await page.goBack()                                                   // 返回后回到原标签
   await page.waitForSelector('.mech-steps')
-  check('离线7 策略与机制', nTabs === 4 && opened === 0 && marked && mt.includes(`本体 ${mech.version}`) && !lost.length && !codes.length && ontoUrl.includes('/ontology?obj=SFC'),
+  check('离线7 策略与机制', nTabs === 4 && opened === 0 && marked && facts && mt.includes(`本体 ${mech.version}`) && !lost.length && !codes.length && ontoUrl.includes('/ontology?obj=SFC'),
     `本体 ${mech.version}，${nTabs} 个标签，默认展开 ${opened} 处，门槛 ${mech.tables.flatMap((t) => t.rows).length} 项全部显示；缺 ${lost.join('、') || '无'}；内部代码 ${codes.join('、') || '无'}`)
 
   // ================================================================ 在线（S2）

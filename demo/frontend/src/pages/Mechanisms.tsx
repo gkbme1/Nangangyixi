@@ -24,7 +24,7 @@ const Crit = ({ c }: { c: MechCrit }) => c.items.length
 const Flow = ({ steps }: { steps: [string, ReactNode][] }) => <ol className="mech-flow">{steps.map(([t, d]) => <li key={t}><b>{t}</b><span>{d}</span></li>)}</ol>
 
 /** 具体门槛一律默认收起，页面先露出主干逻辑。 */
-function Tables({ m, module }: { m: Mechanisms; module: string }) {
+function Tables({ m, module, children }: { m: Mechanisms; module: string; children?: ReactNode }) {
   return <div className="mech-tables">{m.tables.filter((t) => t.module === module).map((t) => (
     <details key={t.id}>
       <summary><b>{t.title}</b> <span className="muted">{t.rows.length} 项</span></summary>
@@ -32,7 +32,7 @@ function Tables({ m, module }: { m: Mechanisms; module: string }) {
       <table className="grid"><tbody>{t.rows.map((r) => (
         <tr key={r.path}><td>{r.label}</td><td><b>{r.text}</b></td>
           <td>{r.unused ? <span className="tag" title="配置里有这一项，但当前程序没有读取它，改了没有效果">未使用</span> : <Mark v={r.mark} />}</td></tr>))}</tbody></table>
-    </details>))}</div>
+    </details>))}{children}</div>
 }
 
 function Segment({ m }: { m: Mechanisms }) {
@@ -68,8 +68,20 @@ function Segment({ m }: { m: Mechanisms }) {
   </>
 }
 
+/** 单轮各数字的算法，与 backend/offline/data.py 的 round_features 一致；一键提取和单轮提炼都用它。 */
+const CALC: [string, ReactNode, string][] = [
+  ['每轮提量', <>每个炉膛把本轮进料设定值的变化相加（提量减去减量），<b>两炉膛取平均</b></>, '操作日志。只有一个炉膛动过时，就取那个炉膛的值'],
+  ['燃料跟进比例', <><b>燃料净增量 ÷ 每轮提量</b>。燃料净增量是燃料输出变化的相加，同样两炉膛取平均</>, '操作日志。升 COT 的轮没有提量，改为直接记燃料的净调整量'],
+  ['燃料跟进延时', <><b>首次加燃料的时刻 − 首次提量的时刻</b></>, '操作日志。负数表示先加燃料、后提量'],
+  ['轮后等待', <><b>下一轮开始 − 本轮结束</b>（本轮结束就是重新达到稳态的时刻）</>, '识别出的轮次边界。阶段内最后一轮没有下一轮，不算'],
+  ['回稳时间', <><b>本轮结束 − 本轮开始</b></>, '识别出的轮次边界'],
+  ['COT 最大跌幅', <><b>动作开始时的 COT − 本轮内最低 COT</b>，两炉膛取较大的</>, '曲线'],
+]
+
 function Distill({ m }: { m: Mechanisms }) {
+  const skip = m.tables.flatMap((t) => t.rows).find((r) => r.path === 'extract.exclude_log_labels')?.text.split('、').map((x) => `“${x}”`).join('')
   return <>
+    <p className="mech-key"><b>全程由程序统计提取，不依赖大模型。</b>一键提取、单轮提炼、证据评估、回放验证和在线推荐都是固定算法，同样的数据得到同样的结果。AI 只用在一处：单轮提炼时有人直接改了总结文字，由它把改动译成规则差异，交人确认；没接 AI 时改规则即可。</p>
     <Flow steps={[
       ['批次初筛，专家定性', '系统只提意见；专家定为参考、异常或排除'],
       ['划分作用范围', '单轮级、阶段级、事件级，初判后专家可改'],
@@ -81,23 +93,45 @@ function Distill({ m }: { m: Mechanisms }) {
       <tr><td><b>工况适用型</b></td><td>什么情况下，每轮怎么做、做多少</td><td>参考批次中做法相同的轮，幅度取中位数和常见范围（P25～P75）</td></tr>
       <tr><td><b>操作时机型</b></td><td>风门这类不是每轮都做的操作，什么时候做</td><td>比较“做了”和“没做”时的状态；找不到稳定条件的只记为历史操作事实</td></tr>
       <tr><td><b>动态判断型</b></td><td>过程变化到什么程度，应观察、等待或暂停</td><td>参考轮统计出的界限，不是工艺限值</td></tr>
-      <tr><td><b>风险经验</b></td><td>多大的幅度曾经出过问题</td><td>标为调整过量或不足的轮，以及专家核实过原因的异常批次</td></tr>
+      <tr><td><b>风险经验</b></td><td>多大的幅度曾经出过问题</td><td>出过问题的轮中，<b>单轮提量超过同阶段全部正常参考轮的最大提量</b>时才生成“提量过大”风险；没超过的，说明问题不是提量引起的，不生成</td></tr>
     </tbody></table>
     <h4>单轮提炼的流转</h4>
     <Flow steps={[
-      ['选中一轮', '系统按实测同时写出规则和总结文字'],
+      ['选中一轮', '程序按日志和曲线算出规则，再把数值填进固定句式，拼成总结文字'],
       ['修改', '规则是唯一来源：改规则，文字自动更新；改文字，由 AI 列出差异，人确认后才采用'],
       ['存为历史案例', '只是这一轮的事实，不参与在线建议'],
       ['归纳为草稿', '同样条件、同样做法的参考批次达到最少批次数才可以；参数用全部支持轮重新统计'],
       ['确认、回放、发布', '与其他经验走同一流程'],
     ]} />
-    <p className="muted">从异常批次或问题轮提炼的，直接成为风险经验草稿。没有接入 AI 时文字只读，其余功能不受影响。</p>
-    <div className="toolbar"><h4>当前生效的门槛</h4><Link to="/experiences">去经验库</Link></div>
-    <Tables m={m} module="distill" />
-    <details><summary><b>动态判断看哪些情况</b> <span className="muted">{m.judgements.length} 种</span></summary>
-      <table className="grid"><thead><tr><th>情况</th><th>提示</th><th>适用做法</th><th>界限取自</th></tr></thead>
-        <tbody>{m.judgements.map((j) => <tr key={j.name}><td>{j.name}</td><td><b>{j.advice}</b></td><td>{j.practices.join('、')}</td><td>{j.basis}</td></tr>)}</tbody></table>
+    <details className="mech-calc"><summary><b>单轮的核心数字怎么算出来</b> <span className="muted">动作顺序、提量、燃料跟进比例、跟进延时、轮后等待。一键提取用的是同一套算法</span></summary>
+      <p><b>先得到动作顺序：</b></p>
+      <ol>
+        <li>取本轮开始到结束之间的操作日志，去掉对应不上任何动作的记录（如报警确认、其他单元的操作）。</li>
+        <li>去掉人工标为{skip}的记录。没有标注的照常计入；系统建议的标注要确认后才起作用。</li>
+        <li>相邻的相同动作合并成一个。例如两个炉膛先后提量，只算一次“提量”。</li>
+        <li>风门微调这类不属于单轮级的操作移出去，单独分析什么时候做。</li>
+      </ol>
+      <p><b>再算各个数字：</b></p>
+      <table className="grid"><thead><tr><th>数字</th><th>算法</th><th>依据与说明</th></tr></thead>
+        <tbody>{CALC.map(([n, how, src]) => <tr key={n}><td>{n}</td><td>{how}</td><td className="muted">{src}</td></tr>)}</tbody></table>
+      <p><b>最后写总结：</b>规则在前，文字在后。总结由固定句式填入规则里的数值拼成，不是读文字猜出来的，所以两者始终一致。</p>
     </details>
+    <details className="mech-risk"><summary><b>风险经验在什么条件下生成</b> <span className="muted">一键提取和单轮提炼的条件略有不同</span></summary>
+      <ol>
+        <li><b>找出问题轮</b>：参考或异常批次中标为“调整过量”“调整不足”的轮。异常批次没有这样的标注、但专家已核实原因时，停车的取最后一轮，其余取 COT 最低的那一轮。</li>
+        <li><b>找出正常的上限</b>：同一阶段全部正常参考轮中，最大的单轮提量。</li>
+        <li><b>比较</b>：问题轮的提量超过这个上限，才生成风险经验，提示界限由这个上限取整得到；没超过，或该阶段没有正常参考轮，就不生成。</li>
+      </ol>
+      <p><b>单轮提炼的区别：</b>人工已标为“调整过量”的轮，可以直接提炼成风险草稿，不要求超过上限，界限由专家核对；异常批次里没有这样标注的轮，仍要超过上限。</p>
+      <p className="muted">风险经验同样是草稿，经专家确认、回放和发布后才在线提示，而且只提示，不改动建议。</p>
+    </details>
+    <div className="toolbar"><h4>当前生效的门槛</h4><Link to="/experiences">去经验库</Link></div>
+    <Tables m={m} module="distill">
+      <details><summary><b>动态判断看哪些情况</b> <span className="muted">{m.judgements.length} 种</span></summary>
+        <table className="grid"><thead><tr><th>情况</th><th>提示</th><th>适用做法</th><th>界限取自</th></tr></thead>
+          <tbody>{m.judgements.map((j) => <tr key={j.name}><td>{j.name}</td><td><b>{j.advice}</b></td><td>{j.practices.join('、')}</td><td>{j.basis}</td></tr>)}</tbody></table>
+      </details>
+    </Tables>
   </>
 }
 

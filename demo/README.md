@@ -106,7 +106,7 @@ npm --prefix desktop start
 顶栏“策略与机制”把内置规则摊开给工艺专家和评审人员看：阶段与轮次怎么切分、经验怎么提炼、在线怎么选和怎么兜底、哪些可以改。
 四部分各占一个标签页，默认只显示主干逻辑，具体门槛表和“假设 / 待标定”清单点开才看。
 数值由 `GET /api/meta/mechanisms` 从当前已发布的本体版本和正在生效的配置里读取，页面和说明文字里不写阈值。
-`config/mechanisms.yaml` 只有名称、单位和标记（假设 / 待标定）；新增阈值想显示出来，在这里加一行 `path` 即可。判据表达式由 `backend/ontology/explain.py` 译成中文，译不了的提示去本体浏览看原文。
+`config/mechanisms.yaml` 只有名称、单位和标记（假设 / 待标定）；新增阈值想显示出来，在这里加一行 `path` 即可。第 2 页还说明了哪里用 AI、单轮数字的算法和风险经验的生成条件，这几段是文字说明，改了 `round_features` 或 `extract` 的算法要同步改（有测试核对）。判据表达式由 `backend/ontology/explain.py` 译成中文，译不了的提示去本体浏览看原文。
 
 整理时发现的两处现状（未改动）：`sfc.yaml` 的 `merge_window_s` 没有代码读取，页面标为“未使用”；
 只改 `sfc.yaml` 的 `round` 或 `symbols` 时版本指纹不变，`publish` 不会生成新版本，要同时有其他改动才会带上。

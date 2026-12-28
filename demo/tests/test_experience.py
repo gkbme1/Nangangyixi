@@ -1,5 +1,6 @@
 """Step 6: experience extraction, confirmation, replay validation and publish (§8.5, §8.6, §6.7, §7.5)."""
 import json
+from datetime import datetime
 
 import pytest
 
@@ -75,6 +76,55 @@ def test_abnormal_rounds_excluded_and_turned_into_risks(lib):
     assert {e["batch"] for r in risks for e in r["attrs"]["evidence"]} == bad
     assert all("proposed.feed_step >" in r["attrs"]["trigger"] for r in risks)
     assert all("专家核实原因" in r["attrs"]["message"] for r in risks)
+
+
+def test_round_numbers_follow_the_published_formulas(lib):
+    """“策略与机制”页写的单轮算法：从原始日志独立重算，与提取用的数字一致。"""
+    _, con, _, _ = lib
+    onto = V.load_version(con)
+    rounds = X.all_rounds(con, onto)
+    T = lambda x: datetime.fromisoformat(str(x))
+    skip = {r[0] for r in con.execute("SELECT op_log_id FROM annotation WHERE label IN ('irrelevant', 'unsure')")}
+    n = 0
+    for b in sorted({r["batch"] for r in rounds})[:4]:
+        rs = [r for r in rounds if r["batch"] == b]
+        ops = [dict(o) for o in con.execute("SELECT * FROM op_log WHERE batch_id=? AND symbol IS NOT NULL ORDER BY ts, id", (b,)) if o["id"] not in skip]
+        for r, nxt in zip(rs, rs[1:] + [None]):
+            o = [x for x in ops if T(r["start_ts"]) <= T(x["ts"]) <= T(r["end_ts"])]
+            seq = [x["symbol"] for x in o]
+            assert r["skeleton"] == [s for i, s in enumerate(seq) if not i or seq[i - 1] != s]            # 相邻相同动作合并
+
+            def net(*sym):
+                by = {}
+                for x in o:
+                    if x["symbol"] in sym:
+                        by[x["loop_ref"]] = by.get(x["loop_ref"], 0) + x["new_value"] - x["old_value"]
+                return sum(by.values()) / len(by) if by else 0
+            feed, fuel = net("FEED_UP", "FEED_DOWN"), net("FUEL_UP", "FUEL_DOWN") + net("COT_UP")
+            assert r["feed_step"] == pytest.approx(feed, abs=0.006) and r["fuel_delta"] == pytest.approx(fuel, abs=0.006)
+            if feed > 0.1:
+                assert r["fuel_ratio"] == pytest.approx(fuel / feed, abs=0.006)
+            first = lambda *sym: next((T(x["ts"]) for x in o if x["symbol"] in sym), None)
+            f, q = first("FEED_UP"), first("FUEL_UP", "COT_UP")
+            assert r["fuel_delay_s"] == ((q - f).total_seconds() if f and q else None)
+            same = nxt and nxt["block"] == r["block"]
+            assert r["wait_min"] == (pytest.approx((T(nxt["start_ts"]) - T(r["end_ts"])).total_seconds() / 60, abs=0.006) if same else None)
+            n += 1
+    assert n > 20
+
+
+def test_risk_only_when_step_exceeds_every_normal_round(lib):
+    """一键提取：问题轮的提量超过同阶段全部正常参考轮的最大提量，才生成风险。"""
+    _, con, _, items = lib
+    rounds = X.all_rounds(con, V.load_version(con))
+    top = {}
+    for r in rounds:
+        if r["usage"] == "reference" and r["label"] not in ("over", "under") and r["core"]:
+            top[r["block"]] = max(top.get(r["block"], 0), r["feed_up"])
+    risks = [i["attrs"] for i in items.values() if i["type"] == "RiskPattern"]
+    assert risks and all(a["observed"]["feed_step"] > top[a["bind_to"]] for a in risks)
+    bad = X._bad_rounds(con, rounds, {"over", "under"})
+    assert len(risks) == sum(1 for r, _ in bad if r["feed_up"] > top.get(r["block"], 1e9))
 
 
 def test_status_rules(lib):

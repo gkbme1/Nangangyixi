@@ -450,6 +450,7 @@ input.bound { width: 90px; }
 .trace-pick { color: var(--text-2); }
 .related p { margin: 3px 0; font-size: 13px; }
 /* 策略与机制 */
+.mech-sec .mech-key { margin: 0 0 8px; padding: 6px 12px; border-left: 4px solid var(--accent); background: var(--accent-soft); border-radius: 4px; }
 .mech { max-width: 1400px; margin: 0 auto; }
 .mech-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 8px; }
 .mech-sec > :first-child { margin-top: 0; }

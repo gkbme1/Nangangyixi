@@ -1,7 +1,7 @@
 # “策略与机制”页面的说明文字（只用于显示）。这里只写名称、单位和标记，不写阈值数值：
 # 数值由 backend/api/mechanisms.py 按 path 从正在生效的配置和本体里读取。随程序走，改这里不影响任何计算。
 #   file  offline / online / variables（业务配置）或 round（本体的轮次口径）
-#   text  数值的写法，{v} 是读到的值；字典用 {键}。pct: true 先乘 100；names: true 把判定量换成中文名；span: true 列表写成“a～b”
+#   text  数值的写法，{v} 是读到的值；字典用 {键}。pct: true 先乘 100；names: true 把判定量换成中文名；say 按表把代码换成中文；span: true 列表写成“a～b”
 #   mark  assumed  配置里已注明【假设】的演示值；calibrate  按演示数据设定的统计门槛，配置里没有现场依据，上真实装置要重新标定
 #   unused: true   已登记，但当前程序没有读取它
 tables:
@@ -36,6 +36,8 @@ tables:
       - {path: extract.min_rounds, label: 一类做法最少几轮, text: "{v} 轮", mark: calibrate}
       - {path: extract.layer_by, label: 参数按哪些工况分层统计, names: true}
       - {path: extract.layer_min_batches, label: 热值以外的工况，每个取值至少几批才单独分层, text: "{v} 批", mark: calibrate}
+      - {path: extract.exclude_log_labels, label: 日志标成哪些就不参与提取, say: {irrelevant: 不相关, unsure: 不确定, direct: 直接影响, response: 响应操作}}
+      - {path: extract.exclude_round_labels, label: 效果标成哪些的轮不作为经验依据, say: {over: 调整过量, under: 调整不足, normal: 正常}}
       - {path: extract.params_skip_last_round, label: 阶段内最后一轮（补齐零头）不计入参数统计}
       - {path: extract.range_margin.hv_value, label: 经验的热值适用范围, text: "证据批次的热值范围两端各放宽 {v}", mark: calibrate}
       - {path: distill.level, label: 由案例归纳的经验，推荐级别初值, text: "{v}（专家确认时可改）"}
