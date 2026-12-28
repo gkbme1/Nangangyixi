@@ -1,0 +1,47 @@
+# 本体浏览的中文名称（只用于显示）。随程序走，不影响任何计算；阈值仍以本体为准，这里不写。
+param_names:        # 参数名 → [名称, 单位]；经验参数自带单位时用自带的
+  feed_step: [每轮提量, t/h]
+  fuel_ratio: [燃料比例, "%/(t/h)"]
+  fuel_delay_s: [跟进延时, s]
+  fuel_delta: [燃料净调整量, "%"]
+  wait_min: [轮后等待, min]
+  cot_step: [每轮升 COT, ℃]
+  ds_step: [每轮降 DS（各组）, kg/h]
+  ds_ratio_target: [目标稀释比, ""]
+effect_names:
+  cot_drop_max: [COT 最大跌幅, ℃]
+  settle_min: [回稳时间, min]
+  fg_margin_min: [燃料气压力最小余量, kPa]
+  feed_step: [当时提量, t/h]
+purposes:
+  steady: 稳态判据
+  abort: 中止判据
+  exit: 退出判据
+  done: 完成判据
+  done_manual: 完成判据（人工确认）
+  done_inferred: 推断判据（没有人工确认时）
+  gate: 前提条件（已登记，当前不参与推进）
+role_names: {trip_first: 联锁首出编号, nh3: 氨水流量}      # ui.yaml 里没有的信号角色
+derived:            # how 只在表达式与 expr 一致时显示，本体改了就只显示原文
+  load_pct: {label: 负荷, how: 两炉膛进料量之和 ÷ 设计进料量, expr: "sum(furnace.hearths.feed_pv) / furnace.design_feed * 100"}
+  fg_p_vote: {label: 底部燃料气压力（三取二）, how: 同一炉膛的几块表取中间值，一块表偏离不影响结果, expr: "vote(h.fg_p, 'low')"}
+  feed_p_vote: {label: 原料压力（三取二）, how: 同一炉膛的几块表取中间值，一块表偏离不影响结果, expr: "vote(h.feed_p, 'low')"}
+  ds_ratio: {label: 稀释比, how: 各炉管组稀释蒸汽之和 ÷ 该炉膛进料量, expr: "sum(h.coils.coil_ds) / (v(h.feed_pv) * 1000)"}
+  hv_value: {label: 燃料气热值, how: 取燃料气系统的热值测点, expr: "v(FuelGas.hv)"}
+  hv_level: {label: 热值等级, how: 按燃料气热值分为低、正常、高三档}
+params: {cot_design: COT 设计值}
+relations:          # 关系 → [从本对象看出去, 从对方看过来]
+  contains: [包含, 属于]
+  measures: [测量对象, 测点]
+  has_signal: [回路信号, 所属回路]
+  controls: [作用于, 控制它的回路与阀门]
+  supplies: [供给, 由它供给]
+  next: [下一步, 上一步]
+  has_criterion: [判据, 所属步序]
+  uses: [用到, 被用于]
+  acts_on: [作用回路, 作用于它的规则与经验]
+  bound_to: [适用步序, 挂载的知识]
+  protects: [保护, 保护它的联锁]
+  input: [监视的测点, 监视它的约束]
+  derived_from: [依据, 引用它的对象]
+  implements: [对应联锁, 对应约束]

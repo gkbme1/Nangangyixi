@@ -14,7 +14,7 @@ from fastapi import APIRouter
 from .. import paths
 from ..offline import data as D
 from ..offline import scope as OS
-from ..online.monitor import Monitor
+from ..ontology.describe import constraint_row
 from ..ontology.explain import Explainer
 from ..ontology.model import Ontology
 from ..predictor.fopdt import online_config
@@ -102,16 +102,7 @@ def _rules(onto: Ontology) -> list[dict]:
 
 
 def _constraints(onto: Ontology) -> dict:
-    items = []
-    for c in onto.by_type("Constraint"):
-        a = c.attrs
-        role = a["input"].split(".")[-1]
-        yellow, red = (None if x is None else round(x, 4) for x in Monitor.thresholds(a))
-        items.append({"id": c.id, "name": c.name, "interlock": bool(a.get("interlock")), "cross": bool(a.get("for_each")), "op": a["op"], "limit": a["limit"],
-                      "limit_by_furnace": a.get("limit_by_furnace"), "yellow": yellow, "red": red, "delay_s": a.get("delay_s"),
-                      "unit": next((s.attrs.get("unit") for s in onto.by_type("Signal") if s.attrs.get("role") == role), "") or "",
-                      "action": "；".join(onto[i].attrs.get("action", "") for i in onto.out(c.id, "implements")),
-                      "codes": [onto[s].attrs["code"] for s in onto.out(c.id, "bound_to")]})
+    items = [constraint_row(onto, c.id) for c in onto.by_type("Constraint")]
     n = lambda f: sum(1 for i in items if f(i))
     return {"total": len(items), "interlock": n(lambda i: i["interlock"] and not i["cross"]), "cross": n(lambda i: i["cross"]),
             "procedure": n(lambda i: not i["interlock"]), "items": items}

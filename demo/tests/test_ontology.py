@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend.api import main as api_main
 from backend.ontology.loader import load_definitions
+from backend.ontology.describe import Describer
 from backend.ontology import versions as V
 from backend.sim.config import build_tagmap, load_sim_config
 from backend.store import db as store
@@ -132,3 +133,71 @@ def test_api(tmp_path, monkeypatch):
     assert cl.get("/api/ontology/object/PIC00010.PV").json()["used_by"][0]["id"] == "CRIT:17:done"
     assert cl.get("/api/ontology/object/NOPE").status_code == 404
     api_main._onto.cache_clear()
+
+
+# ------------------------------------------------------------------ 本体浏览页用的中文说明
+@pytest.fixture
+def web(tmp_path, monkeypatch):
+    dbp = tmp_path / "view.db"
+    c = store.connect(dbp)
+    V.publish(c, note="init")
+    c.close()
+    monkeypatch.setattr(api_main, "DB_PATH", dbp)
+    api_main._onto.cache_clear()
+    yield TestClient(api_main.app)
+    api_main._onto.cache_clear()
+
+
+def test_view_is_chinese(web):
+    """每个对象都有中文说明：没有漏登记的属性，说明里没有 JSON 或表达式；原文另放。"""
+    o = api_main.onto(None)
+    code = re.compile(r"[{}\[\]]|\w\.\w+_|_\w+\(|\bNone\b|\bTrue\b")
+    for x in o.objects.values():
+        d = web.get(f"/api/ontology/object/{x.id}").json()
+        v = d["view"]
+        assert not v["other"], (x.id, v["other"])
+        said = [v["label"], v["summary"] or "", *(f["label"] for f in v["facts"]), *(p["label"] + p["value"] for p in v["params"]), *(r["label"] for r in v["roles"])]
+        said += [] if x.type in ("Signal", "ControlLoop", "Valve") else [f["value"] for f in v["facts"]]       # 这几类的值就是位号
+        assert not [t for t in said if code.search(t)], (x.id, said)
+        assert all(e["phrase"] and e["label"] for e in d["out"] + d["in"])
+        if x.type == "Criterion":
+            assert v["criterion"]["items"] and v["raw"][0]["text"] == x.attrs["expr"]
+
+
+def test_view_values_follow_ontology(web):
+    o = api_main.onto(None)
+    d = web.get("/api/ontology/object/SFC:A").json()["sfc"]
+    p = {x["key"]: x["value"] for x in d["rules"][0]["view"]["params"]}
+    r = o["RULE-A"].attrs["params"]
+    assert p == {"feed_step": f"{r['feed_step']:g} t/h", "fuel_delay_s": f"{r['fuel_delay_s']:g} s", "fuel_ratio": f"{r['fuel_ratio']:g} %/(t/h)", "wait_min": f"{r['wait_min']:g} min"}
+    assert d["criteria"][0]["expr"] == o["CRIT:A:exit"].attrs["expr"] and "69.5%" in d["criteria"][0]["zh"]["text"]
+    assert {c["id"] for c in d["always"]} | {c["id"] for c in d["constraints"]} == {c.id for c in o.by_type("Constraint")}
+    rel = o.related("SFC:A")
+    ch = d["chain"]
+    assert (ch["n_loops"], ch["n_signals"]) == (len(rel["loops"]), len(rel["signals"]))
+    assert {l["id"] for g in ch["loops"] for l in g["items"]} == set(rel["loops"]) and {s for g in ch["signals"] for s in g["items"]} == set(rel["signals"])
+    c = next(x for x in d["always"] if x["id"] == "LIMIT-02")
+    assert c["limit_text"] == f"≤ {o['LIMIT-02'].attrs['limit']} MPa" and c["action"] and c["sources"]
+    cons = lambda i: {x["id"] for x in web.get(f"/api/ontology/object/{i}").json()["constraints"]}
+    assert "LIMIT-02" in cons("F-001/A") and "LIMIT-02" in cons("F-001") and cons("FeedHeader") == {"CROSS-01"}
+    # 算法说明与表达式对不上时只给原文
+    x = o["DER:load_pct"]
+    how = lambda: [f for f in Describer(o).view(x.id)["facts"] if f["label"] == "怎么算"]
+    assert how()
+    keep, x.attrs = x.attrs, {**x.attrs, "expr": "1 + 1"}
+    try:
+        assert not how()
+    finally:
+        x.attrs = keep
+
+
+def test_topology(web):
+    o = api_main.onto(None)
+    t = web.get("/api/ontology/topology").json()
+    assert {s["id"]: s["supplies"] for s in t["systems"]}["FeedHeader"] == ["F-001", "F-002"]
+    assert [f["id"] for f in t["furnaces"] if f["main"]] == [o.meta["main_furnace"]]
+    hs = [h for f in t["furnaces"] for h in f["hearths"]]
+    n = lambda k: sum(len(h[k]) for h in hs)
+    assert (len(t["furnaces"]), len(hs), n("coils"), n("burners"), n("valves")) == tuple(len(o.by_type(x)) for x in ("Furnace", "Hearth", "Coil", "Burner", "Valve"))
+    loops = [i for x in [*t["furnaces"], *hs] for g in x["loops"] for i in g["items"]]
+    assert sorted(loops) == sorted(l.id for l in o.by_type("ControlLoop"))

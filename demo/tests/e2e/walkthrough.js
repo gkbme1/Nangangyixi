@@ -286,25 +286,54 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('off5_pick_rule')
   check('离线5f 择优规则说明', shut && ['做法一致', '推荐级别', '条件更具体', '匹配程度', '样本批次数'].every((x, k, a) => prT.indexOf(x) > (k ? prT.indexOf(a[k - 1]) : -1)), prT.replace(/\s+/g, ' ').slice(0, 80))
 
-  // 6. 本体浏览：循环块 A；原料总管供给 F-001、F-002
+  // 6. 本体浏览：三个视图共用步序条与详情；页面上没有 JSON 和表达式；?obj= 定位
   await go(page, '/ontology')
-  await page.waitForSelector('.sfc-strip .chip')
   await page.locator('.sfc-strip .chip[data-code="A"]').click()
+  await page.waitForSelector('.onto-know [data-obj="RULE-A"]')
   await page.waitForSelector('.detail .rel-row')
   await sleep(500)
-  const dA = await page.locator('.detail').innerText()
+  const know = page.locator('.onto-know'), kT = await know.innerText(), dA = await page.locator('.detail').innerText()
   await shot('off6_onto_A')
-  const okA = dA.includes(rec.id) && dA.includes('RULE-A') && /CRIT|判据/.test(dA)
-  const hdr = await api(`/api/ontology/object/FeedHeader?version=${v1}`).catch(() => null)
-  const sup = hdr ? (hdr.out || []).filter((r) => r.rel === 'supplies').map((r) => r.id) : []
-  // 点“原料总管”（本体浏览支持 ?obj= 直接定位）
+  const codey = (t) => /[{}]|null|undefined|\w\.\w+_\w|\bhold\(|\babs\(/.test(t)
+  const sA = (await api('/api/ontology/object/SFC:A')).sfc
+  check('离线6 本体浏览·工艺与经验', (await know.locator(`[data-obj="${rec.id}"]`).count()) === 1 && (await page.locator('.detail [data-obj="RULE-A"]').count()) === 1
+    && ['退出判据', '负荷不低于 69.5%', '每轮提量\n2 t/h', '跟进延时\n30 s', '780～800 ℃', '自动推理链'].every((x) => kT.includes(x))
+    && kT.includes(`作用回路 ${sA.related_loops.length}`) && kT.includes(`关联信号 ${sA.related_signals.length}`) && !codey(kT) && !codey(dA),
+    `${sA.criteria.length} 条判据、${sA.experiences.length} 条经验 → ${sA.related_loops.length} 个回路 → ${sA.related_signals.length} 个信号`)
+  // 自动推理明细里点回路，右侧换成回路详情，中间仍是这一步
+  await know.locator('.onto-loops summary').click()
+  await know.locator('.onto-loops [data-obj="FIC01000A"]').click()
+  await page.locator('.detail .det-name', { hasText: 'FIC01000A' }).waitFor()
+  const keep = (await page.locator('.onto-head h3').innerText()).includes('0–70%')
+  await page.locator('[data-view="plant"]').click()
+  const plantOn = await page.locator('.topo [data-obj="FIC01000A"].on').waitFor({ timeout: 5000 }).then(() => true, () => false)
   await go(page, '/ontology?obj=FeedHeader')
-  await page.waitForSelector('.detail .rel-row')
-  await sleep(500)
+  await page.locator('.detail .det-name', { hasText: '原料总管' }).waitFor()
+  await page.waitForSelector('.topo')
   hdrText = await page.locator('.detail').innerText()
+  const topoT = await page.locator('.topo').innerText()
   await shot('off6_onto_header')
-  check('离线6 本体浏览', okA && /F-001/.test(hdrText) && /F-002/.test(hdrText) && /供给|supplies/.test(hdrText),
-    `A 详情含 RULE-A、${rec.id}、判据；原料总管详情：${hdrText.split('\n').slice(0, 2).join(' ')}；supplies ${sup.join(',')}`)
+  check('离线6b 装置拓扑', keep && plantOn && /F-001/.test(hdrText) && /F-002/.test(hdrText) && /供给/.test(hdrText)
+    && ['原料总管', '燃料气系统', '裂解炉 F-001', '裂解炉 F-002', '炉膛 A', '炉膛 B', '炉管组', '二级喷枪 24 支', '稀释蒸汽'].every((x) => topoT.includes(x)), '公用系统 → 2 台炉 → 4 个炉膛 → 回路；?obj= 直接定位')
+  // 关系图谱：默认局部，节点数有限；可切到全局
+  const counts = []
+  for (const id of ['SFC:A', 'F-001', 'FeedHeader', 'RULE-A', 'LIMIT-02']) {
+    await go(page, `/ontology?obj=${encodeURIComponent(id)}&view=graph`)
+    counts.push(+(await page.locator('[data-nodes]').getAttribute('data-nodes')))
+  }
+  await shot('off6_onto_graph')
+  await go(page, '/ontology?obj=PIC00010.PV&view=graph')          // 点右侧“原料总管”节点，图和详情都换成它
+  await page.locator('.detail .det-name', { hasText: 'PIC00010.PV' }).waitFor()
+  await sleep(500)
+  const cv = await page.locator('.onto-local canvas').boundingBox()
+  await page.mouse.click(cv.x + cv.width * 0.71, cv.y + cv.height * 0.5)      // 该列只有它一个，居中
+  const moved = await page.locator('.detail .det-name', { hasText: '原料总管' }).filter({ hasNotText: 'PIC' }).waitFor({ timeout: 5000 }).then(() => page.url().includes('obj=FeedHeader'), () => false)
+  await page.getByText('查看全局图谱').click()
+  await page.waitForSelector('.onto-whole .filters')
+  const whole = +(await page.locator('.graph-note').innerText()).split(' ')[0]
+  await page.locator('.onto-whole .type-row', { hasText: '联锁' }).locator('input').uncheck()
+  const less = +(await page.locator('.graph-note').innerText()).split(' ')[0]
+  check('离线6c 关系图谱', moved && counts.every((n) => n >= 3 && n <= 20) && whole > 100 && less === whole - 10, `局部 ${counts.join('/')} 个节点；全局 ${whole} 个，去掉联锁 ${less} 个`)
 
   // 7. 策略与机制：四个模块、数值取自接口、不出现内部代码，链接能到本体浏览
   const mech = await api('/api/meta/mechanisms')

@@ -1,8 +1,23 @@
 import { api as request } from './lib/backend'
 
-export type Brief = { id: string; name: string; type: string; category: string; status?: string | null }
-export type Edge = { rel: string; rel_label: string } & Brief
-export type Obj = { id: string; type: string; name: string; attrs: Record<string, any>; status?: string }
+export type Brief = { id: string; name: string; type: string; category: string; status?: string | null; label?: string }
+export type Edge = { rel: string; rel_label: string; phrase: string } & Brief
+/** 后端给出的中文说明；原始表达式只在 raw 里 */
+export type Crit = { head: string; items: string[]; text: string }
+export type OntoView = {
+  id: string; label: string; type: string; summary: string | null; criterion: Crit | null
+  params: { key: string; label: string; value: string; range: string | null; note: string | null }[]
+  facts: { label: string; value: string }[]; roles: { label: string; signals: string[] }[]
+  raw: { label: string; text: string }[]; other: { label: string; value: string }[]; steps: string[]
+}
+export type Obj = { id: string; type: string; name: string; attrs: Record<string, any>; status?: string; view: OntoView }
+export type LimitRow = { id: string; name: string; interlock: boolean; limit_text: string; limit_by_furnace: Record<string, number> | null; unit: string
+  delay_s: number | null; yellow: number | null; red: number | null; action: string; input: string; sources: { id: string; label: string; quote: string | null }[] }
+export type Chain = {
+  knowledge: { id: string; label: string; type: string }[]; n_loops: number; n_signals: number
+  loops: { kind: string; name: string; items: { id: string; furnace: string | null; read: boolean }[]; via: string[] }[]
+  signals: { role: string; name: string; unit: string; items: string[] }[]
+}
 
 export type VersionInfo = {
   version: string
@@ -13,26 +28,37 @@ export type VersionInfo = {
 }
 
 export type ObjectDetail = {
-  object: Obj
+  object: Omit<Obj, 'view'>
   category: string
   type_label: string
   version: string
+  view: OntoView
   out: Edge[]
   in: Edge[]
   sfc?: {
-    criteria: ({ id: string; expr: string; purpose: string } & Record<string, any>)[]
-    rules: Obj[]
-    experiences: Obj[]
-    risks: Obj[]
-    judgements?: Obj[]; ops?: Obj[]
-    constraints: Obj[]
-    related_loops: ({ id: string; kind: string } & Record<string, any>)[]
-    related_signals: ({ id: string; role: string; unit: string } & Record<string, any>)[]
+    criteria: { id: string; expr: string; purpose: string; label: string; zh: Crit | null }[]
+    rules: Obj[]; experiences: Obj[]; risks: Obj[]; judgements: Obj[]; ops: Obj[]
+    constraints: (Omit<Obj, 'view'> & { row: LimitRow })[]
+    always: LimitRow[]
+    chain: Chain
+    related_loops: { id: string; kind: string }[]
+    related_signals: { id: string; role: string; unit: string }[]
   }
   used_by?: Brief[]
   loops?: Brief[]
   signals?: string[]
+  constraints?: LimitRow[]
 }
+
+type LoopGroup = { kind: string; name: string; items: string[] }
+export type Topology = {
+  version: string
+  systems: { id: string; label: string; supplies: string[]; signals: { id: string; label: string }[] }[]
+  furnaces: { id: string; label: string; main: boolean; design_feed: number | null; loops: LoopGroup[]; n_signals: number; own_signals: number; interlocks: string[]
+    hearths: { id: string; short: string; downstream: string | null; coils: { id: string; label: string }[]; burners: string[]
+      valves: { id: string; label: string }[]; loops: LoopGroup[]; n_signals: number }[] }[]
+}
+export type Graph = { nodes: Brief[]; edges: { source: string; target: string; rel: string }[] }
 
 export type TypeInfo = { category: string; label: string; attrs: string[]; count: number }
 
@@ -44,10 +70,8 @@ export const api = {
   versions: () => get<{ current: string | null; versions: VersionInfo[] }>('/api/ontology/versions'),
   types: (v?: string) =>
     get<{ types: Record<string, TypeInfo>; relations: Record<string, { label: string }> }>(`/api/ontology/types?${q(v)}`),
-  graph: (types: string[], v?: string) =>
-    get<{ version: string; nodes: Brief[]; edges: { source: string; target: string; rel: string }[] }>(
-      `/api/ontology/graph?types=${encodeURIComponent(types.join(','))}&${q(v)}`,
-    ),
+  graph: (v?: string) => get<{ version: string } & Graph>(`/api/ontology/graph?${q(v)}`),
+  topology: (v?: string) => get<Topology>(`/api/ontology/topology?${q(v)}`),
   sfc: (v?: string) => get<{ version: string; sequence: (Brief & { attrs: any })[] }>(`/api/ontology/sfc?${q(v)}`),
   object: (id: string, v?: string) => get<ObjectDetail>(`/api/ontology/object/${encodeURIComponent(id)}?${q(v)}`),
 }

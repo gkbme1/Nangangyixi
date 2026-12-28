@@ -34,7 +34,7 @@ main { padding: 16px 20px; }
 .chip.loop { border-style: dashed; }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
 .chip.small { padding: 1px 6px; margin: 2px 4px 2px 0; font-size: 12px; }
-.onto-main { display: grid; grid-template-columns: 180px 1fr 400px; gap: 12px; height: calc(100vh - 210px); min-height: 520px; }
+.onto-main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 12px; height: calc(100vh - 235px); min-height: 520px; }
 .filters, .detail, .graph-box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .filters { padding: 10px 12px; overflow: auto; }
 .cat-head { display: flex; align-items: center; gap: 6px; font-weight: 600; margin: 8px 0 4px; }
@@ -472,3 +472,29 @@ input.bound { width: 90px; }
 .tag.mark-assumed { background: #fdecd9; color: #8a4b00; } .tag.mark-calibrate { background: #e8f1fc; color: #1d5fae; }
 .mech-edit tbody th { color: var(--text); border-left: 4px solid var(--line); white-space: nowrap !important; } .mech-edit .e1 { border-left-color: #00b894; } .mech-edit .e2 { border-left-color: #257de0; } .mech-edit .e3 { border-left-color: #f47230; } .mech-edit .e4 { border-left-color: #8a93a1; }
 @media (max-width: 1000px) { .mech-cards, .mech-cards.two, .mech-flow { grid-template-columns: minmax(0, 1fr); } .mech-tables { columns: 1; } .mech-flow li + li::before { left: 50%; top: -20px; transform: rotate(90deg); } }
+/* 本体浏览：三个视图与详情 */
+.onto-tabs { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; } .onto-tabs .muted { margin-left: 6px; }
+.onto-body { min-width: 0; overflow: auto; font-size: 13px; line-height: 1.6; }
+.onto-body h4 { margin: 0 0 6px; font-size: 13px; } .onto-body h5 { margin: 8px 0 4px; font-size: 12px; color: var(--text-2); font-weight: 600; } .onto-body p { margin: 4px 0; } .onto-body ul { margin: 2px 0; padding-left: 20px; }
+.onto-body .card { background: var(--surface); padding: 10px 12px; margin-bottom: 10px; } .onto-body summary, .onto .detail summary, .versions summary { cursor: pointer; }
+.onto-body table.grid th, .onto-body table.grid td, .onto .detail table.grid th, .onto .detail table.grid td { white-space: normal; vertical-align: top; position: static; }
+.onto-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; } .onto-head h3 { margin: 0; font-size: 16px; }
+.onto-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.onto-item { padding: 6px 8px; margin: 0 -8px; border-radius: 6px; } .onto-item + .onto-item { border-top: 1px solid var(--line); } .onto-item.on, .onto-limits tr.on { background: var(--accent-soft); }
+.onto .chip.small { text-align: left; } .onto .chip.near { border-color: var(--accent); background: #f1f6fc; }
+.onto-params { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; } .onto-params > div { padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fafbfc; } .onto-params dt { font-size: 12px; color: var(--text-2); } .onto-params dd { margin: 0; }
+.onto-raw { font-size: 12px; color: var(--text-2); } .onto-raw code { display: block; margin: 3px 0; padding: 4px 8px; background: #f6f8fa; border-radius: 4px; white-space: pre-wrap; word-break: break-all; } .onto-raw p code { display: inline; padding: 1px 4px; }
+.onto-kind { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; align-items: start; padding: 6px 0; } .onto-kind + .onto-kind { border-top: 1px solid var(--line); } .onto-kind .tag { justify-self: start; }
+.onto-exp { display: block; width: 100%; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; } .onto-exp:hover { border-color: var(--accent); } .onto-exp.on { background: var(--accent-soft); border-color: var(--accent); }
+.onto-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin-bottom: 8px; } .onto-flow > div { position: relative; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fafbfc; } .onto-flow h5 { margin: 0 0 2px; } .onto-flow h5 b { font-size: 15px; color: var(--accent); }
+.onto-flow > div + div::before { content: '→'; position: absolute; left: -19px; top: 50%; transform: translateY(-50%); color: #a0a7b3; }
+.topo-sys, .topo-fur, .topo-hearths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .topo-sys { margin-bottom: 10px; } .topo-hearths { margin-top: 8px; gap: 8px; }
+.topo-box { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); } .topo-hearths .topo-box { background: #fafbfc; } .topo-box.near { border-color: var(--accent); } .topo-box.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.topo-name { padding: 0; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--accent); cursor: pointer; } .topo-name:hover { text-decoration: underline; } .topo-sup { margin-right: 14px; }
+.topo-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 6px; align-items: baseline; } .topo-row > span { font-size: 12px; color: var(--text-2); }
+.onto-graph { display: flex; flex-direction: column; height: 100%; } .onto-graph .toolbar { gap: 6px; margin-bottom: 6px; } .onto-local { flex: 1; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 0; }
+.onto-whole { flex: 1; min-height: 0; display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 10px; }
+.onto .detail p { margin: 4px 0; } .onto .detail { font-size: 13px; line-height: 1.6; } .onto .detail ul { margin: 2px 0; padding-left: 20px; }
+@media (max-width: 1150px) { .onto-main { grid-template-columns: minmax(0, 1fr); height: auto; } .onto-two, .topo-fur { grid-template-columns: minmax(0, 1fr); } .onto-graph { height: 560px; } }
+.linklike { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); cursor: pointer; text-align: left; } .linklike:hover { text-decoration: underline; }
+.onto-hop { margin-left: 14px; } .onto-exp .badge { margin-left: 0; } .onto .sfc-strip .chip { padding: 3px 7px; font-size: 13px; } .onto .sfc-strip { gap: 2px; } .topo-box .tag { margin-left: 6px; }

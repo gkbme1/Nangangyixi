@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 
 from ..ontology import versions as V
+from ..ontology.describe import EQUIPMENT, KNOWLEDGE, Describer
 from ..ontology.model import Ontology
 from ..store import db as store
 
@@ -44,9 +45,9 @@ def onto(version: str | None) -> Ontology:
         raise HTTPException(404, str(e))
 
 
-def brief(o: Ontology, oid: str) -> dict:
+def brief(o: Ontology, oid: str, de: Describer | None = None) -> dict:
     x = o[oid]
-    return {"id": oid, "name": x.name, "type": x.type, "category": o.category(oid), "status": x.status}
+    return {"id": oid, "name": x.name, "type": x.type, "category": o.category(oid), "status": x.status, **({"label": de.label(oid)} if de else {})}
 
 
 # --------------------------------------------------------------------- routes
@@ -73,10 +74,18 @@ def types(version: str | None = None):
 def graph(version: str | None = None, types: str | None = Query(None, description="逗号分隔的类型")):
     o = onto(version)
     keep = set(types.split(",")) if types else None
-    nodes = [brief(o, oid) for oid in o.objects if keep is None or o[oid].type in keep]
+    de = Describer(o)
+    nodes = [brief(o, oid, de) for oid in o.objects if keep is None or o[oid].type in keep]
     ids = {n["id"] for n in nodes}
     edges = [{"source": s, "target": d, "rel": r} for s, r, d in o.relations() if s in ids and d in ids]
     return {"version": o.version, "nodes": nodes, "edges": edges}
+
+
+@router.get("/api/ontology/topology")
+def topology(version: str | None = None):
+    """装置拓扑：公用系统 → 裂解炉 → 炉膛 → 炉管组 / 阀门 / 回路。"""
+    o = onto(version)
+    return {"version": o.version, **Describer(o).topology()}
 
 
 @router.get("/api/ontology/sfc")
@@ -92,36 +101,44 @@ def obj(oid: str, version: str | None = None):
         raise HTTPException(404, f"无对象 {oid}")
     x = o[oid]
     rl = o.types["relations"]
+    de = Describer(o)
+    full = lambda b: o[b].to_dict() | {"view": de.view(b)}
 
     def edges(direction):
         it = o.g.out_edges(oid, data=True) if direction == "out" else o.g.in_edges(oid, data=True)
         res = []
         for u, v, d in it:
             other = v if direction == "out" else u
-            res.append({"rel": d["rel"], "rel_label": rl[d["rel"]]["label"], **brief(o, other)})
+            res.append({"rel": d["rel"], "rel_label": rl[d["rel"]]["label"], "phrase": de.phrase(d["rel"], direction), **brief(o, other, de)})
         return sorted(res, key=lambda e: (e["rel"], e["id"]))
 
     out = {"object": x.to_dict(), "category": o.category(oid),
            "type_label": o.types["types"][x.type]["label"], "version": o.version,
-           "out": edges("out"), "in": edges("in")}
+           "out": edges("out"), "in": edges("in"), "view": de.view(oid)}
     if x.type in ("Step", "LoopBlock"):
         bound = o.inn(oid, "bound_to")
         rel = o.related(oid)
         out["sfc"] = {
-            "criteria": [{"id": c, **o[c].attrs} for c in o.out(oid, "has_criterion")],
-            "rules": [o[b].to_dict() for b in bound if o[b].type == "Rule"],
-            "experiences": [o[b].to_dict() for b in bound if o[b].type == "Experience"],
-            "risks": [o[b].to_dict() for b in bound if o[b].type == "RiskPattern"],
-            "judgements": [o[b].to_dict() for b in bound if o[b].type == "StateJudgement"],
-            "ops": [o[b].to_dict() for b in bound if o[b].type == "OpExperience"],
-            "constraints": [o[b].to_dict() for b in bound if o[b].type == "Constraint"],
+            "criteria": [{"id": c, **o[c].attrs, "label": de.n["purposes"].get(o[c].attrs.get("purpose"), "判据"), "zh": de.criterion(o[c].attrs.get("expr"))} for c in o.out(oid, "has_criterion")],
+            "rules": [full(b) for b in bound if o[b].type == "Rule"],
+            "experiences": [full(b) for b in bound if o[b].type == "Experience"],
+            "risks": [full(b) for b in bound if o[b].type == "RiskPattern"],
+            "judgements": [full(b) for b in bound if o[b].type == "StateJudgement"],
+            "ops": [full(b) for b in bound if o[b].type == "OpExperience"],
+            "constraints": [o[b].to_dict() | {"row": de.constraint(b)} for b in bound if o[b].type == "Constraint"],
+            "always": [de.constraint(c.id) for c in o.by_type("Constraint") if not o.out(c.id, "bound_to")],      # 没有限定步序的，全程监视
+            "chain": de.chain(oid),
             "related_loops": [{"id": l, **o[l].attrs} for l in rel["loops"]],
             "related_signals": [{"id": s, **o[s].attrs} for s in rel["signals"]],
         }
     if x.type == "Signal":
-        out["used_by"] = [brief(o, u) for u in o.used_by(oid)]
-        out["loops"] = [brief(o, l) for l in o.inn(oid, "has_signal")]
-    if x.type in ("Criterion", "Constraint", "Derived", "Rule"):
+        out["used_by"] = [brief(o, u, de) for u in o.used_by(oid)]
+        out["loops"] = [brief(o, l, de) for l in o.inn(oid, "has_signal")]
+    if x.type in EQUIPMENT or x.type == "Signal":
+        out["constraints"] = de.constraints_of(oid)
+    if x.type in ("SharedSystem", "ControlLoop", "Valve", "Coil"):
+        out["used_by"] = [brief(o, u, de) for u in sorted({u for s in de.signals_of(oid) for u in o.used_by(s)})]
+    if x.type in ("Criterion", "Constraint", "Derived", *KNOWLEDGE):
         out["signals"] = sorted(o.signals_closure([oid]))
     return out
 
