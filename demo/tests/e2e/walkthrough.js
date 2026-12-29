@@ -232,6 +232,23 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('off5_detail')
   const det5 = await page.locator('.exp-detail').innerText()
   check('离线5b 条件分类 / 来源 / 专家意见', q5 > 0 && /必要条件/.test(det5) && /辅助条件/.test(det5) && /历史中位数/.test(det5) && /可信程度/.test(det5), `待确认 ${q5} 项，已答复 1 项`)
+  // 5c. 做法差异：大步、小步两组并列，批次少时不下结论；专家选用后参数、文字、待确认问题一起更新
+  await page.locator('.exp-card', { hasText: 'EXP-A-N-1' }).first().click()
+  await page.locator('.differ .diff[data-kind="amount"]').waitFor({ timeout: 60000 })
+  const df5 = page.locator('.differ .diff[data-kind="amount"]')
+  const was5 = await df5.innerText()
+  await df5.locator('summary', { hasText: '比较了哪些工况' }).click()
+  await df5.scrollIntoViewIfNeeded()
+  await shot('off5_differ')
+  await shot('off5_differ_box', '.differ')
+  const wide5 = await page.locator('.differ .diff').evaluateAll((xs) => xs.some((x) => [...x.querySelectorAll('table')].some((t) => t.getBoundingClientRect().right > x.getBoundingClientRect().right + 1)))
+  await df5.locator('tbody tr').nth(1).getByRole('button', { name: '选用' }).click()
+  await page.locator('.differ .src', { hasText: '专家选用' }).waitFor({ timeout: 60000 })
+  const sm5 = (await api('/api/experiences')).items.find((i) => i.id === 'EXP-A-N-1').attrs
+  await page.locator('.differ .diff[data-kind="amount"] tbody tr').first().getByRole('button', { name: '选用' }).click()
+  await page.waitForFunction(() => /专家选用/.test(document.querySelector('.differ .diff[data-kind="amount"] tbody tr')?.textContent ?? ''), null, { timeout: 60000 })
+  const lg5 = (await api('/api/experiences')).items.find((i) => i.id === 'EXP-A-N-1').attrs
+  check('离线5f 做法差异', !wide5 && /4 个/.test(was5) && /系统初值/.test(was5) && !/按此条件分成/.test(was5) && sm5.params.feed_step.median < lg5.params.feed_step.median && /选用以上/.test(lg5.text) && lg5.answers['spread:feed_step'], `小步 ${sm5.params.feed_step.median}，大步 ${lg5.params.feed_step.median}`)
   // 5d. 作用范围：风门是事件级，单独一条；没有稳定条件的只作历史操作事实
   await page.getByRole('button', { name: '操作作用范围' }).click()
   await page.waitForSelector('.scope-table')
@@ -366,7 +383,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.waitForSelector('.mech-step')
   const steps3 = await page.locator('.mech-step h3').allInnerTexts(), kinds4 = await page.locator('.mech-kinds dt').allInnerTexts()
   const folds = await page.locator('#mech-distill details').count(), trunk = steps3.length === 3 && ['事先有什么', '提炼的时候怎么做', '怎么出来结果'].every((x, k) => steps3[k].includes(x))
-    && kinds4.join() === '单轮做法,事件级操作,动态判断,风险经验' && folds === mech.tables.filter((t) => t.module === 'distill').length + 3 && !(await page.locator('#mech-distill details[open]').count())
+    && kinds4.join() === '单轮做法,做法差异,事件级操作,动态判断,风险经验' && folds === mech.tables.filter((t) => t.module === 'distill').length + 3 && !(await page.locator('#mech-distill details[open]').count())
   await shot('off7_distill')
   await tabs.nth(2).click()                                             // 第 3 页顶部 4 步主线，第 4 页顶部总括
   await page.waitForSelector('#mech-online .mech-flow')

@@ -52,7 +52,8 @@ def test_assess_classifies_conditions_and_flags_conflicts(env):
     assert [x["q"] for x in feed["necessary"]] == ["hv_level", "load_pct"] and all(x["ok"] for x in feed["necessary"])
     assert {x["key"] for x in feed["auxiliary"]} >= {"feed_type", "charge_type", "other_furnace"}
     assert feed["conflicts"] and feed["credibility"] == "低" and any("相反" in q["text"] for q in feed["questions"])
-    assert a["EXP-D-N-1"]["credibility"] == "高" and a["RISK-A-001"]["credibility"] == "低"
+    assert a["EXP-D-N-1"]["credibility"] == "中" and any("QIC 调整量" in w for w in a["EXP-D-N-1"]["why"])      # 批次够，但各批次幅度差约一倍
+    assert a["RISK-A-001"]["credibility"] == "低"
     assert feed["response"]["stats"]["settle_min"]["n"] == feed["rounds"] == sum(len(e["rounds"]) for e in its["EXP-A-N-1"]["attrs"]["evidence"])
     q = next(x for x in feed["questions"] if x["key"].startswith("conflict"))
     assert env.post("/api/experiences/EXP-A-N-1/answer", json={"key": q["key"], "text": "优先先提量"}).status_code == 200

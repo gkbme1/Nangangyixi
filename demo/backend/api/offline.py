@@ -420,6 +420,7 @@ def compare(block: str, batches: str):
 from ..offline import experience as X          # noqa: E402
 from ..offline import validate as VAL          # noqa: E402
 from ..offline import cases as CA              # noqa: E402
+from ..offline import differ as DF             # noqa: E402
 from ..offline import evidence as EV           # noqa: E402
 from ..offline import scenes as SC             # noqa: E402
 from ..offline import ops as OP                # noqa: E402
@@ -462,7 +463,7 @@ def experiences():
                                 and (r := _related(obj(i), obj(x), eng))]
         return {"items": items, "current_version": _V.current_version(con), "n_reference": n_ref,
                 "levels": list(D.offline_config()["extract"]["levels"]),
-                "last_report": _last_report.get("report")}
+                "last_report": _last_report.get("report"), "ai": LLM.public()}
     finally:
         con.close()
 
@@ -570,6 +571,41 @@ def case_record(oid: str):
 def induce_case(oid: str):
     """案例 → 候选经验：至少两个参考批次有相似做法才允许。"""
     return _rated(lambda con, onto, rs, items: CA.induce(con, onto, _case(items, oid), rs, actor("工艺工程师")))
+
+
+def _item(items: list[dict], oid: str) -> dict:
+    i = next((i for i in items if i["id"] == oid and i["type"] == "Experience"), None)
+    if i is None:
+        raise KeyError(oid)
+    return i
+
+
+class ChooseIn(BaseModel):
+    group: int
+
+
+@router.post("/experiences/{oid}/differ/choose")
+def choose_amount(oid: str, c: ChooseIn):
+    """各批次幅度差别大时，专家选用其中一组。"""
+    return _rated(lambda con, onto, rs, items: DF.choose(con, _item(items, oid), c.group, rs, actor("工艺工程师")))
+
+
+@router.post("/experiences/{oid}/differ/{kind}/split")
+def split_by_condition(oid: str, kind: str):
+    """按稳定的工况差异分成两条草稿。"""
+    return _rated(lambda con, onto, rs, items: {"created": DF.split(con, onto, _item(items, oid), kind, rs, actor("工艺工程师"), DI._cache["key"])})
+
+
+@router.post("/experiences/{oid}/differ/{kind}/explain")
+def explain_difference(oid: str, kind: str):
+    """AI 解读：只发统计结果，结果只显示、不保存。"""
+    def run(con, onto, rs, items):
+        i = _item(items, oid)
+        d = next((d for d in DF.analyse(onto, i, rs, DI._cache["key"]) if d["kind"] == kind), None)
+        if d is None:
+            raise ValueError("这条经验没有这项差异")
+        return DF.explain(onto, d, i)
+    return _rated(run)
 
 
 class AnswerIn(BaseModel):
@@ -741,12 +777,13 @@ class AiIn(BaseModel):
     base_url: str = Field("", max_length=300)
     model: str = Field("", max_length=200)
     timeout_s: float = 60
+    share_stats: bool = False                           # 是否允许把差异分析的统计结果发给 AI 解读
     key: str | None = Field(None, max_length=1000)      # None 沿用已保存的，空串清除；不回显
 
 
 def _ai(d: AiIn, enabled: bool) -> dict:
     try:
-        return LLM.merge(enabled, d.base_url, d.model, d.timeout_s, d.key)
+        return LLM.merge(enabled, d.base_url, d.model, d.timeout_s, d.key, d.share_stats)
     except ValueError as e:
         raise HTTPException(400, str(e))
 

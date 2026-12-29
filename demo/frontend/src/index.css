@@ -509,3 +509,6 @@ input.bound { width: 90px; }
 /* 来源标签：左侧色条与第 4 页维护方式表同色 */
 .mech-src { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--line); border-left: 3px solid; border-radius: 3px; background: #fff; font-size: 11px; font-style: normal; font-weight: 400; line-height: 16px; white-space: nowrap; vertical-align: 1px; cursor: help; color: var(--text-2); }
 .src-onto { border-left-color: #257de0; } .src-conf { border-left-color: #f47230; } .src-code { border-left-color: #8a93a1; }
+
+.differ .diff { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 6px 0; } .differ .diff p { margin: 4px 0; } .differ td details summary { cursor: pointer; }
+.tag.v-ok { background: #e3f4ea; color: #00663f; } .tag.v-mid { background: #fff3d6; color: #7a4d00; } .ai-read { border-left: 3px solid var(--line); padding-left: 10px; margin-top: 6px; } .ai-read ul { margin: 2px 0 6px; padding-left: 18px; }

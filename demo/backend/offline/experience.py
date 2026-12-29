@@ -3,7 +3,7 @@
 Only rounds of batches the expert marked as *reference* are used. Rounds of
 every loop block are grouped by action skeleton; each class with enough
 support becomes an Experience whose parameters are the median and common
-range (p25～p75) of all its rounds, layered by working condition (heating
+range (p25～p75) across batches (each batch counts once), layered by working condition (heating
 value first, then charge type / other furnace / feed when samples allow).
 The effect evaluation is shown only and does not decide anything. The system
 suggests a level (most common skeleton → 推荐, others → 可选); the expert sets
@@ -39,6 +39,56 @@ def _stats(vals: list[float]) -> dict | None:
     a = np.array(v, dtype=float)
     r = lambda x: round(float(x), 2)
     return {"median": r(np.median(a)), "p25": r(np.percentile(a, 25)), "p75": r(np.percentile(a, 75)), "n": len(v)}
+
+
+def batch_stats(rs: list[dict], p: str) -> dict | None:
+    """每个批次先取自己的中位数，再在批次之间统计：小步提量的批次轮数多，按轮统计会占便宜。n 仍是轮数。"""
+    by: dict[str, list[float]] = defaultdict(list)
+    for r in rs:
+        if (v := r.get(p)) is not None and v == v:
+            by[r["batch"]].append(float(v))
+    s = _stats([float(np.median(v)) for v in by.values()])
+    return s and {**s, "n": sum(map(len, by.values())), "batches": len(by)}
+
+
+def _counted(rs: list[dict]) -> list[dict]:
+    """参数统计用的轮：不计每批次块内最后一轮的零头；剩下太少时全部用上。"""
+    base = [r for r in rs if not r.get("last_in_block")] if D.offline_config()["extract"].get("params_skip_last_round") else rs
+    return base if len(base) >= min(3, len(rs)) else rs
+
+
+def amount_key(rs: list[dict]) -> str:
+    return "fuel_delta" if all(abs(r.get("feed_step") or 0) < 1e-6 for r in _counted(rs)) else "feed_step"      # 不提量的阶段（升 COT）看 QIC
+
+
+def params_of(rs: list[dict]) -> dict:
+    heat = amount_key(rs) == "fuel_delta"
+    skip = ("feed_step", "fuel_ratio", "fuel_delay_s") if heat else ("fuel_delta",)
+    return {p: {**st, "unit": u} for p, u in D.offline_config()["extract"]["params"].items() if p not in skip and (st := batch_stats(_counted(rs), p))}
+
+
+def amounts(rs: list[dict], k: str) -> dict[str, float]:
+    """每个批次的每轮幅度。"""
+    return {b: s["median"] for b in {r["batch"] for r in rs} if (s := batch_stats([r for r in _counted(rs) if r["batch"] == b], k))}
+
+
+def amount_groups(rs: list[dict]) -> list[list[dict]]:
+    """各批次的幅度差得多时分成大步、小步两组（在相差最大处分开）；差得不多时只有一组。批次多的在前，一样多时小步在前。"""
+    from . import scope
+    k, gap = amount_key(rs), scope.cfg()["differ"]["gap"]
+    by = amounts(rs, k)
+    v = sorted(set(by.values()))
+    cut = max(range(1, len(v)), key=lambda i: (v[i] - v[i - 1]) / max(abs(v[i]), 1e-9), default=None)
+    if cut is None or (v[cut] - v[cut - 1]) / max(abs(v[cut]), 1e-9) <= gap:
+        return [rs]
+    low = {b for b, x in by.items() if x < v[cut]}
+    parts = [[r for r in rs if r["batch"] in low], [r for r in rs if r["batch"] in by and r["batch"] not in low]]
+    return sorted(parts, key=lambda p: -len({r["batch"] for r in p}))
+
+
+def span(xs: list[float], unit: str = "") -> str:
+    lo, hi = min(xs), max(xs)
+    return (f"{lo:g}" if lo == hi else f"{lo:g}～{hi:g}") + (f" {unit}" if unit else "")
 
 
 def _core(skel: list[str], optional: set[str]) -> tuple[str, ...]:
@@ -130,22 +180,48 @@ def level_text(text: str, level: str, cfg: dict | None = None) -> str:
     return text
 
 
-def _experience(onto, cfg, blk, hv, code, ci, level, core, rs, cond, pooled, others, say) -> dict:
-    tpl = cfg["templates"]
+def pooled_text(pooled, hv: str, cfg: dict) -> str:
+    return pooled if isinstance(pooled, str) else ((cfg["pooled_all_note"] if hv == "不分" else cfg["pooled_note"].format(hv=hv)) if pooled else "")
+
+
+def practice_text(blk: str, hv: str, skeleton: list[str], rs: list[dict], params: dict, parts: list[list[dict]], note: dict, level: str, by: str | None = None) -> str:
+    """单轮做法的模板文字。parts：按幅度分的组，第一组是取值所用的；by：由哪位专家选定。"""
+    from . import scope
+    cfg = D.offline_config()["extract"]
+    tpl, say = cfg["templates"], lambda sk: "→".join(cfg["symbol_text"].get(s, s) for s in sk)
+    k = amount_key(rs)
+    fd = params.get("fuel_delay_s")
+    vals = dict(block=blk, hv=hv, skeleton=say(skeleton), n_batches=len({r["batch"] for r in rs}), n_rounds=len(rs), alternatives=note["alternatives"], pooled=note["pooled"],
+                feed_step=_fmt(params.get("feed_step")), feed_step_iqr=_iqr(params.get("feed_step")),
+                fuel_ratio=_fmt(params.get("fuel_ratio")), fuel_delay_s=_fmt(fd, 0),
+                fuel_lead_s=f"{-fd['median']:.0f}" if fd else "—",
+                fuel_delta=_fmt(params.get("fuel_delta")), fuel_delta_iqr=_iqr(params.get("fuel_delta")),
+                wait_min=_fmt(params.get("wait_min")), settle_min=f"{_stats([r['settle_min'] for r in rs])['median']:.1f}")
+    # 先提燃料：文本按“先于提量”描述
+    t = tpl["recommended_heat_only"] if k == "fuel_delta" else tpl["alternative"] if fd and fd["median"] < 0 else tpl["recommended"]
+    split = "" if len(parts) < 2 else scope.cfg()["differ"]["texts"]["chosen" if by else "split"].format(
+        n=len({r["batch"] for r in parts[0]}), m=len({r["batch"] for r in parts[1]}), by=by,
+        other=span(list(amounts(parts[1], k).values()), cfg["params"][k].split("/炉膛")[0]))
+    return level_text("".join(line.strip() for line in t.format(**vals).splitlines()) + split, level, cfg)
+
+
+def expert_params(new: dict, stat: dict, user: str) -> dict:
+    """专家选定的数值：标明来源，并保留系统原来的统计值。"""
+    return {k: {**v, "expert": True, "by": user, "stat": {x: stat.get(k, v)[x] for x in ("median", "p25", "p75")}} for k, v in new.items()}
+
+
+def _experience(onto, cfg, blk, hv, code, ci, level, core, rs, cond, pooled, others, say, chosen: dict | None = None) -> dict:
+    """chosen：{经验编号: 专家选定的幅度组}，重新提取时沿用。"""
+    oid = f"EXP-{blk}-{code}-{ci + 1}"
     nb = len({r["batch"] for r in rs})
-    base = [r for r in rs if not r.get("last_in_block")] if cfg.get("params_skip_last_round") else rs
-    base = base if len(base) >= min(3, len(rs)) else rs
-    top = base                                    # 全部参考轮（效果评价不参与参数选取）
-    no_feed = all(abs(r.get("feed_step") or 0) < 1e-6 for r in top)          # 本循环块不提量（如 D）
-    params = {}
-    for p, unit in cfg["params"].items():
-        if no_feed and p in ("feed_step", "fuel_ratio", "fuel_delay_s"):
-            continue
-        if not no_feed and p == "fuel_delta":
-            continue
-        st = _stats([r.get(p) for r in top])
-        if st:
-            params[p] = {**st, "unit": unit}
+    parts = amount_groups(rs)                     # 各批次幅度差得多时不混在一起取中位数：取批次多的一组，其余写明，由专家选
+    params, pick = params_of(parts[0]), (chosen or {}).get(oid)
+    if pick and len(parts) > 1:
+        k, stat = amount_key(rs), params
+        parts.sort(key=lambda p: batch_stats(p, k)["median"], reverse=pick["side"] == "high")
+        params = expert_params(params_of(parts[0]), stat, pick["by"])
+    else:
+        pick = None
     aux = [s for r in rs for s in r["practice"][len(r["core"]):]]
     skeleton = list(core) + [s for s in sorted(set(aux)) if aux.count(s) * 2 >= len(rs)]       # 只有单轮级的伴随动作；风门这类事件级操作另成一条
     effect = {"cot_drop_max": _stats([r["cot_drop_max"] for r in rs])["median"],
@@ -155,30 +231,16 @@ def _experience(onto, cfg, blk, hv, code, ci, level, core, rs, cond, pooled, oth
     ev: dict[str, list[int]] = defaultdict(list)
     for r in sorted(rs, key=lambda r: (r["batch"], r["no"])):
         ev[r["batch"]].append(r["no"])
-    fd = params.get("fuel_delay_s")
-    alts = "".join(tpl["alternatives_note"].format(k=len({r["batch"] for r in c[1]}), skeleton=say(c[0])) for c in others)
-    vals = dict(block=blk, hv=hv, skeleton=say(skeleton), n_batches=nb, n_rounds=len(rs), alternatives=alts,
-                pooled=pooled if isinstance(pooled, str) else
-                ((cfg["pooled_all_note"] if hv == "不分" else cfg["pooled_note"].format(hv=hv)) if pooled else ""),
-                feed_step=_fmt(params.get("feed_step")), feed_step_iqr=_iqr(params.get("feed_step")),
-                fuel_ratio=_fmt(params.get("fuel_ratio")), fuel_delay_s=_fmt(fd, 0),
-                fuel_lead_s=f"{-fd['median']:.0f}" if fd else "—",
-                fuel_delta=_fmt(params.get("fuel_delta")), fuel_delta_iqr=_iqr(params.get("fuel_delta")),
-                wait_min=_fmt(params.get("wait_min")), settle_min=f"{effect['settle_min']:.1f}")
-    if no_feed:
-        t = tpl["recommended_heat_only"]
-    elif fd and fd["median"] < 0:
-        t = tpl["alternative"]                      # 先提燃料：文本按“先于提量”描述
-    else:
-        t = tpl["recommended"]
-    text = level_text("".join(line.strip() for line in t.format(**vals).splitlines()), level, cfg)
+    note = {"pooled": pooled_text(pooled, hv, cfg), "alternatives": "".join(
+        cfg["templates"]["alternatives_note"].format(k=len({r["batch"] for r in c[1]}), skeleton=say(c[0])) for c in others)}
     return {
-        "id": f"EXP-{blk}-{code}-{ci + 1}", "type": "Experience", "name": f"{blk} 热值{hv}：{say(skeleton)}",
+        "id": oid, "type": "Experience", "name": f"{blk} 热值{hv}：{say(skeleton)}",
         "attrs": {"bind_to": blk, "level_suggested": level, "level": None, "acts_on": _loop_kinds(onto, skeleton),
                   "conditions": cond, "scope": _scope(cfg, rs), "range": _range(cfg, rs),
                   "hv_level": hv, "pooled": bool(pooled), "skeleton": skeleton, "params": params, "effect": effect,
-                  "evidence": [{"batch": b, "rounds": n} for b, n in ev.items()],
-                  "text": text, "sources": _sources(onto, cfg, blk), "extracted_from": onto.version}}
+                  "evidence": [{"batch": b, "rounds": n} for b, n in ev.items()], "note": note, **({"chosen": pick} if pick else {}),
+                  "text": practice_text(blk, hv, skeleton, rs, params, parts, note, level, pick and pick["by"]),
+                  "sources": _sources(onto, cfg, blk), "extracted_from": onto.version}}
 
 
 def _range(cfg: dict, rs: list[dict]) -> dict:
@@ -203,6 +265,7 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
     good = [r for r in rounds if r.get("usage") in use and r["label"] not in skip_labels and r["core"]]
 
     items: list[dict] = []
+    chosen = {i["id"]: i["attrs"]["chosen"] for i in list_items(con) if i["attrs"].get("chosen")}
     HV_ALL = ["低", "正常", "高"]
     # 1) 骨架聚类：同一循环块内骨架完全相同为一类（不分热值）
     classes: dict[tuple, list[dict]] = defaultdict(list)
@@ -235,7 +298,7 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
             for hv, code, cond, grs, pooled in groups:
                 full = (cond + load_cond) if cond else load_cond.removeprefix(" and ")
                 items.append(_experience(onto, cfg, blk, hv, code, ci, level, core, grs, full, pooled,
-                                         cls[1:] if ci == 0 else [], say))
+                                         cls[1:] if ci == 0 else [], say, chosen))
     # ---- 风险经验
     limits: dict[str, float] = {}
     for r in good:
@@ -310,7 +373,7 @@ def save_drafts(con: sqlite3.Connection, items: list[dict]) -> dict:
                 "AND (json_extract(data_json, '$.attrs.trigger_by') IS NULL OR id || json_extract(data_json, '$.attrs.op_scope') NOT IN (%s))"
                 % ",".join("?" * len(items)), (V.WORKING, *(i["id"] + str(i["attrs"].get("op_scope")) for i in items)))
     con.execute("DELETE FROM onto_object WHERE version=? AND status='draft' AND type != 'OpExperience' "
-                "AND COALESCE(json_extract(data_json, '$.attrs.origin'), '') NOT IN ('round', 'case')", (V.WORKING,))      # 单轮提炼、由案例归纳的草稿不受影响
+                "AND COALESCE(json_extract(data_json, '$.attrs.origin'), '') NOT IN ('round', 'case', 'diff')", (V.WORKING,))      # 单轮提炼、由案例归纳的草稿不受影响
     created, kept = [], []
     for it in items:
         if _row(con, it["id"]):

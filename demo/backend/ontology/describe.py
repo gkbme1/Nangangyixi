@@ -292,7 +292,7 @@ class Describer:
         # 已在关系、总结或上面各项里体现的内部字段
         for k in ("bind_to", "acts_on", "acts_on_kinds", "sources", "hv_level", "pooled", "origin", "kind", "practice", "who", "log", "holdout", "value", "tpl",
                   "batches", "of_batches", "times", "count", "found", "op_key", "op_scope_by", "stages", "symbol", "trigger_why", "trigger_by", "where",
-                  "answers", "stated", "measured", "applies_when", "applies_text", "text", "message"):
+                  "answers", "note", "chosen", "split_from", "split_by", "split_why", "stated", "measured", "applies_when", "applies_text", "text", "message"):
             pop(k)
 
     def criterion(self, e: str | None) -> dict | None:

@@ -6,6 +6,7 @@ import { SYMBOL_TEXT } from '../lib/useNav'
 import { exp, type Assess, type ExpItem, type Report, type Stat } from '../api'
 import { STAGE_COLOR } from '../lib/viz'
 import { getStages, stageOf, stepName, stepNo } from '../lib/steps'
+import { Differ } from '../components/Differ'
 import { Card11, OpDetail, SCOPES, ScopePanel, ScopeTag } from '../components/OpScope'
 import { RankRules } from '../components/RankRules'
 import { CaseDetail, Credibility, KIND, OpResultView, Questions, ResponseTable } from '../components/Evidence'
@@ -24,6 +25,7 @@ export default function ExperiencesPage() {
   const [ver, setVer] = useState<string | null>(null)
   const [nRef, setNRef] = useState<number | null>(null)
   const [levels, setLevels] = useState<string[]>(['推荐', '可选'])
+  const [ai, setAi] = useState<{ enabled: boolean; share_stats?: boolean }>()
   const [report, setReport] = useState<Report | null>(null)
   const [tab, setTab] = useState('all')
   const [kind, setKind] = useState('all')
@@ -38,7 +40,7 @@ export default function ExperiencesPage() {
   const [err, setErr] = useState('')
 
   const load = () => exp.list().then((d) => {
-    setItems(d.items); setVer(d.current_version); setNRef(d.n_reference); setLevels(d.levels)
+    setItems(d.items); setVer(d.current_version); setNRef(d.n_reference); setLevels(d.levels); setAi(d.ai)
     if (d.last_report) setReport(d.last_report)
     exp.assess().then(setRate).catch((e) => setErr(String(e)))          // 要统计各轮响应，稍慢，后到后显示
   })
@@ -145,7 +147,7 @@ export default function ExperiencesPage() {
         </div>
         <div className="panel exp-detail">
           {sel?.type === 'OpExperience' ? <OpDetail key={JSON.stringify([sel.id, sel.status, { ...sel.attrs, answers: null }])} item={sel} rate={rate?.[sel.id]} onChanged={load} setErr={setErr} /> : sel?.type === 'Case' ? <CaseDetail key={sel.id + sel.status} item={sel} onChanged={load} onOpen={(id) => { setTab('all'); setSelId(id) }} setErr={setErr} /> :
-            sel ? <Detail key={JSON.stringify([sel.id, sel.status, { ...sel.attrs, answers: null }, sel.auxiliary])} item={sel} rate={rate?.[sel.id]} levels={levels} onChanged={load} setErr={setErr} onRenew={() => run('重新提取中…', async () => { if (sel.status !== 'draft') { if (sel.status !== 'rejected') await exp.status(sel.id, 'rejected'); await exp.status(sel.id, 'draft') } const r = await exp.extract(); setNExtract((n) => n + 1); return r }, () => `${sel.id} 已重新提取为草稿。核对后确认、发布，在线才会换成新的；现在在线仍用已发布的旧版本。`)} /> : <p className="muted">选择左侧一条经验查看详情</p>}
+            sel ? <Detail ai={ai} onOpen={open} key={JSON.stringify([sel.id, sel.status, { ...sel.attrs, answers: null }, sel.auxiliary])} item={sel} rate={rate?.[sel.id]} levels={levels} onChanged={load} setErr={setErr} onRenew={() => run('重新提取中…', async () => { if (sel.status !== 'draft') { if (sel.status !== 'rejected') await exp.status(sel.id, 'rejected'); await exp.status(sel.id, 'draft') } const r = await exp.extract(); setNExtract((n) => n + 1); return r }, () => `${sel.id} 已重新提取为草稿。核对后确认、发布，在线才会换成新的；现在在线仍用已发布的旧版本。`)} /> : <p className="muted">选择左侧一条经验查看详情</p>}
         </div>
       </div>
       {report && <ReportView r={report} />}
@@ -153,7 +155,7 @@ export default function ExperiencesPage() {
   )
 }
 
-function Detail({ item, rate, levels, onChanged, setErr, onRenew }: { onRenew: () => void; item: ExpItem; rate?: Assess; levels: string[]; onChanged: () => void; setErr: (s: string) => void }) {
+function Detail({ ai, onOpen, item, rate, levels, onChanged, setErr, onRenew }: { ai?: { enabled: boolean; share_stats?: boolean }; onOpen: (id: string) => void; onRenew: () => void; item: ExpItem; rate?: Assess; levels: string[]; onChanged: () => void; setErr: (s: string) => void }) {
   const a = item.attrs
   const text0 = human(a.text ?? a.message)
   const [level, setLevel] = useState(a.level ?? a.level_suggested ?? levels[0])
@@ -221,7 +223,7 @@ function Detail({ item, rate, levels, onChanged, setErr, onRenew }: { onRenew: (
         <span className="muted"> 作用回路类型：{(a.acts_on ?? []).join('、')}</span>
       </div>}
       {isExp && <div className="section">
-        <div className="section-title">{a.origin === 'round' ? '3 参数（取自单轮，样本 1，没有常见范围）' : '3 参数（全部参考批次的轮次：中位数 + 常见范围 P25～P75）'}</div>
+        <div className="section-title">{a.origin === 'round' ? '3 参数（取自单轮，样本 1，没有常见范围）' : '3 参数（每个批次权重相同：批次间的中位数 + 常见范围 P25～P75）'}</div>
         <table className="grid">
           <thead><tr><th>参数</th><th className="num">取值</th><th className="num">P25</th><th className="num">P75</th><th>单位</th><th className="num">样本</th><th>取值来源</th><th>专家确认</th></tr></thead>
           <tbody>{Object.entries(params).map(([k, s]) => (
@@ -234,7 +236,9 @@ function Detail({ item, rate, levels, onChanged, setErr, onRenew }: { onRenew: (
                 onChange={(e) => setParams({ ...params, [k]: e.target.checked ? { ...s, expert: true } : { ...s, ...(s.stat ?? a.params?.[k]), n: s.n, unit: s.unit, expert: false } })} /></td></tr>))}</tbody>
         </table>
         <p className="muted">P25～P75 是统计范围，说明历史上怎么做，不是工艺限值。</p>
+        {a.split_why && <p className="muted">由 {a.split_from} 按工况差异分出：{a.split_why}</p>}
       </div>}
+      {isExp && !!rate?.diffs?.length && <Differ item={item} diffs={rate.diffs} ai={ai} onChanged={onChanged} onOpen={onOpen} setErr={setErr} />}
       {!isRisk && rate && <div className="section">
         <div className="section-title">{isDyn ? '2' : '4'} 动态响应与操作结果（证据轮实测统计，不决定是否推荐）</div>
         <ResponseTable r={rate.response} />

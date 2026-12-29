@@ -123,7 +123,7 @@ def facts(con: sqlite3.Connection, onto: Ontology, sid: int) -> dict:
             "ops": [{"ts": o["ts"], "tag": o["tag"], "action": _say([o["symbol"]]), "old": o["old_value"], "new": o["new_value"],
                      "label": LABEL_TEXT.get(ann.get(o["id"]))} for o in used],
             "peers": {"rounds": len(peers), "batches": len({x["batch"] for x in peers}),
-                      "params": {p: X._stats([x.get(p) for x in peers]) for p in names}},
+                      "params": {p: X.batch_stats(peers, p) for p in names}},
             "_round": r}
 
 

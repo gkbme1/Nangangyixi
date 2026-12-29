@@ -51,6 +51,18 @@ tables:
       - {path: evidence.credibility.中, label: 中, text: "至少 {batches} 批且 {rounds} 轮", mark: calibrate}
       - {path: evidence.spread_max, label: 各批次差别大, text: "常见范围宽度超过中位数的 {v}%", pct: true, mark: calibrate}
       - {path: evidence.conflict_diff, label: 同一做法幅度不一致, text: "提量中位数相差超过 {v}%", pct: true, mark: calibrate}
+  - id: differ
+    module: distill
+    title: 做法差异分析
+    note: 同一阶段、同样热值下，各批次做法不同时，比较操作开始之前的工况。只给建议，是否分成两条由专家决定。
+    file: variables
+    rows:
+      - {path: differ.gap, label: 分成大步、小步两组, text: "相邻批次的每轮幅度相差超过 {v}%", pct: true, mark: calibrate}
+      - {path: differ.vars, label: 比较哪些工况, names: true}
+      - {path: differ.strength, label: 能分开两组, text: "区分度不低于 {v}（0.5 为看不出差别，1 为完全分开）", mark: calibrate}
+      - {path: differ.chance_ok, label: 算稳定差异, text: "随机分组也能分得这么开的可能性不超过 {v}%", pct: true, mark: calibrate}
+      - {path: differ.chance_maybe, label: 只算可能有关, text: "这种可能性不超过 {v}%", pct: true, mark: calibrate}
+      - {path: differ.hold_share, label: 能写成适用条件, text: "两组各有 {v}% 以上的轮符合", pct: true, mark: calibrate}
   - id: scope
     module: distill
     title: 作用范围初判

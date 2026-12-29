@@ -52,6 +52,19 @@ trigger:
   response_s: 60                    # 操作后多久看参数响应
   replay_every_s: 20                # 回放验证：每隔几秒看一次条件是否成立
   replay_after_s: 60                # 条件成立后多久内有操作算“对得上”
+# 做法差异分析：同一阶段、同样热值下各批次做法不同时，比较本阶段第一轮开始之前的工况，看能不能解释
+differ:
+  gap: 0.3                          # 相邻两个批次的每轮幅度相差超过 30% → 分成大步、小步两组
+  vars: [hv_value, feed_type, charge_type, other_furnace, feed_p, header_p, fg_p, cot, cot_slope, cot_swing, o2, draft, nox, ds_ratio]   # 判定量代码，见 offline.yaml → situation.quantities
+  strength: 0.9                     # 区分度不低于 0.9 才算能分开两组（0.5 看不出，1 完全分开）
+  chance_ok: 0.05                   # 随机分组也能分得这么开的可能性不超过 5% → 稳定差异，建议分成两条
+  chance_maybe: 0.2                 # 不超过 20% → 可能有关；再高就不当作原因
+  shuffles: 5000                    # 分法不超过这个数时全部列出，否则随机取这么多次
+  top: 5                            # 页面列出区分度最高的几个变量
+  hold_share: 0.8                   # 按这个条件逐轮判断，两组各自至少 80% 的轮符合，才建议写成适用条件（操作开始后会变的量往往不行）
+  texts:
+    split: "各批次每轮幅度差别大：以上取自 {n} 个批次，另 {m} 个批次为 {other}，用哪种请专家确认。"
+    chosen: "各批次每轮幅度差别大：{by}选用以上 {n} 个批次的做法，另 {m} 个批次为 {other}。"
 # 在线提示
 online:
   hold_s: 5                         # 条件连续成立几秒才提示，避免噪声造成闪动

@@ -4,7 +4,8 @@ extract:
   optional_symbols: [DAMPER, DS_ADJ]   # 归类做法时不看的伴随动作。要不要写进单轮做法，由作用范围决定（variables.yaml → scope）
   min_batches: 2                    # 一类做法至少来自几个批次才生成经验
   min_rounds: 4
-  # 只用专家确定的参考批次（概要设计 v0.3 §3.2.7）：参数取全部参考轮的中位数 + 常见范围（p25～p75）；
+  # 只用专家确定的参考批次（概要设计 v0.3 §3.2.7）：每个批次先取自己的中位数，再在批次间取中位数 + 常见范围（p25～p75）；
+  # 各批次幅度差得多时不混在一起，取批次多的一组，另一组写明（见 variables.yaml → differ）；
   # 效果评价只展示，不参与推荐。推荐级别（推荐 / 可选）由专家确认时给定，系统只给初值。
   usage_for_experience: [reference]
   usage_for_risk: [abnormal]

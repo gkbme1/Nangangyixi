@@ -120,16 +120,17 @@ def test_explainer_covers_all_criteria_and_never_guesses():
         assert e.text(bad) is None
 
 
-def test_ai_is_used_in_one_place_only():
-    """页面写明“不依赖大模型，AI 只用在解析改过的总结文字”：真正调用大模型的只有 distill.review。"""
+def test_ai_is_used_in_two_places_only():
+    """页面写明“不依赖大模型，AI 只用在两处”：解析改过的总结文字（distill.review）、解读做法差异（differ.explain）。"""
     calls = {}
     for p in (ROOT / "backend").rglob("*.py"):
         if p.name != "llm.py" and (n := len(re.findall(r"\b(?:llm|LLM)\.(?:chat|parse_json)\(", p.read_text(encoding="utf-8")))):
             calls[p.name] = n
-    assert calls == {"distill.py": 2, "offline.py": 1}                                # offline.py 的一处是设置页“测试连接”
+    assert calls == {"distill.py": 2, "differ.py": 2, "offline.py": 1}                                # offline.py 的一处是设置页“测试连接”
     assert 'LLM.chat("你是连接测试。"' in (ROOT / "backend" / "api" / "offline.py").read_text(encoding="utf-8")
     import inspect
-    from backend.offline import distill
+    from backend.offline import differ, distill
+    assert "llm.chat(" in inspect.getsource(differ.explain) and inspect.getsource(differ).count("llm.chat(") == 1
     assert "llm.chat(" in inspect.getsource(distill.review) and inspect.getsource(distill).count("llm.chat(") == 1
 
 

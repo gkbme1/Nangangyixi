@@ -121,6 +121,7 @@ def conflicts(item: dict, items: list[dict]) -> list[dict]:
 
 
 def assess(onto: Ontology, item: dict, rounds: list[dict], items: list[dict], key=None, ops: list | None = None) -> dict:
+    from . import differ as DF
     if item["type"] == "OpExperience":
         from . import ops as OP
         return OP.assess(onto, item, ops or [], rounds, key)
@@ -129,13 +130,20 @@ def assess(onto: Ontology, item: dict, rounds: list[dict], items: list[dict], ke
     nb, nr = len({r["batch"] for r in rs}), len(rs)
     need = necessary(onto, item, reference(rounds), key) if item["type"] == "Experience" else []
     con = conflicts(item, items)
+    diffs = DF.analyse(onto, item, rounds, key)
+    by = {d["kind"]: d for d in diffs}
     q: list[dict] = []
     ask = lambda k, text: q.append({"key": k, "text": text, "answer": answers.get(k)})
     # 做法冲突、差别大
     for x in con:
-        ask(x["key"], x["text"] + "。同样工况下优先用哪一种？")
+        ask(x["key"], x["text"] + "。" + (by[DF.ORDER]["text"] if DF.ORDER in by and x["key"].startswith("conflict:") else "同样工况下优先用哪一种？"))
     spread = []
+    if d := by.get(DF.AMOUNT):
+        spread.append(d["title"].removesuffix("各批次差别大"))
+        ask(f"spread:{d['param']}", f"{d['title']}：" + "，".join(f"{len(g['batches'])} 个批次 {g['name']}" for g in d["groups"]) + f"。{d['text']}")
     for p in c["spread_params"] if item["type"] == "Experience" else []:
+        if any(p == d["param"] for d in diffs if d["kind"] == DF.AMOUNT):
+            continue
         s = (a.get("params") or {}).get(p)
         s = (s or {}).get("stat") or s
         if s and s.get("median") and None not in (s.get("p25"), s.get("p75")) and (s["p75"] - s["p25"]) / abs(s["median"]) > c["spread_max"]:
@@ -183,7 +191,7 @@ def assess(onto: Ontology, item: dict, rounds: list[dict], items: list[dict], ke
     names.append("低")
     if nb == 1:
         why.append("只有单个批次，不能当作普遍规律")
-    return {"batches": nb, "rounds": nr, "credibility": names[min(lv, len(names) - 1)], "why": why, "conflicts": con, "necessary": need,
+    return {"batches": nb, "rounds": nr, "credibility": names[min(lv, len(names) - 1)], "why": why, "conflicts": con, "diffs": diffs, "necessary": need,
             "auxiliary": aux, "ranges": ranges, "questions": q, "open": sum(not x["answer"] for x in q),
             "response": response(rs), "result": result(onto, rs) if rs else None}
 
