@@ -341,16 +341,23 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.locator('.tile', { hasText: '策略与机制' }).click()
   await page.waitForSelector('.mech-sec')
   let mt = '', opened = 0
+  const srcs = []                                                       // 每页的来源标签
   const tabs = page.locator('.mech-nav [role=tab]'), nTabs = await tabs.count()
   for (let i = 0; i < nTabs; i++) {                                     // 逐个标签：门槛表默认全收起，点开后再核对数值
     await tabs.nth(i).click()
     await page.waitForSelector(`.mech-nav [role=tab]:nth-child(${i + 1})[aria-selected=true]`)
     opened += await page.locator('.mech details[open]').count()
+    srcs.push(await page.locator('.mech-src').allInnerTexts())
     await page.locator('.mech details > summary').evaluateAll((xs) => xs.forEach((x) => x.click()))
     mt += await page.locator('.mech').innerText()
     await page.screenshot({ path: OUT + `off7_mechanisms_${i + 1}.png`, fullPage: true })
   }
   const facts = ['不依赖大模型', '首次加燃料的时刻 − 首次提量的时刻', '超过同阶段全部正常参考轮的最大提量'].every((x) => mt.includes(x))
+  // 每张门槛表的标签与接口给的文件一致；其余规则各有标签，第 4 页不加
+  const nSrc = (i, t) => srcs[i].filter((x) => x === t).length, base = (t) => `${t.file.startsWith('ontology/') ? '本体' : '配置'} · ${t.file.split('/').pop()}`
+  const tagged = ['segment', 'distill', 'online'].every((id, i) => mech.tables.filter((t) => t.module === id).every((t) => srcs[i].includes(base(t))))
+    && nSrc(0, '本体 · sfc.yaml') === 5 && nSrc(0, '程序') === 1 && nSrc(1, '程序') === 3 && nSrc(2, '程序') === 3
+    && srcs[2].includes('本体 · rules.yaml') && srcs[2].includes('本体 · constraints.yaml') && !srcs[3].length
   const nMark = (k) => mech.assumed.filter((a) => a.mark === k).length
   const marked = mt.includes(`共 ${nMark('assumed')} 项假设、${nMark('calibrate')} 项待标定`)
   const lost = mech.tables.flatMap((t) => t.rows).filter((r) => !mt.includes(r.text)).map((r) => r.label)
@@ -373,7 +380,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const ontoUrl = page.url()
   await page.goBack()                                                   // 返回后回到原标签
   await page.waitForSelector('.mech-steps')
-  check('离线7 策略与机制', nTabs === 4 && opened === 0 && trunk && topLine && marked && facts && mt.includes(`本体 ${mech.version}`) && !lost.length && !codes.length && ontoUrl.includes('/ontology?obj=SFC'),
+  check('离线7 策略与机制', nTabs === 4 && opened === 0 && trunk && topLine && tagged && marked && facts && mt.includes(`本体 ${mech.version}`) && !lost.length && !codes.length && ontoUrl.includes('/ontology?obj=SFC'),
     `本体 ${mech.version}，${nTabs} 个标签，默认展开 ${opened} 处，门槛 ${mech.tables.flatMap((t) => t.rows).length} 项全部显示；缺 ${lost.join('、') || '无'}；内部代码 ${codes.join('、') || '无'}`)
 
   // ================================================================ 在线（S2）

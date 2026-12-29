@@ -15,6 +15,15 @@ const SECTIONS = [
 const PURPOSE = { exit: '退出', done: '完成', done_manual: '完成', done_inferred: '未确认时推断' }
 const MARK = { assumed: ['假设', '配置里已注明是演示用的假设值'], calibrate: ['待标定', '按演示数据设定的统计门槛，配置里没有现场依据'] } as const
 const Mark = ({ v }: { v: MechMark }) => v ? <span className={`tag mark-${v}`} title={MARK[v][1]}>{MARK[v][0]}</span> : null
+/** 来源标签：这条规则定义在哪里。配色与第 4 页的维护方式表一致。 */
+const SRC = {
+  onto: ['本体', '在本体文件里定义，带版本管理，发布新版本后生效'],
+  conf: ['配置', '在业务配置文件里定义，门槛和清单可以改'],
+  code: ['程序', '程序里的固定算法，要改代码'],
+} as const
+const Src = ({ k, f, tip }: { k: keyof typeof SRC; f?: string; tip?: string }) =>
+  <em className={`mech-src src-${k}`} title={`${SRC[k][1]}${tip ? `（${tip}）` : ''}`}>{SRC[k][0]}{f && ` · ${f}`}</em>
+const FileSrc = ({ file }: { file: string }) => <Src k={file.startsWith('ontology/') ? 'onto' : 'conf'} f={file.split('/').pop()} />
 const onto = (id: string) => `/ontology?obj=${encodeURIComponent(id)}`
 
 const Crit = ({ c }: { c: MechCrit }) => c.items.length
@@ -24,15 +33,15 @@ const Crit = ({ c }: { c: MechCrit }) => c.items.length
 const Flow = ({ steps }: { steps: [string, ReactNode][] }) => <ol className="mech-flow">{steps.map(([t, d], i) => <li key={t}><b><i>{i + 1}</i>{t}</b><span>{d}</span></li>)}</ol>
 
 /** 第 2 页主干：三步，每步几张短卡片。 */
-const Step = ({ n, t, d, foot, children }: { n: string; t: string; d: string; foot?: string; children: ReactNode }) => <section className="mech-step">
-  <h3><span>第{n}步</span>{t}<small>{d}</small></h3><div className="mech-items">{children}</div>{foot && <p className="muted">{foot}</p>}</section>
-const Item = ({ n, t, children }: { n: number; t: string; children: ReactNode }) => <div className="mech-item"><b><i>{n}</i>{t}</b><p>{children}</p></div>
+const Step = ({ n, t, d, src, foot, children }: { n: string; t: string; d: string; src?: ReactNode; foot?: string; children: ReactNode }) => <section className="mech-step">
+  <h3><span>第{n}步</span>{t}<small>{d}</small>{src}</h3><div className="mech-items">{children}</div>{foot && <p className="muted">{foot}</p>}</section>
+const Item = ({ n, t, src, children }: { n: number; t: string; src?: ReactNode; children: ReactNode }) => <div className="mech-item"><b><i>{n}</i>{t}{src}</b><p>{children}</p></div>
 
 /** 具体门槛一律默认收起，页面先露出主干逻辑。 */
 function Tables({ m, module, children }: { m: Mechanisms; module: string; children?: ReactNode }) {
   return <div className="mech-tables">{m.tables.filter((t) => t.module === module).map((t) => (
     <details key={t.id}>
-      <summary><b>{t.title}</b> <span className="muted">{t.rows.length} 项</span></summary>
+      <summary><b>{t.title}</b> <span className="muted">{t.rows.length} 项</span><FileSrc file={t.file} /></summary>
       {t.note && <p className="muted">{t.note}</p>}
       <table className="grid"><tbody>{t.rows.map((r) => (
         <tr key={r.path}><td>{r.label}</td><td><b>{r.text}</b></td>
@@ -44,7 +53,7 @@ function Segment({ m }: { m: Mechanisms }) {
   const s = m.segmentation
   return <>
     <p>离线识别历史批次和在线导航用的是<b>同一个状态机、同一套判据</b>，所以历史上怎么切分，在线就怎么判断当前位置。</p>
-    <div className="toolbar"><h4>步序流转</h4><span className="muted">自上而下依次进行。点步序名，在本体浏览里看判据原文、规则和关联信号</span></div>
+    <div className="toolbar"><h4>步序流转<Src k="onto" f="sfc.yaml" /></h4><span className="muted">自上而下依次进行。点步序名，在本体浏览里看判据原文、规则和关联信号</span></div>
     <table className="grid mech-steps"><thead><tr><th>步序</th><th>类型</th><th>主导动作</th><th>什么时候进入下一步</th></tr></thead>
       <tbody>{s.steps.map((x) => (
         <tr key={x.id}>
@@ -55,17 +64,17 @@ function Segment({ m }: { m: Mechanisms }) {
             {x.permit && <div className="muted">在线时还要逐项核对 {x.permit.manual.length} 个人工项（{x.permit.manual.join('、')}），再点“进入主流程”</div>}</td>
         </tr>))}</tbody></table>
     <div className="mech-cards">
-      <div className="card"><h4>怎样算稳态 <Mark v="assumed" /></h4>{s.steady && <Crit c={s.steady} />}</div>
-      <div className="card"><h4>一轮从哪里到哪里</h4><ul>
+      <div className="card"><h4>怎样算稳态 <Mark v="assumed" /><Src k="onto" f="sfc.yaml" /></h4>{s.steady && <Crit c={s.steady} />}</div>
+      <div className="card"><h4>一轮从哪里到哪里<Src k="code" /></h4><ul>
         <li><b>开始</b>：处于循环步时，出现主导动作的那一刻。</li>
         <li><b>结束</b>：动作打破稳态后，重新达到稳态的起点。动作太小、没打破稳态的，按末次动作的时刻算。</li>
         <li><b>轮与轮之间的微调</b>：单独记录，不算新的一轮。</li>
         <li><b>负荷回退</b>：负荷持续低于本阶段下限时，回到负荷所在的阶段，按那里给建议。</li>
       </ul></div>
-      <div className="card"><h4>什么时候中止</h4>{s.abort && <Crit c={s.abort} />}<p className="muted">一旦成立，当前轮和当前步序立即结束，批次记为中止。</p></div>
+      <div className="card"><h4>什么时候中止<Src k="onto" f="sfc.yaml" /></h4>{s.abort && <Crit c={s.abort} />}<p className="muted">一旦成立，当前轮和当前步序立即结束，批次记为中止。</p></div>
     </div>
     <Tables m={m} module="segment" />
-    <details><summary><b>日志里的操作怎么认成动作</b> <span className="muted">{s.symbols.length} 条对应关系</span></summary>
+    <details><summary><b>日志里的操作怎么认成动作</b> <span className="muted">{s.symbols.length} 条对应关系</span><Src k="onto" f="sfc.yaml" /></summary>
       <p className="muted">先由位号找到所属回路，再看设定值是增大还是减小。</p>
       <table className="grid"><thead><tr><th>回路</th><th>变化</th><th>所在阶段</th><th>认作</th></tr></thead>
         <tbody>{s.symbols.map((x) => <tr key={x.symbol}><td>{x.loop}</td><td>{x.direction}</td><td>{x.in_block?.map(stepName).join('、') ?? '不限'}</td><td><b>{x.text}</b></td></tr>)}</tbody></table>
@@ -90,11 +99,11 @@ function Distill({ m }: { m: Mechanisms }) {
 
     <Step n="一" t="事先有什么" d="人工先给好 3 样东西" foot="程序只在这些给定的工艺积木里分析，不会凭空造出清单外的阶段或变量。具体位号由本体自动对应，不写死。">
       <Item n={1} t="历史数据">投料批次的秒级曲线，加上 DCS 操作日志。</Item>
-      <Item n={2} t="工艺底座（本体）">设备、回路和位号的对应关系，投料阶段划分，稳态判据，以及哪些回路动作算提量、跟燃料、调风门、调 DS。</Item>
-      <Item n={3} t="候选变量和门槛">要考察哪些工艺量（热值、负荷、COT、氧含量、压力等），以及最少要几个批次、几轮才算数。</Item>
+      <Item n={2} t="工艺底座" src={<Src k="onto" />}>设备、回路和位号的对应关系，投料阶段划分，稳态判据，以及哪些回路动作算提量、跟燃料、调风门、调 DS。</Item>
+      <Item n={3} t="候选变量和门槛" src={<Src k="conf" tip="variables.yaml、offline.yaml" />}>要考察哪些工艺量（热值、负荷、COT、氧含量、压力等），以及最少要几个批次、几轮才算数。</Item>
     </Step>
 
-    <Step n="二" t="提炼的时候怎么做" d="做法由程序从数据里发现，不是在写死的模板里填空">
+    <Step n="二" t="提炼的时候怎么做" d="做法由程序从数据里发现，不是在写死的模板里填空" src={<Src k="code" tip="其中的门槛在配置里" />}>
       <Item n={1} t="切段切轮">按阶段划分和稳态判据，把历史数据切成步序和一轮一轮的操作：主导动作开始，到重新稳定为止。</Item>
       <Item n={2} t="筛好坏">系统初筛，专家定性。做法只从<b>参考批次</b>学，风险从问题轮学，异常批次要先核实原因。</Item>
       <Item n={3} t="算实测、分性质">算出每轮的动作顺序、提量、燃料比例、延时、等待和 COT 跌幅，再按操作出现的频率和位置分三种：每轮必做（单轮级）、每阶段做一两次（阶段级）、遇到情况才做（事件级）。</Item>
@@ -114,7 +123,7 @@ function Distill({ m }: { m: Mechanisms }) {
     </Step>
 
     <div className="toolbar"><h4>细节和门槛</h4><span className="muted">点开查看，数值取自当前配置</span><Link to="/experiences">去经验库</Link></div>
-    <details className="mech-calc"><summary><b>单轮的核心数字怎么算出来</b> <span className="muted">动作顺序、提量、燃料跟进比例、跟进延时、轮后等待。一键提取用的是同一套算法</span></summary>
+    <details className="mech-calc"><summary><b>单轮的核心数字怎么算出来</b> <span className="muted">动作顺序、提量、燃料跟进比例、跟进延时、轮后等待。一键提取用的是同一套算法</span><Src k="code" /></summary>
       <p><b>先得到动作顺序：</b></p>
       <ol>
         <li>取本轮开始到结束之间的操作日志，去掉对应不上任何动作的记录（如报警确认、其他单元的操作）。</li>
@@ -129,7 +138,7 @@ function Distill({ m }: { m: Mechanisms }) {
       <p><b>要修改时：</b>改规则，文字自动更新；改文字，由 AI 列出差异，人确认后才采用。没接 AI 时改规则即可。</p>
       <p><b>归纳为草稿时：</b>参数用全部相同做法的轮重新统计，不沿用这一轮的数值。</p>
     </details>
-    <details className="mech-risk"><summary><b>风险经验在什么条件下生成</b> <span className="muted">一键提取和单轮提炼的条件略有不同</span></summary>
+    <details className="mech-risk"><summary><b>风险经验在什么条件下生成</b> <span className="muted">一键提取和单轮提炼的条件略有不同</span><Src k="code" /></summary>
       <ol>
         <li><b>找出问题轮</b>：参考或异常批次中标为“调整过量”“调整不足”的轮。异常批次没有这样的标注、但专家已核实原因时，停车的取最后一轮，其余取 COT 最低的那一轮。</li>
         <li><b>找出正常的上限</b>：同一阶段全部正常参考轮中，最大的单轮提量。</li>
@@ -139,7 +148,7 @@ function Distill({ m }: { m: Mechanisms }) {
       <p className="muted">风险经验同样是草稿，经专家确认、回放和发布后才在线提示，而且只提示，不改动建议。</p>
     </details>
     <Tables m={m} module="distill">
-      <details><summary><b>动态判断看哪些情况</b> <span className="muted">{m.judgements.length} 种</span></summary>
+      <details><summary><b>动态判断看哪些情况</b> <span className="muted">{m.judgements.length} 种</span><Src k="conf" f="offline.yaml" /></summary>
         <table className="grid"><thead><tr><th>情况</th><th>提示</th><th>适用做法</th><th>界限取自</th></tr></thead>
           <tbody>{m.judgements.map((j) => <tr key={j.name}><td>{j.name}</td><td><b>{j.advice}</b></td><td>{j.practices.join('、')}</td><td>{j.basis}</td></tr>)}</tbody></table>
       </details>
@@ -159,16 +168,16 @@ function Online({ m }: { m: Mechanisms }) {
       ['独立监护', '后台一直盯着历史风险、事件级操作的时机和动态偏离。全程只提建议，不自动执行。'],
     ]} />
     <div className="mech-cards two">
-      <div className="card"><h4>多条经验同时适用时怎么选</h4><RankRules />
+      <div className="card"><h4>多条经验同时适用时怎么选<Src k="code" /></h4><RankRules />
         <p>每次只给 <b>1 条主建议</b>{m.option_max > 0 && <>，最多附带 <b>{m.option_max} 条可选做法</b>（动作顺序与主建议不同的下一条）</>}。选用理由写在建议卡的“依据”里。</p></div>
-      <div className="card"><h4>没有合适的经验时</h4><ol>
+      <div className="card"><h4>没有合适的经验时<Src k="code" /></h4><ol>
         <li><b>有适用的经验</b>：按排序规则选一条，幅度取中位数。</li>
         <li><b>没有适用的经验</b>：退回该阶段的默认规则。</li>
         <li><b>默认规则也不适用</b>：不给数值建议，只列相似的历史案例供参考；连相似案例也没有，就提示人工判断。</li>
         <li><b>几条默认规则同时适用但动作不同</b>：视为规则冲突，不给建议，提示人工判断。</li>
       </ol></div>
     </div>
-    <h4>保护机制</h4>
+    <h4>保护机制<Src k="code" /></h4>
     <table className="grid"><thead><tr><th>情况</th><th>系统怎么做</th></tr></thead><tbody>
       <tr><td><b>预测会越过约束</b></td><td>压力余量不足或 COT 偏低时，自动生成一份备选并重新预测。前者减小提量、分两步执行；后者多补燃料，仍不够就让燃料与提量同步，再不够就先加燃料。其他越界只标出来，不生成备选</td></tr>
       <tr><td><b>预测不可信</b></td><td>不显示预测曲线，也不做越界校验，只给规则或经验建议，并写明原因</td></tr>
@@ -179,11 +188,11 @@ function Online({ m }: { m: Mechanisms }) {
       <tr><td><b>始终</b></td><td>导航只提建议，没有执行按钮；联锁由安全仪表系统独立动作，不受导航影响</td></tr>
     </tbody></table>
     <div className="toolbar"><h4>当前生效的规则与门槛</h4><Link to="/online">去在线导航</Link></div>
-    <details><summary><b>默认规则</b> <span className="muted">{m.rules.length} 条，其中 {loops.length} 条用于逐轮调整</span></summary>
+    <details><summary><b>默认规则</b> <span className="muted">{m.rules.length} 条，其中 {loops.length} 条用于逐轮调整</span><Src k="onto" f="rules.yaml" /></summary>
       {applies.map((t) => <p key={t} className="muted">逐轮调整的适用范围：{t}</p>)}
       <table className="grid"><tbody>{m.rules.map((r) => <tr key={r.id}><td>{stepNo(r.code)} {stepName(r.code)}</td><td>{r.text}</td><td>{r.loop && <Mark v="assumed" />}</td><td><Link to={onto(r.id)}>查看</Link></td></tr>)}</tbody></table>
     </details>
-    <details><summary><b>约束</b> <span className="muted">共 {c.total} 条：本炉联锁 {c.interlock}、跨炉 {c.cross}、规程限值 {c.procedure}</span></summary>
+    <details><summary><b>约束</b> <span className="muted">共 {c.total} 条：本炉联锁 {c.interlock}、跨炉 {c.cross}、规程限值 {c.procedure}</span><Src k="onto" f="constraints.yaml" /></summary>
       <p className="muted">黄区、红区是离限值还差多少时开始提醒 <Mark v="assumed" />，限值本身来自联锁和规程。</p>
       <table className="grid"><thead><tr><th>约束</th><th>限值</th><th>黄区余量</th><th>红区余量</th><th>越过后</th></tr></thead>
         <tbody>{c.items.map((i) => <tr key={i.id}><td><Link to={onto(i.id)}>{i.codes.length ? `${i.name.split('（')[0]}（${i.codes.map(stepName).join('、')}）` : human(i.name)}</Link></td>

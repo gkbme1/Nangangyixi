@@ -496,7 +496,7 @@ input.bound { width: 90px; }
 .linklike { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); cursor: pointer; text-align: left; } .linklike:hover { text-decoration: underline; }
 .onto-hop { margin-left: 14px; } .onto-exp .badge { margin-left: 0; } .onto .sfc-strip .chip { padding: 3px 7px; font-size: 13px; } .onto .sfc-strip { gap: 2px; } .topo-box .tag { margin-left: 6px; }
 /* 策略与机制第 2 页：三步主干 */
-.mech-step { margin: 14px 0; } .mech-step h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 15px; } .mech-step h3 span { padding: 1px 8px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 12px; } .mech-step h3 small { font-size: 13px; font-weight: 400; color: var(--text-2); }
+.mech-step { margin: 14px 0; } .mech-step h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 15px; } .mech-step h3 > span { padding: 1px 8px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 12px; } .mech-step h3 small { font-size: 13px; font-weight: 400; color: var(--text-2); }
 .mech-items { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } .mech-item { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fafbfc; } .mech-item.wide { grid-column: 1 / -1; }
 .mech-item i { margin-right: 6px; font-style: normal; color: var(--accent); } .mech-item p b { font-weight: 600; }
 .mech-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 4px 0 0; } .mech-kinds dt { font-weight: 600; } .mech-kinds dd { margin: 0; }
@@ -506,3 +506,6 @@ input.bound { width: 90px; }
 .mech-flow li { position: relative; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fafbfc; } .mech-flow b { display: block; } .mech-flow i { margin-right: 6px; font-style: normal; color: var(--accent); }
 .mech-flow li + li::before { content: '→'; position: absolute; left: -17px; top: 50%; transform: translateY(-50%); color: #a0a7b3; }
 @media (max-width: 1000px) { .mech-flow { grid-auto-flow: row; } .mech-flow li + li::before { left: 50%; top: -11px; transform: translate(-50%, -50%) rotate(90deg); } }
+/* 来源标签：左侧色条与第 4 页维护方式表同色 */
+.mech-src { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--line); border-left: 3px solid; border-radius: 3px; background: #fff; font-size: 11px; font-style: normal; font-weight: 400; line-height: 16px; white-space: nowrap; vertical-align: 1px; cursor: help; color: var(--text-2); }
+.src-onto { border-left-color: #257de0; } .src-conf { border-left-color: #f47230; } .src-code { border-left-color: #8a93a1; }
