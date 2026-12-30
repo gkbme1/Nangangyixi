@@ -422,6 +422,7 @@ from ..offline import validate as VAL          # noqa: E402
 from ..offline import cases as CA              # noqa: E402
 from ..offline import differ as DF             # noqa: E402
 from ..offline import evidence as EV           # noqa: E402
+from ..offline import stage as ST             # noqa: E402
 from ..offline import scenes as SC             # noqa: E402
 from ..offline import ops as OP                # noqa: E402
 from ..offline import scope as OS              # noqa: E402
@@ -608,6 +609,31 @@ def explain_difference(oid: str, kind: str):
     return _rated(run)
 
 
+_diagnosis: dict = {}                # 各阶段最近一次 AI 诊断，重启后清空
+
+
+def _brief(con, onto, rs, items, block: str) -> dict:
+    return ST.brief(con, onto, items, rs, block, DI._cache["key"])
+
+
+@router.get("/stages/{block}/brief")
+def stage_brief(block: str):
+    """阶段综合分析的四份底稿，由程序统计；带上最近一次 AI 诊断。"""
+    def run(con, onto, rs, items):
+        b, d = _brief(con, onto, rs, items, block), _diagnosis.get(block)
+        return {**b, "ai": LLM.public(), "diagnosis": d and {**d, "stale": d["sig"] != ST.signature(ST.payload(b, items))}}
+    return _rated(run)
+
+
+@router.post("/stages/{block}/diagnose")
+def stage_diagnose(block: str):
+    """AI 综合诊断：只发底稿，结果只作建议，不改经验。"""
+    def run(con, onto, rs, items):
+        _diagnosis[block] = ST.diagnose(_brief(con, onto, rs, items, block), items)
+        return {**_diagnosis[block], "stale": False}
+    return _rated(run)
+
+
 class AnswerIn(BaseModel):
     key: str = Field(max_length=80)
     text: str = Field("", max_length=500)
@@ -778,12 +804,13 @@ class AiIn(BaseModel):
     model: str = Field("", max_length=200)
     timeout_s: float = 60
     share_stats: bool = False                           # 是否允许把差异分析的统计结果发给 AI 解读
+    share_stage: bool = False                           # 是否允许把阶段综合分析的底稿发给 AI 诊断
     key: str | None = Field(None, max_length=1000)      # None 沿用已保存的，空串清除；不回显
 
 
 def _ai(d: AiIn, enabled: bool) -> dict:
     try:
-        return LLM.merge(enabled, d.base_url, d.model, d.timeout_s, d.key, d.share_stats)
+        return LLM.merge(enabled, d.base_url, d.model, d.timeout_s, d.key, d.share_stats, d.share_stage)
     except ValueError as e:
         raise HTTPException(400, str(e))
 

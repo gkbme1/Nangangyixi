@@ -50,16 +50,16 @@ def peers(item: dict, rounds: list[dict]) -> tuple[list[dict], list[dict], list[
 
 
 # ------------------------------------------------------------------ 工况状态
-def states(onto: Ontology, rounds: list[dict], block: str, key=None) -> dict[str, dict]:
-    """参考批次在本阶段第一轮开始之前的工况。{批次: {变量: 数值或取值}}；炉膛量取两炉膛中较高的。"""
+def states(onto: Ontology, rounds: list[dict], block: str, key=None, every: bool = False) -> dict[str, dict]:
+    """参考批次在本阶段第一轮开始之前的工况。{批次: {变量: 数值或取值}}；炉膛量取两炉膛中较高的。every：给进来的批次都算，不只参考批次。"""
     from . import evidence as EV
-    k = (key, onto.version, block, json.dumps(cfg(), sort_keys=True))
+    k = (key, onto.version, block, every, json.dumps(cfg(), sort_keys=True))
     if key is not None and k in _cache:
         return _cache[k]
     qs = {v: SI.quantities()[v] for v in cfg()["vars"]}
     sig = [("both(%s > 0)" if q.get("per") else "%s > 0") % q["expr"] for q in qs.values() if not q.get("values")]
     eng, first = Engine(onto), {}
-    for r in EV.reference(rounds):
+    for r in rounds if every else EV.reference(rounds):
         if r["block"] == block and (r["batch"] not in first or r["no"] < first[r["batch"]]["no"]):
             first[r["batch"]] = r
     pr, out = SI.Primer(eng, sig), {}
@@ -316,8 +316,12 @@ def explain(onto: Ontology, d: dict, item: dict) -> dict:
     out = {"reading": text(raw.get("reading")), "reasons": many(raw.get("reasons")), "questions": many(raw.get("questions"))}
     if not any(out.values()):
         raise ValueError("AI 返回的内容不完整，请重试")
+    return {**out, "unknown": unknown_numbers(data, [out["reading"], *out["reasons"], *out["questions"]]), "model": c["model"]}
+
+
+def unknown_numbers(data: dict, said: list[str]) -> list[str]:
+    """AI 的文字里，底稿中找不到的数值。"""
     from .distill import _nums
     have = {round(abs(x), 4) for x in _nums(json.dumps(data, ensure_ascii=False))}
     have |= {round(x * 100, 2) for x in have} | {float(i) for i in range(1, 4)}
-    said = _nums(" ".join([out["reading"], *out["reasons"], *out["questions"]]))
-    return {**out, "unknown": [f"{x:g}" for x in dict.fromkeys(said) if round(x, 4) not in have], "model": c["model"]}
+    return [f"{x:g}" for x in dict.fromkeys(_nums(" ".join(said))) if round(x, 4) not in have]

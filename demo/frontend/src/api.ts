@@ -211,6 +211,21 @@ export type Diff = { kind: 'amount' | 'order'; title: string; unit: string; para
   groups: { name: string; batches: { id: string; rounds: number; value: number | null }[]; params: Record<string, Stat> }[]
   compare: { var: string; label: string; unit: string | null; strength: number; chance: number; a: string; b: string }[] }
 export type DiffRead = { reading: string; reasons: string[]; questions: string[]; unknown: string[]; model: string }
+/** 阶段综合分析：程序统计的四份底稿，AI 诊断可选 */
+export type BriefBatch = { id: string; usage: 'reference' | 'abnormal'; state: Record<string, number | string | null>; hv_level: string; rounds: number; order: string; mixed: boolean
+  amount: number | null; amount_max: number; fuel_delay_s: number | null; cot_drop_max: number | null; settle_min: number | null; rework: number; over: number; under: number; trip: boolean; problem: boolean; items: string[] }
+export type StageDrafts = { block: string; name: string; amount: { param: string; unit: string; name: string }
+  items: { id: string; type: ExpItem['type']; status: string; level: string | null; level_set: boolean; credibility: string | null; batches: number }[]
+  overlaps: { rows: { items: string[]; type: string; relation: string; kind: string; rounds: number | null; text: string }[]; apart: string[][]; compared: number }
+  batches: BriefBatch[]; vars: { id: string; label: string; unit: string | null }[]
+  factors: { kind: string; title: string; verdict: string; text: string; groups: { name: string; batches: string[] }[]
+    rows: { var: string; label: string; unit: string | null; strength: number; chance: number; a: string; b: string; flag: string; used: boolean }[] }[]
+  gaps: { dims: { label: string; values: { value: string; batches: number; short: boolean }[] }[]; same: string[]; lost: string[]; ranges: { label: string; unit: string | null; min: number; max: number }[]
+    unrecorded: string[]; min_batches: number; questions: { text: string; items: string[] }[] }
+  ai: DistillSummary['ai']; diagnosis: Diagnosis | null }
+export type Diagnosis = { overall: string; overlaps: { items: string[]; advice: string; name: string; keep: string | null; reason: string; warn: string | null }[]
+  causes: { type: string; name: string; text: string; tests: { var: string; title: string; flag: string; strength: number; chance: number }[]; warn: string | null }[]
+  levels: { item: string; level: string; reason: string }[]; checks: string[]; unknown: string[]; dropped: number; model: string; ts: string; stale: boolean }
 export type CaseSupport = { batches: number; need: number; ok: boolean; others: number; list: { batch: string; no: number; feed_step: number; own: boolean }[] }
 export type CaseRecord = { initial: Record<string, number | string | null>; ops: { at_s: number; tag: string; action: string; old: number; new: number }[]
   measured: Record<string, number | null>; response: Response; result: OpResult; cot_min: number | null; support: CaseSupport; induced: string[] }
@@ -244,7 +259,7 @@ export type DistillRule = { kind: 'experience' | 'risk'; situation: Situation | 
 export type DistillFacts = { batch: string; round: string; kind: 'experience' | 'risk'; blocked: string | null; need_reference: boolean; others?: string[]; feed: boolean; measured: Record<string, number>
   units: Record<string, string>; feed_up: number; feed_limit: number | null; n_ops: number; n_used: number; n_unlabeled: number
   peers: { rounds: number; batches: number; params: Record<string, Stat | null> } }
-export type DistillSummary = { facts: DistillFacts; rule: DistillRule; text: string | null; errors: string[]; warnings: string[]; ai: { enabled: boolean; model?: string; host?: string; share_stats?: boolean } }
+export type DistillSummary = { facts: DistillFacts; rule: DistillRule; text: string | null; errors: string[]; warnings: string[]; ai: { enabled: boolean; model?: string; host?: string; share_stats?: boolean; share_stage?: boolean } }
 /** 文字总由规则写出；条件没填完时 text 为 null */
 export type DistillResult = { rule: DistillRule; errors: string[]; warnings: string[]; text: string | null }
 /** AI 从改过的文字解析出的规则，确认后才采用 */
@@ -257,8 +272,8 @@ export const distill = {
   save: (sid: number, rule: DistillRule) => send<ExpItem & { support: CaseSupport | null }>('POST', `/api/segments/${sid}/distill/save`, { rule }),
 }
 /** AI 设置：密钥只提交不回显；key 为 null 沿用已保存的，空串清除 */
-export type AiSettings = { enabled: boolean; base_url: string; model: string; timeout_s: number; share_stats: boolean; key_state: 'saved' | 'env' | 'unreadable' | 'none'; api_key_env: string }
-export type AiInput = Pick<AiSettings, 'enabled' | 'base_url' | 'model' | 'timeout_s' | 'share_stats'> & { key: string | null }
+export type AiSettings = { enabled: boolean; base_url: string; model: string; timeout_s: number; share_stats: boolean; share_stage: boolean; key_state: 'saved' | 'env' | 'unreadable' | 'none'; api_key_env: string }
+export type AiInput = Pick<AiSettings, 'enabled' | 'base_url' | 'model' | 'timeout_s' | 'share_stats' | 'share_stage'> & { key: string | null }
 export const ai = {
   get: () => get<AiSettings>('/api/admin/ai'),
   save: (d: AiInput) => send<AiSettings & { ai: DistillSummary['ai'] }>('POST', '/api/admin/ai', d),
@@ -291,6 +306,8 @@ export const exp = {
   choose: (id: string, group: number) => send<ExpItem>('POST', `/api/experiences/${id}/differ/choose`, { group }),
   split: (id: string, kind: string) => send<{ created: string[] }>('POST', `/api/experiences/${id}/differ/${kind}/split`),
   explain: (id: string, kind: string) => send<DiffRead>('POST', `/api/experiences/${id}/differ/${kind}/explain`),
+  brief: (block: string) => get<StageDrafts>(`/api/stages/${block}/brief`),
+  diagnose: (block: string) => send<Diagnosis>('POST', `/api/stages/${block}/diagnose`),
   scenes: () => get<Scenes>('/api/scenes'),
   status: (id: string, status: string, level?: string) => send('POST', `/api/experiences/${id}/status`, { status, level }),
   validate: () => send<Report>('POST', '/api/experiences/validate'),

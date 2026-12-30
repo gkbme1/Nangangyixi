@@ -512,3 +512,11 @@ input.bound { width: 90px; }
 
 .differ .diff { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 6px 0; } .differ .diff p { margin: 4px 0; } .differ td details summary { cursor: pointer; }
 .tag.v-ok { background: #e3f4ea; color: #00663f; } .tag.v-mid { background: #fff3d6; color: #7a4d00; } .ai-read { border-left: 3px solid var(--line); padding-left: 10px; margin-top: 6px; } .ai-read ul { margin: 2px 0 6px; padding-left: 18px; }
+
+/* 本阶段综合分析 */
+.stage-ops { margin: 6px 0; }
+.stage-brief .scroll-x { overflow-x: auto; } .stage-brief .sep { border-left: 1px solid #f0f2f5; } .stage-brief tr.bad td { background: #fdf3f2; }
+.stage-brief .diff { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 6px 0; } .stage-brief p { margin: 6px 0; } .stage-brief .tabs { margin: 8px 0; }
+table.grid.wrap td { white-space: normal; vertical-align: top; } table.grid.wrap td.nowrap { white-space: nowrap; }
+.tag.v-bad { background: #fde8e6; color: #9b1c12; margin-left: 6px; }
+a.btn { text-decoration: none; color: inherit; display: inline-block; }

@@ -66,6 +66,7 @@ export default function ComparePage() {
         <span>步序</span>
         {blocks.map((b) => <button key={b} className={`chip ${b === block ? 'on' : ''}`} onClick={() => setSp({ block: b, batches: sel.join(',') })}>{stepLabel(b)}</button>)}
         {loading && <span className="muted">计算中…</span>}
+        <span className="spacer" /><Link className="btn" to={`/experiences?stage=${block}&brief=1`}>本阶段综合分析</Link>
       </div>
       <div className="panel batch-pick">
         <span className="muted">批次（最多 8 个，颜色跟随批次）：</span>

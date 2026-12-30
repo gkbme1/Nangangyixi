@@ -95,7 +95,7 @@ const CALC: [string, ReactNode, string][] = [
 function Distill({ m }: { m: Mechanisms }) {
   const skip = m.tables.flatMap((t) => t.rows).find((r) => r.path === 'extract.exclude_log_labels')?.text.split('、').map((x) => `“${x}”`).join('')
   return <>
-    <p className="mech-key"><b>经验提炼全程由固定的统计程序完成，不依赖大模型。</b>同样的数据得到同样的结果。AI 是可选的辅助，默认关闭，只用在两处：把手工改写的文字译成规则改动，交人确认；把做法差异的统计结果讲成工艺语言，供专家参考。</p>
+    <p className="mech-key"><b>经验提炼全程由固定的统计程序完成，不依赖大模型。</b>同样的数据得到同样的结果。AI 是可选的辅助，默认关闭，只用在三处：把手工改写的文字译成规则改动，交人确认；把做法差异的统计结果讲成工艺语言；通看一个阶段的统计底稿，给出整理建议。后两处只供专家参考，不改经验。</p>
 
     <Step n="一" t="事先有什么" d="人工先给好 3 样东西" foot="程序只在这些给定的工艺积木里分析，不会凭空造出清单外的阶段或变量。具体位号由本体自动对应，不写死。">
       <Item n={1} t="历史数据">投料批次的秒级曲线，加上 DCS 操作日志。</Item>

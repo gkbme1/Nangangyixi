@@ -42,7 +42,34 @@ def narrower(b: str | None, a: str | None, eng=None) -> bool:
     return implies(b, a, eng) and not implies(a, b, eng)
 
 
+def disjoint(b: str | None, a: str | None, eng=None) -> bool:
+    """b 与 a 不可能同时成立（能证明才返回 True）。"""
+    if not a or not b:
+        return False
+    try:
+        return _apart(_tree(b, eng), _tree(a, eng))
+    except SyntaxError:
+        return False
+
+
 # ------------------------------------------------------------------ 推断
+def _apart(b, a) -> bool:
+    for x, y in ((b, a), (a, b)):
+        if isinstance(x, tuple) and x[0] == "or":
+            return all(_apart(i, y) for i in x[1])
+    for x, y in ((b, a), (a, b)):
+        if isinstance(x, tuple):
+            return any(_apart(i, y) for i in x[1])
+    if b.q is None or b.q != a.q or b.window != a.window or "any" in (a.scope, b.scope) and "both" not in (a.scope, b.scope):
+        return False                          # 两边都是“任一炉膛”时，可以各在一个炉膛成立
+    if b.eq is not None or a.eq is not None:
+        return b.eq is not None and (b.eq == a.ne or a.eq is not None and a.eq != b.eq) or a.eq is not None and a.eq == b.ne
+    for lo, hi in ((b.lo, a.hi), (a.lo, b.hi)):
+        if lo[0] > hi[0] or lo[0] == hi[0] and not (lo[1] and hi[1]):
+            return True
+    return False
+
+
 def _imp(b, a) -> bool:
     if isinstance(a, tuple) and a[0] == "and":
         return all(_imp(b, x) for x in a[1])

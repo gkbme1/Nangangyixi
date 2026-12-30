@@ -7,6 +7,7 @@ import { exp, type Assess, type ExpItem, type Report, type Stat } from '../api'
 import { STAGE_COLOR } from '../lib/viz'
 import { getStages, stageOf, stepName, stepNo } from '../lib/steps'
 import { Differ } from '../components/Differ'
+import { StageBrief } from '../components/StageBrief'
 import { Card11, OpDetail, SCOPES, ScopePanel, ScopeTag } from '../components/OpScope'
 import { RankRules } from '../components/RankRules'
 import { CaseDetail, Credibility, KIND, OpResultView, Questions, ResponseTable } from '../components/Evidence'
@@ -18,9 +19,12 @@ const EFFECT: Record<string, string> = { cot_drop_max: 'COT 最大跌幅 ℃', s
 
 /** 经验库（§8.5 第 7 条、§10）：提取 → 编辑 / 确认 / 驳回 → 回放验证并发布。 */
 const GROUPS: ExpItem['type'][] = ['Experience', 'OpExperience', 'StateJudgement', 'RiskPattern', 'Case']
+/** 有逐轮操作的步序，才有批次间可比的做法 */
+const LOOPS = ['A', 'B', 'C', 'D']
 const colorOf = (c: string) => ({ '--c': STAGE_COLOR[stageOf(c)?.color ?? 'gray'] }) as React.CSSProperties
 
 export default function ExperiencesPage() {
+  const sp = useSearchParams()[0]
   const [items, setItems] = useState<ExpItem[]>([])
   const [ver, setVer] = useState<string | null>(null)
   const [nRef, setNRef] = useState<number | null>(null)
@@ -30,11 +34,12 @@ export default function ExperiencesPage() {
   const [tab, setTab] = useState('all')
   const [kind, setKind] = useState('all')
   const [scope, setScope] = useState('all')
-  const [stage, setStage] = useState('all')
+  const [stage, setStage] = useState(sp.get('stage') ?? 'all')
   const [showOps, setShowOps] = useState(false)
   const [nExtract, setNExtract] = useState(0)
   const [rate, setRate] = useState<Record<string, Assess> | null>(null)
-  const [selId, setSelId] = useState<string | null>(useSearchParams()[0].get('id'))
+  const [selId, setSelId] = useState<string | null>(sp.get('id'))
+  const [brief, setBrief] = useState(sp.get('brief') === '1')
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
@@ -116,6 +121,9 @@ export default function ExperiencesPage() {
           return <button key={c} data-code={c} className={`stage-tab ${cur === c ? 'on' : ''}`} style={colorOf(c)} aria-pressed={cur === c} disabled={!n} onClick={() => pick(c)}>
             <b>{stepNo(c)}</b><span>{stepName(c)}</span><small>{n ? `${n} 条` : '暂无'}{r > 0 && <em> · 风险 {r}</em>}</small></button> })}
       </div>
+      {tab !== 'case' && LOOPS.includes(cur) && <div className="toolbar small stage-ops"><button className="btn" onClick={() => setBrief(true)}>本阶段综合分析</button>
+        <span className="muted">把本阶段的全部经验和批次放在一起看：哪些重叠或矛盾，差异可能来自哪里，还缺什么证据。</span></div>}
+      {brief && LOOPS.includes(cur) && <StageBrief block={cur} onClose={() => setBrief(false)} onOpen={(id) => { setBrief(false); setTab('all'); setKind('all'); setScope('all'); setSelId(id) }} />}
       <div className="exp-main">
         <div className="panel exp-list">
           {!shown.length && <p className="muted">{tab === 'case' ? '还没有历史案例。在批次详情选中一轮，点“提炼成经验”。' : items.length ? '没有符合筛选的经验。' : '还没有经验。先在批次页面识别、标注，然后点“一键提取”。'}</p>}

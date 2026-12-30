@@ -20,7 +20,7 @@ import yaml
 
 from .. import paths
 
-DEFAULTS = {"enabled": False, "base_url": "", "model": "", "api_key_env": "FEEDNAV_AI_KEY", "timeout_s": 60, "share_stats": False}
+DEFAULTS = {"enabled": False, "base_url": "", "model": "", "api_key_env": "FEEDNAV_AI_KEY", "timeout_s": 60, "share_stats": False, "share_stage": False}
 TIMEOUT = (5, 300)
 
 
@@ -110,22 +110,22 @@ def settings() -> dict:
 def config() -> dict:
     """实际使用的设置：地址或模型没填全视为未开启。"""
     d = settings()
-    d["share_stats"] = d["share_stats"] is True
+    d["share_stats"], d["share_stage"] = d["share_stats"] is True, d["share_stage"] is True
     d["enabled"] = bool(d["enabled"] is True and d["model"] and _origin(d["base_url"]).startswith(("http://", "https://")))
     return d
 
 
 def public() -> dict:
     c = config()
-    return {"enabled": True, "model": c["model"], "host": urlsplit(c["base_url"]).netloc, "share_stats": c["share_stats"]} if c["enabled"] else {"enabled": False}
+    return {"enabled": True, "model": c["model"], "host": urlsplit(c["base_url"]).netloc, "share_stats": c["share_stats"], "share_stage": c["share_stage"]} if c["enabled"] else {"enabled": False}
 
 
 def admin_view() -> dict:
     s = settings()
-    return {k: s[k] for k in ("enabled", "base_url", "model", "timeout_s", "share_stats", "key_state", "api_key_env")}
+    return {k: s[k] for k in ("enabled", "base_url", "model", "timeout_s", "share_stats", "share_stage", "key_state", "api_key_env")}
 
 
-def merge(enabled: bool, base_url: str, model: str, timeout_s: float, key: str | None, share_stats: bool = False) -> dict:
+def merge(enabled: bool, base_url: str, model: str, timeout_s: float, key: str | None, share_stats: bool = False, share_stage: bool = False) -> dict:
     """校验界面提交的设置。key：None 沿用原来的，空串清除。换了服务地址不沿用，免得密钥发给别的服务。"""
     url = re.sub(r"/+(chat/completions/*)?$", "", base_url.strip())
     model = model.strip()
@@ -147,7 +147,7 @@ def merge(enabled: bool, base_url: str, model: str, timeout_s: float, key: str |
         if not re.fullmatch(r"[!-~]*", key):
             raise ValueError("密钥里有空格或非英文字符，请重新复制")
     old = settings()
-    c = {"enabled": enabled, "base_url": url, "model": model, "timeout_s": timeout_s, "share_stats": share_stats}
+    c = {"enabled": enabled, "base_url": url, "model": model, "timeout_s": timeout_s, "share_stats": share_stats, "share_stage": share_stage}
     same = _origin(url) == _origin(old["base_url"])
     c["api_key_env"] = old["api_key_env"] if same or not old["base_url"] else ""       # 换了服务也不再取环境变量
     if key:
@@ -160,7 +160,7 @@ def merge(enabled: bool, base_url: str, model: str, timeout_s: float, key: str |
 
 def save(c: dict) -> None:
     p = _local()
-    d = {k: c[k] for k in ("enabled", "base_url", "model", "timeout_s", "share_stats", "api_key_env")}
+    d = {k: c[k] for k in ("enabled", "base_url", "model", "timeout_s", "share_stats", "share_stage", "api_key_env")}
     if c["key_state"] == "saved":
         d |= {"key": _seal(c["key"]), "key_for": _origin(c["base_url"])}
     elif c["key_state"] == "unreadable":            # 换回原来的 Windows 用户还能用
