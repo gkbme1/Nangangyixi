@@ -6,13 +6,14 @@ import { SYMBOL_TEXT } from '../lib/useNav'
 import { PARAM } from '../pages/Experiences'
 import { useConn } from '../lib/conn'
 import { AiDialog } from './AiSettings'
+import { Help } from './Help'
 import { Modal } from './Review'
 import { SituationEditor } from './Situation'
 
 const num = (v: number | null | undefined) => (v == null ? '—' : String(+v.toFixed(2)))
 
 /**
- * 单轮提炼：系统同时给出规则和由规则写出的总结 → 历史案例（问题轮为风险经验草稿）。
+ * 单轮提取：系统同时给出规则和由规则写出的总结 → 历史案例（问题轮为风险经验）。
  * 规则是唯一来源：改表单后文字自动刷新；改文字要由 AI 解析，列出差异，用户确认后才采用。没接 AI 时文字只读。
  */
 export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClose }: {
@@ -76,10 +77,10 @@ export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClo
   const val = (v: string) => (v === '' ? null : +v)
 
   return (
-    <Modal wide title={`提炼成经验：${batch} ${roundLabel(seg.code)}`} onClose={onClose}>
+    <Modal wide title={`提取成经验：${batch} ${roundLabel(seg.code)}`} onClose={onClose}>
       {f && <p className="muted">
-        {risk ? <span className="tag">风险经验</span> : <span className="tag">历史案例</span>}　本轮 {f.n_ops} 条操作，采用 {f.n_used} 条（标为“不相关 / 不确定”的不采用）
-        {f.n_unlabeled > 0 && <b className="warn-text">；其中 {f.n_unlabeled} 条还没有确认标注，建议先在右侧日志里确认</b>}</p>}
+        {risk ? <span className="tag">风险经验</span> : <span className="tag">历史案例</span>}　本轮 {f.n_ops} 条操作，采用 {f.n_used} 条
+        {f.n_unlabeled > 0 && <b className="warn-text">；其中 {f.n_unlabeled} 条还没有确认标注，建议先确认</b>}</p>}
       {f?.blocked && <p className="error">现在只能预览，不能保存：{f.blocked}</p>}
       {f?.need_reference && <div className="distill-usage">
         {review && review.usage !== 'pending' && <p>这个批次目前已确定为<b>{USAGE_TEXT[review.usage]}</b>{review.reason && `（${review.reason}）`}，点下面的按钮会改掉它。</p>}
@@ -89,19 +90,17 @@ export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClo
         <div className="toolbar small">
           <input aria-label="确定理由" placeholder="理由（选填）" value={reason} onChange={(e) => setReason(e.target.value)} />
           <button className={`btn ${prescreen?.suggest === 'reference' ? 'primary' : ''}`} disabled={!!busy} onClick={setReference}>确定为参考批次</button>
-          <span className="muted">整个批次都会作为参考，用于提取经验；如属异常或要排除，请关闭弹窗后在“批次用途”里确定</span>
+          <span className="muted">整个批次都会用于提取经验</span>
         </div>
       </div>}
       {refNo > 0 && !saved && <p className="ok">✓ {batch} 已确定为参考批次{!f?.blocked && '，可以保存了'}</p>}
 
-      <div className="section-title">1 操作总结 {sum && <span className="muted">由下面的规则自动写出{pending && '，正在更新…'}</span>}</div>
+      <div className="section-title">1 操作总结 {sum && <span className="muted">{pending && '正在更新…'}</span>} {sum && <Help>由下面的规则自动写出。{aiOn ? `可以改文字，再让 AI 更新规则（只把这段文字发送到 ${sum.ai.host}）；也可以改规则，文字自动更新。` : `要修改请改下面的规则，文字会自动更新。接入 AI 后也可以改文字${admin ? '' : '（在本机客户端设置）'}。`}</Help>}</div>
       <textarea className="distill-text" aria-label="操作总结" rows={3} value={text} readOnly={!aiOn || pending || !!prop || res?.text === null} disabled={!sum || !!saved || !!busy} onChange={(e) => setText(e.target.value)} />
       <div className="toolbar small">
         {aiOn && !prop && <button className={`btn ${typed ? 'primary' : ''}`} disabled={!!busy || !typed || !text.trim() || !!saved} onClick={() => run('AI 正在解析文字…', async () => setProp(await distill.review(seg.id, text, rule!)))}>让 AI 更新规则</button>}
         {typed && !prop && <button className="btn" disabled={!!busy} onClick={() => setText(res!.text!)}>撤销文字修改</button>}
         {changed && !typed && !saved && <button className="btn" disabled={!!busy} onClick={generate}>恢复系统生成</button>}
-        {sum && <span className="muted">{aiOn ? `可以直接改文字，再让 AI 更新规则（只把这段文字发送到 ${sum.ai.host}）；也可以改下面的规则，文字自动更新`
-          : `要修改请直接改下面的规则，文字会自动更新。接入 AI 后也可以改文字${admin ? '' : '（在本机客户端设置）'}`}</span>}
         {sum && admin && !saved && <button className="btn small" disabled={!!busy} onClick={() => setAiOpen(true)}>AI 设置</button>}
         {busy && <span className="muted">{busy}</span>}
       </div>
@@ -153,18 +152,18 @@ export function DistillDialog({ seg, batch, review, prescreen, onReviewed, onClo
       </>}
       {aiOpen && <AiDialog onClose={() => setAiOpen(false)} onSaved={(x) => setSum((s) => s && { ...s, ai: x })} />}
       {err && <p className="error">{err}</p>}
-      {saved ? (risk ? <p className="ok">已存为风险经验草稿 {saved.id}。<Link to={`/experiences?id=${encodeURIComponent(saved.id)}`}>去经验库确认、回放验证并发布</Link></p> : <>
+      {saved ? (risk ? <p className="ok">已存为风险经验 {saved.id}。<Link to={`/experiences?id=${encodeURIComponent(saved.id)}`}>去经验库确认</Link></p> : <>
         <p className="ok">已存为历史案例 {saved.id}。<Link to={`/experiences?id=${encodeURIComponent(saved.id)}`}>到经验库查看</Link></p>
         {saved.support && !induced && (saved.support.ok ? <div className="toolbar small">
           <span>同样条件、同样动作顺序的做法还出现在另外 <b>{saved.support.others}</b> 个参考批次，共 {saved.support.list.length} 轮，可以归纳为候选经验：参数用这些轮的统计值，不用本轮的数值。</span>
           <button className="btn primary" disabled={!!busy} onClick={() => run('正在归纳…', async () => setInduced(await exp.induce(saved.id)))}>归纳为候选经验</button></div>
           : <p className="warn-text">△ 目前只有 {saved.support.batches} 个参考批次有这种做法，至少要 {saved.support.need} 个才能归纳为候选经验。案例会保留，以后有新批次可在经验库再归纳。</p>)}
-        {induced && <p className="ok">已归纳为候选经验 {induced.id}（草稿）。<Link to={`/experiences?id=${encodeURIComponent(induced.id)}`}>去经验库核对、确认</Link></p>}
+        {induced && <p className="ok">已归纳为候选经验 {induced.id}。<Link to={`/experiences?id=${encodeURIComponent(induced.id)}`}>去经验库核对、确认</Link></p>}
       </>) :
         <div className="toolbar small">
           <button className="btn primary" disabled={!!busy || !rule || pending || typed || !!prop || !!f?.blocked || res!.errors.length > 0}
-            onClick={() => run('正在保存…', async () => setSaved(await distill.save(seg.id, rule!)))}>{risk ? '存为风险经验草稿' : '存为历史案例'}</button>
-          <span className="muted">{risk ? '草稿不会用于在线提示，要在经验库确认并通过回放验证后才发布' : '单轮只说明这样做过一次，不直接作为经验；至少两个批次有相似做法才能归纳'}</span>
+            onClick={() => run('正在保存…', async () => setSaved(await distill.save(seg.id, rule!)))}>{risk ? '存为风险经验' : '存为历史案例'}</button>
+          <span className="muted">{risk ? '确认、发布后才在线提示' : '至少两个批次有相似做法，才能归纳为经验'}</span>
         </div>}
     </Modal>
   )

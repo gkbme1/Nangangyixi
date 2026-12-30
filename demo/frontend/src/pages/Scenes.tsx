@@ -1,3 +1,4 @@
+import { Help } from '../components/Help'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type Assess, type ExpItem, type Scene, type Scenes } from '../api'
@@ -6,7 +7,7 @@ import { Card11 } from '../components/OpScope'
 import { human } from '../lib/steps'
 import { STATUS } from './Experiences'
 
-/** 工况场景：场景定义 → 历史样本 → 对应经验；示例、提炼过程、可信程度机制与待确认事项。 */
+/** 工况场景：场景定义 → 历史样本 → 对应经验；示例、提取过程、可信程度机制与待确认事项。 */
 const STATE: Record<string, string> = { 有样本: 'ok', 样本少: 'few', 数据不足: 'none', 定不出判据: 'none' }
 const ORDER: Record<string, number> = { published: 0, confirmed: 1, draft: 2, case: 3 }
 const link = (id: string) => `/experiences?id=${encodeURIComponent(id)}`
@@ -31,11 +32,10 @@ export default function ScenesPage() {
   const best = (t: ExpItem['type']) => live.filter((i) => i.type === t).sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || a.attrs.bind_to.localeCompare(b.attrs.bind_to) || (rate[b.id]?.batches ?? 0) - (rate[a.id]?.batches ?? 0))[0]
   return (
     <div className="page scenes">
-      {d.note && <p className="scene-note">△ {d.note}</p>}
+      <div className="toolbar"><Link to="/experiences" className="muted">← 经验库</Link><h2>工况场景</h2>{d.note && <Help>{d.note}</Help>}</div>
       <div className="toolbar">
         <button className={`chip ${cat === '' ? 'on' : ''}`} onClick={() => setCat('')}>全部场景 <small className="muted">{d.scenes.length}</small></button>
         {d.categories.map((c) => <button key={c.id} className={`chip ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(c.id)}>{c.name}</button>)}
-        <span className="muted">参考批次 {d.counts.batches} 个、{d.counts.rounds} 轮；历史案例 {d.counts.cases}、工况适用型 {d.counts.experiences}、动态判断型 {d.counts.judgements}、风险经验 {d.counts.risks}、操作时机型 {d.counts.ops}、历史操作事实 {d.counts.facts}</span>
       </div>
       <div className="scene-main">
         <div className="panel scene-list">
@@ -51,6 +51,7 @@ export default function ScenesPage() {
         <div className="panel scene-detail">{sel ? <SceneDetail s={sel} min={d.min_batches} /> : <p className="muted">选中一个场景查看定义和对应经验。</p>}</div>
       </div>
 
+      <details className="scene-more"><summary>工况覆盖范围、待现场确认的事项、经验的来历和分级</summary>
       <div className="scene-grid">
         <div className="panel"><h3 className="card-title">历史中实际出现过的工况组合</h3>
           <p className="muted">只列出现过的，没列出的组合没有数据，不推测。</p>
@@ -87,6 +88,7 @@ export default function ScenesPage() {
           {d.questions.length > 0 && <details><summary>各条经验里还没有答复的问题（{d.questions.length}）</summary>
             <ul className="questions">{d.questions.map((q) => <li key={q.text}>{human(q.text)} {q.items.slice(0, 4).map((i) => <Link key={i} className="exp-link" to={link(i)}>{i}</Link>)}{q.items.length > 4 && <span className="muted">等 {q.items.length} 条</span>}</li>)}</ul></details>}</div>
       </div>
+      </details>
     </div>
   )
 }

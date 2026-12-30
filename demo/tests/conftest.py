@@ -8,7 +8,7 @@ from backend.tools import gen_history
 
 @pytest.fixture(scope="session", autouse=True)
 def own_extract_setup(tmp_path_factory):
-    """测试不读、也不改本机保存的“提炼设置”。"""
+    """测试不读、也不改本机保存的“提取设置”。"""
     f, mp = tmp_path_factory.mktemp("setup") / "extract.local.yaml", pytest.MonkeyPatch()
     mp.setattr(setup, "file", lambda: f)
     yield f

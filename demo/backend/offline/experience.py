@@ -287,12 +287,12 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
             layers = [(hv, [r for r in rs if r["hv_level"] == hv]) for hv in HV_ALL]
             layers = [(hv, lr) for hv, lr in layers if lr and ok(lr)]
             by = cfg.get("layer_by", ["hv_level"])
-            if "hv_level" not in by:                                 # 提炼设置里选了不按热值分
+            if "hv_level" not in by:                                 # 提取设置里选了不按热值分
                 layers = []
             rest = [hv for hv in HV_ALL if hv not in {h for h, _ in layers}]
             groups = [(hv, HV_CODE[hv], f"hv_level == '{hv}'", lr, False) for hv, lr in layers]
             if rest == HV_ALL:
-                groups.append(("不分", "P", "", rs, True if "hv_level" in by else cfg.get("pooled_off_note", "（按提炼设置，参数不分热值统计）")))   # 各热值都不够：不分热值
+                groups.append(("不分", "P", "", rs, True if "hv_level" in by else cfg.get("pooled_off_note", "（按提取设置，参数不分热值统计）")))   # 各热值都不够：不分热值
             elif rest:
                 cond = " or ".join(f"hv_level == '{h}'" for h in rest)
                 groups.append(("/".join(rest), "P", f"({cond})" if len(rest) > 1 else cond, rs, True))
@@ -376,7 +376,7 @@ def save_drafts(con: sqlite3.Connection, items: list[dict]) -> dict:
                 "AND (json_extract(data_json, '$.attrs.trigger_by') IS NULL OR id || json_extract(data_json, '$.attrs.op_scope') NOT IN (%s))"
                 % ",".join("?" * len(items)), (V.WORKING, *(i["id"] + str(i["attrs"].get("op_scope")) for i in items)))
     con.execute("DELETE FROM onto_object WHERE version=? AND status='draft' AND type != 'OpExperience' "
-                "AND COALESCE(json_extract(data_json, '$.attrs.origin'), '') NOT IN ('round', 'case', 'diff')", (V.WORKING,))      # 单轮提炼、由案例归纳的草稿不受影响
+                "AND COALESCE(json_extract(data_json, '$.attrs.origin'), '') NOT IN ('round', 'case', 'diff')", (V.WORKING,))      # 单轮提取、由案例归纳的草稿不受影响
     created, kept = [], []
     for it in items:
         if _row(con, it["id"]):
@@ -450,7 +450,7 @@ def update(con: sqlite3.Connection, oid: str, changes: dict, user: str | None = 
     changes = dict(changes)
     if d["type"] == "Case":
         if set(changes) - {"text"}:
-            raise ValueError("历史案例是实际发生的记录，只能改文字说明；要改条件，请回到批次详情重新提炼这一轮")
+            raise ValueError("历史案例是实际发生的记录，只能改文字说明；要改条件，请回到批次详情重新提取这一轮")
     if "bound" in changes:
         from . import judge
         if d["type"] != "StateJudgement":

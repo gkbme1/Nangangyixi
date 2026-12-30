@@ -287,7 +287,7 @@ class Describer:
             q = self.off["situation"]["quantities"].get(k, {})
             add(f"已确认的{q.get('label', k)}范围", f"{num(v[0])}～{num(v[1])}")
         add("确认人", pop("confirmed_by"))
-        add("提炼人", pop("distilled_by"))
+        add("提取人", pop("distilled_by"))
         add("提取时的本体版本", pop("extracted_from"))
         # 已在关系、总结或上面各项里体现的内部字段
         for k in ("bind_to", "acts_on", "acts_on_kinds", "sources", "hv_level", "pooled", "origin", "kind", "practice", "who", "log", "holdout", "value", "tpl",

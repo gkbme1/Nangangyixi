@@ -223,7 +223,7 @@ def choose(con: sqlite3.Connection, item: dict, group: int, rounds: list[dict], 
     """参数换成这一组的统计值，记为专家确认值；文字没有手工改过时一并重写。"""
     from . import evidence as EV
     if item["type"] != "Experience" or item["status"] not in ("draft", "confirmed"):
-        raise ValueError("只有草稿和已确认的单轮做法可以选")
+        raise ValueError("只有待确认和已确认的单轮做法可以选")
     rs = EV.of_item(item, rounds)
     parts = X.amount_groups(rs) if rs else []
     if not 0 <= group < len(parts) or len(parts) < 2:

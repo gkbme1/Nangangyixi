@@ -2,12 +2,13 @@ import { roundLabel, stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { STRATEGY_TEXT, offline, type BatchRow, type RoundFeat } from '../api'
+import { Help } from '../components/Help'
 import { EChart } from '../components/EChart'
 import { GRID, RESULT_LABEL, SERIES, TEXT2 } from '../lib/viz'
 
 type Data = Awaited<ReturnType<typeof offline.compare>>
 
-/** 跨批次对比（§8.4）：同一循环块各轮按起点对齐叠加；动作骨架归类；每轮参数与效果。 */
+/** 批次对比（§8.4）：同一循环块各轮按起点对齐叠加；动作骨架归类；每轮参数与效果。 */
 export default function ComparePage() {
   const [sp, setSp] = useSearchParams()
   const [all, setAll] = useState<BatchRow[]>([])
@@ -18,10 +19,11 @@ export default function ComparePage() {
   const block = sp.get('block') ?? 'A'
   const sel = (sp.get('batches') ?? '').split(',').filter(Boolean)
 
-  useEffect(() => { offline.batches().then((b) => {
+  useEffect(() => { let gone = false; offline.batches().then((b) => {
+    if (gone) return                                            // 已经切到别的页面，不要再改地址把人拉回来
     setAll(b)
-    if (!sp.get('batches')) setSp({ block, batches: b.filter((x) => x.result !== 'trip').slice(0, 4).map((x) => x.id).join(',') })
-  }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!sp.get('batches')) setSp({ block, batches: b.filter((x) => x.result !== 'trip').slice(0, 4).map((x) => x.id).join(',') }, { replace: true })
+  }); return () => { gone = true } }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!sel.length) { setData(null); return }
@@ -61,15 +63,15 @@ export default function ComparePage() {
   return (
     <div className="page">
       <div className="toolbar">
-        <Link to="/batches" className="muted">← 批次总览</Link>
-        <h2>跨批次对比</h2>
+        <Link to="/batches" className="muted">← 历史批次</Link>
+        <h2>批次对比</h2>
         <span>步序</span>
         {blocks.map((b) => <button key={b} className={`chip ${b === block ? 'on' : ''}`} onClick={() => setSp({ block: b, batches: sel.join(',') })}>{stepLabel(b)}</button>)}
         {loading && <span className="muted">计算中…</span>}
         <span className="spacer" /><Link className="btn" to={`/experiences?stage=${block}&brief=1`}>本阶段综合分析</Link>
       </div>
       <div className="panel batch-pick">
-        <span className="muted">批次（最多 8 个，颜色跟随批次）：</span>
+        <span className="muted">批次（最多 8 个）</span>
         {all.map((b) => (
           <button key={b.id} className={`chip small ${sel.includes(b.id) ? 'on' : ''}`} onClick={() => toggle(b.id)}>
             {sel.includes(b.id) && <i className="swatch" style={{ background: colorOf(b.id) }} />} {b.id}
@@ -83,9 +85,9 @@ export default function ComparePage() {
         </div>
         <div className="cmp-bottom">
           <div className="panel">
-            <b>动作骨架</b> <span className="muted">（轮内动作符号去重后的顺序；点击只看这一类）</span>
+            <b>动作顺序</b> <Help>一轮内的动作去掉重复后的先后顺序。点一行，只看这一类。</Help>
             <table className="grid">
-              <thead><tr><th>骨架</th><th className="num">轮数</th></tr></thead>
+              <thead><tr><th>顺序</th><th className="num">轮数</th></tr></thead>
               <tbody>{data.skeletons.map((s) => (
                 <tr key={s.skeleton} className={`clickable ${hiSkel === s.skeleton ? 'cur' : ''}`} onClick={() => setHiSkel(hiSkel === s.skeleton ? null : s.skeleton)}>
                   <td>{s.skeleton.split('→').map((x, i) => <span key={i}>{i > 0 && <span className="arrow"> → </span>}<span className="tag">{x}</span></span>)}</td>
@@ -93,9 +95,9 @@ export default function ComparePage() {
             </table>
           </div>
           <div className="panel">
-            <b>每轮参数与效果</b> <span className="muted">（{rounds.length} 轮）</span>
+            <b>每轮参数与效果</b> <Help>跟进 s：首个燃料动作相对首个提量动作的时间，负值表示先加燃料。</Help> <span className="muted">（{rounds.length} 轮）</span>
             <table className="grid">
-              <thead><tr><th>批次</th><th>轮</th><th>骨架</th><th className="num">提量 t/h</th><th className="num">燃料 %</th><th className="num">燃料/提量</th>
+              <thead><tr><th>批次</th><th>轮</th><th>顺序</th><th className="num">提量 t/h</th><th className="num">燃料 %</th><th className="num">燃料/提量</th>
                 <th className="num">跟进 s</th><th className="num">回稳 min</th><th className="num">轮后等待 min</th><th className="num">COT 最大跌幅</th>
                 <th className="num">燃料气压力余量</th><th>热值</th><th>标注</th></tr></thead>
               <tbody>{rounds.map((r) => (
@@ -109,7 +111,6 @@ export default function ComparePage() {
                   <td>{r.hv_level}</td><td>{r.label ? { normal: '正常', over: '调整过量', under: '调整不足' }[r.label] : ''}</td>
                 </tr>))}</tbody>
             </table>
-            <p className="muted">跟进 s：首个燃料动作相对首个提量动作的时间，负值表示先提燃料。</p>
           </div>
         </div>
       </>}

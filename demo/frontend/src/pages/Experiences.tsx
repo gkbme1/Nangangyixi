@@ -1,5 +1,5 @@
 import { human, roundLabel, stepLabel } from '../lib/steps'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { SituationEditor } from '../components/Situation'
 import { SYMBOL_TEXT } from '../lib/useNav'
@@ -10,11 +10,13 @@ import { Differ } from '../components/Differ'
 import { Basis, Brief, Heed, Pane, PaneTabs } from '../components/Panes'
 import { StageBrief } from '../components/StageBrief'
 import { ExtractSetup } from '../components/ExtractSetup'
-import { Card11, OpDetail, SCOPES, ScopePanel, ScopeTag } from '../components/OpScope'
+import { Card11, OpDetail, SCOPES } from '../components/OpScope'
+import { Help } from '../components/Help'
+import { headline, nBatches } from '../lib/exp'
 import { RankRules } from '../components/RankRules'
-import { CaseDetail, Credibility, KIND, OpResultView, Questions, ResponseTable } from '../components/Evidence'
+import { CaseDetail, KIND, OpResultView, Questions, ResponseTable } from '../components/Evidence'
 
-export const STATUS: Record<string, string> = { case: '历史案例', fact: '历史操作事实', draft: '草稿', confirmed: '已确认', published: '已发布', rejected: '驳回', withdrawn: '已撤回' }
+export const STATUS: Record<string, string> = { case: '历史案例', fact: '历史操作事实', draft: '待确认', confirmed: '已确认', published: '已发布', rejected: '已驳回', withdrawn: '已撤回' }
 export const PARAM: Record<string, string> = { feed_step: '每轮提量', fuel_ratio: '燃料跟进比例', fuel_delay_s: '燃料跟进延时', fuel_delta: 'QIC 调整量', wait_min: '轮后等待' }
 const COND: Record<string, string> = { hv_level: '热值', feed_type: '原料', charge_type: '投料类型', other_furnace: '另一台炉' }
 const EFFECT: Record<string, string> = { cot_drop_max: 'COT 最大跌幅 ℃', settle_min: '回稳 min', fg_margin_min: '燃料气压力余量 kPa', rounds: '轮数', batches: '批次数' }
@@ -26,24 +28,26 @@ const LOOPS = ['A', 'B', 'C', 'D']
 const colorOf = (c: string) => ({ '--c': STAGE_COLOR[stageOf(c)?.color ?? 'gray'] }) as React.CSSProperties
 
 export default function ExperiencesPage() {
-  const sp = useSearchParams()[0]
+  const [sp, setSp] = useSearchParams()
   const [items, setItems] = useState<ExpItem[]>([])
   const [ver, setVer] = useState<string | null>(null)
   const [nRef, setNRef] = useState<number | null>(null)
   const [levels, setLevels] = useState<string[]>(['推荐', '可选'])
   const [ai, setAi] = useState<{ enabled: boolean; share_stats?: boolean; share_stage?: boolean }>()
   const [report, setReport] = useState<Report | null>(null)
+  const [showMore, setShowMore] = useState(false)
+  const [showReport, setShowReport] = useState(false)
   const [tab, setTab] = useState('all')
   const [kind, setKind] = useState('all')
   const [scope, setScope] = useState('all')
   const [stage, setStage] = useState(sp.get('stage') ?? 'all')
-  const [showOps, setShowOps] = useState(false)
-  const [setup, setSetup] = useState<'' | 'apply' | 'effect'>('')
+  const setup = sp.get('setup') ?? ''                               // 右上角“设置 → 提取设置”打开
+  const setSetup = (v: string) => setSp((o) => { const n = new URLSearchParams(o); if (v) n.set('setup', v); else n.delete('setup'); return n }, { replace: true })
   const [nExtract, setNExtract] = useState(0)
   const [rate, setRate] = useState<Record<string, Assess> | null>(null)
   const [selId, setSelId] = useState<string | null>(sp.get('id'))
-  const [brief, setBrief] = useState<'' | 'overlap' | 'ai' | 'effect'>(sp.get('brief') === '1' ? 'overlap' : '')
-  const [pane, setPane] = useState({ id: '', tab: 'sum' })            // 换一条经验就回到概要；保存、刷新后停在原来那页
+  const [brief, setBrief] = useState<'' | 'effect' | 'ai'>(sp.get('brief') === '1' ? 'effect' : '')
+  const [pane, setPane] = useState({ id: '', tab: 'how' })            // 换一条经验就回到“做法”；保存、刷新后停在原来那页
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
@@ -62,7 +66,7 @@ export default function ExperiencesPage() {
   }
 
   const extract = () => run('提取中…', async () => { const r = await exp.extract(); setNExtract((n) => n + 1); return r },
-    (r) => `提取完成：新草稿 ${r.created.length} 条${r.kept.length ? `，保留已处理的 ${r.kept.length} 条` : ''}`)
+    (r) => `提取完成：待确认 ${r.created.length} 条${r.kept.length ? `，保留已处理的 ${r.kept.length} 条` : ''}`)
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: 0, case: 0, fact: 0 }
@@ -78,100 +82,83 @@ export default function ExperiencesPage() {
   const blocks = cur === 'all' ? order.filter((c) => shown.some((i) => at(i)[0] === c)) : [cur]
   const inBlock = (c: string) => (cur === 'all' ? shown.filter((i) => at(i)[0] === c) : nAt(c))
   const pick = (c: string) => { setStage(c); const list = nAt(c); if (c !== 'all' && list.length && !list.some((i) => i.id === selId)) setSelId(GROUPS.flatMap((g) => list.filter((i) => i.type === g))[0].id) }
-  const open = (id: string) => { const i = items.find((x) => x.id === id); if (!i) { setErr(`还没有 ${id}，请先点“一键提取”`); return } setTab(i.status === 'fact' ? 'fact' : 'all'); setKind('all'); setScope('all'); setStage('all'); setSelId(id) }
+  const open = (id: string) => { const i = items.find((x) => x.id === id); if (!i) { setErr(`还没有 ${id}，请先提取`); return } setTab(i.status === 'fact' ? 'fact' : 'all'); setKind('all'); setScope('all'); setStage('all'); setSelId(id) }
   const sel = items.find((i) => i.id === selId) ?? null
-  const panes = { tab: pane.id === selId ? pane.tab : 'sum', onTab: (tab: string) => setPane({ id: selId ?? '', tab }) }
+  const panes = { tab: pane.id === selId ? pane.tab : 'how', onTab: (tab: string) => setPane({ id: selId ?? '', tab }) }
   const nConfirmed = counts.confirmed ?? 0
+
+  const more = kind !== 'all' || scope !== 'all' || ['rejected', 'case', 'fact'].includes(tab)
+  const publish = () => run('回放验证中，通过后发布（约 30 s）…', async () => { const r = await exp.publish(); setReport(r); setShowReport(!r.published); return r },
+    (r) => (r.published ? `已发布新版本 ${r.published}` : `未发布：${r.reason}`))
 
   return (
     <div className="page">
       <div className="toolbar">
         <h2>经验库</h2>
-        <span className="muted">当前发布版本 <b>{ver ?? '—'}</b> · 参考批次 <b>{nRef ?? '—'}</b> 个</span>
+        <Link to="/scenes">按工况场景看</Link>
+        <span className="muted">数值来自历史统计，不是规程</span>
         <span className="spacer" />
-        <button className={`btn ${showOps ? 'on' : ''}`} aria-pressed={showOps} onClick={() => setShowOps(!showOps)}>操作作用范围</button>
-        <button className="btn" disabled={!!busy} title="看哪些变量、看什么变化、统计哪些操作" onClick={() => setSetup('apply')}>提炼设置</button>
-        <button className="btn" disabled={!!busy} onClick={extract}>一键提取</button>
-        <button className="btn" disabled={!!busy} onClick={() => run('回放验证中（全部批次重新识别，约 20–30 s）…', async () => setReport(await exp.validate()))}>回放验证</button>
-        <button className="btn primary" disabled={!!busy || nConfirmed === 0} title={nConfirmed ? '' : '先确认至少一条经验'}
-          onClick={() => run('回放验证并发布中…', async () => { const r = await exp.publish(); setReport(r); return r },
-            (r) => (r.published ? `已发布新本体版本 ${r.published}` : `未发布：${r.reason}`))}>回放验证并发布</button>
+        <span className="muted">在线使用 {ver ?? '—'}</span>
+        <button className="btn" disabled={!!busy} title={`从 ${nRef ?? '—'} 个参考批次提取`} onClick={extract}>提取</button>
+        <button className="btn primary" disabled={!!busy || nConfirmed === 0} title={nConfirmed ? '先自动做回放验证，通过后发布' : '先确认至少一条经验'} onClick={publish}>发布{nConfirmed > 0 && ` ${nConfirmed} 条`}</button>
       </div>
-      {nRef === 0 && <p className="error">还没有专家确定的参考批次：经验只从参考批次提取，请先在“批次总览”确定批次用途。</p>}
+      {nRef === 0 && <p className="error">还没有参考批次。请先到“历史批次”确定批次用途。</p>}
       {busy && <p className="muted">{busy}</p>}
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
 
-      {setup && <ExtractSetup start={setup} block={LOOPS.includes(cur) ? cur : undefined} onClose={() => setSetup('')} onSaved={(go) => { if (go) extract(); else setMsg('提炼设置已保存，点“一键提取”后按新的设置重新生成。') }} />}
-      {showOps && <div className="panel"><h3 className="card-title">操作作用范围与变量清单</h3><ScopePanel version={nExtract} onOpen={open} onChanged={setMsg} /></div>}
-      <div className="tabs">
-        {['all', 'draft', 'confirmed', 'published', 'rejected'].map((t) => (
-          <button key={t} className={`chip ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>
-            {t === 'all' ? '全部经验' : STATUS[t]} <small className="muted">{counts[t] ?? 0}</small></button>))}
-        <button className={`chip ${tab === 'case' ? 'on' : ''}`} title="某一批次某一轮实际发生的事，不是经验" onClick={() => setTab('case')}>历史案例 <small className="muted">{counts.case}</small></button>
-        <button className={`chip ${tab === 'fact' ? 'on' : ''}`} title="历史上做过，但没有找到稳定的触发条件" onClick={() => setTab('fact')}>历史操作事实 <small className="muted">{counts.fact}</small></button>
-        {tab !== 'case' && <span className="kind-pick">类型
-          {['all', 'Experience', 'StateJudgement', 'RiskPattern', 'OpExperience'].map((k) => <button key={k} className={`chip small ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)}>{k === 'all' ? '全部' : KIND[k]}</button>)}</span>}
-        {tab !== 'case' && <span className="kind-pick scope-pick">作用范围
-          {['all', ...SCOPES].map((k) => <button key={k} className={`chip small ${scope === k ? 'on' : ''}`} onClick={() => setScope(k)}>{k === 'all' ? '全部' : k}</button>)}</span>}
-      </div>
-      <p className="muted">{tab === 'case' ? '历史案例只记录某一轮实际怎么做、结果如何。至少两个参考批次有相似做法，才能归纳为候选经验。'
-        : tab === 'fact' ? '历史上做过，但没有找到稳定的触发条件。只作记录，不能确认，也不会发布；专家补充条件后才成为草稿。'
-        : '发布之前都是候选经验，仅供参考；统计值来自历史做法，不是规程，也不代替联锁。'}</p>
-      {tab !== 'case' && tab !== 'fact' && <details className="pick-rule">
-        <summary>多条经验同时适用时，在线只给 1 条主建议，最多附带 1 条可选做法 <span className="muted">怎么选</span></summary>
-        <RankRules />
-        <p className="muted">可选做法是排在后面、动作顺序与主建议不同的第一条。选用的理由写在导航页建议卡的“依据”里。风险经验和操作提示不参与排序，符合条件时单独提示。</p>
-      </details>}
-
+      {setup && <ExtractSetup key={setup} start={setup} version={nExtract} block={LOOPS.includes(cur) ? cur : undefined} onOpen={(id) => { setSetup(''); open(id) }} onClose={() => setSetup('')} onSaved={(go) => { if (go) extract(); else setMsg('提取设置已保存，下次提取时生效。') }} />}
       <div className="stage-tabs" role="group" aria-label="投料阶段">
         <button className={`stage-tab ${cur === 'all' ? 'on' : ''}`} aria-pressed={cur === 'all'} onClick={() => pick('all')}><b>全部阶段</b><span>{shown.length} 条</span></button>
         {order.map((c) => { const n = nAt(c).length, r = nAt(c).filter((i) => i.type === 'RiskPattern').length
           return <button key={c} data-code={c} className={`stage-tab ${cur === c ? 'on' : ''}`} style={colorOf(c)} aria-pressed={cur === c} disabled={!n} onClick={() => pick(c)}>
             <b>{stepNo(c)}</b><span>{stepName(c)}</span><small>{n ? `${n} 条` : '暂无'}{r > 0 && <em> · 风险 {r}</em>}</small></button> })}
       </div>
-      {tab !== 'case' && LOOPS.includes(cur) && <div className="toolbar small stage-ops"><button className="btn primary ai-main" title={ai?.enabled && ai.share_stage ? '通看本阶段的全部经验和批次，给出整理建议' : '还没有开启，点开看怎么开启'} onClick={() => setBrief('ai')}>AI 综合诊断</button>
-        <button className="btn" onClick={() => setBrief('overlap')}>本阶段综合分析</button>
-        <span className="muted">把本阶段的全部经验和批次放在一起看：哪些重叠或矛盾，哪种做法效果更好，差异可能来自哪里，还缺什么证据。</span></div>}
+      <div className="toolbar small exp-filter">
+        {['all', 'draft', 'confirmed', 'published'].map((t) => <button key={t} className={`chip ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>{t === 'all' ? '全部' : STATUS[t]} <small className="muted">{counts[t] ?? 0}</small></button>)}
+        <button className={`chip ${showMore || more ? 'on' : ''}`} aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>更多筛选</button>
+        <Help label="在线怎么选" className="pick-rule">在线只给 1 条主建议，最多附带 1 条动作顺序不同的可选做法。<RankRules />风险经验和操作时机不参与排序，符合条件时单独提示。</Help>
+        <span className="spacer" />
+        {tab !== 'case' && LOOPS.includes(cur) && <><button className="btn" onClick={() => setBrief('effect')}>本阶段综合分析</button>
+          <button className="btn primary ai-main" onClick={() => setBrief('ai')}>AI 综合诊断</button></>}
+      </div>
+      {showMore && <div className="toolbar small more-filter">
+        <span className="kind-pick">类型 {['all', 'Experience', 'StateJudgement', 'RiskPattern', 'OpExperience'].map((k) => <button key={k} className={`chip small ${kind === k ? 'on' : ''}`} disabled={tab === 'case'} onClick={() => setKind(k)}>{k === 'all' ? '全部' : KIND[k]}</button>)}</span>
+        <span className="kind-pick scope-pick">作用范围 {['all', ...SCOPES].map((k) => <button key={k} className={`chip small ${scope === k ? 'on' : ''}`} disabled={tab === 'case'} onClick={() => setScope(k)}>{k === 'all' ? '全部' : k}</button>)}</span>
+        <span className="kind-pick">其他记录 {(['rejected', 'case', 'fact'] as const).map((t) => <button key={t} className={`chip small ${tab === t ? 'on' : ''}`} title={{ rejected: '', case: '某一轮实际怎么做、结果如何，不是经验', fact: '历史上做过，但没有找到稳定的触发条件，不会发布' }[t]} onClick={() => setTab(tab === t ? 'all' : t)}>{STATUS[t]} <small className="muted">{counts[t] ?? 0}</small></button>)}</span>
+      </div>}
       {brief && LOOPS.includes(cur) && <StageBrief block={cur} start={brief} onStandard={() => { setBrief(''); setSetup('effect') }} onClose={() => setBrief('')} onOpen={(id) => { setBrief(''); setTab('all'); setKind('all'); setScope('all'); setSelId(id) }} />}
       <div className="exp-main">
         <div className="panel exp-list">
-          {!shown.length && <p className="muted">{tab === 'case' ? '还没有历史案例。在批次详情选中一轮，点“提炼成经验”。' : items.length ? '没有符合筛选的经验。' : '还没有经验。先在批次页面识别、标注，然后点“一键提取”。'}</p>}
+          {!shown.length && <p className="muted">{tab === 'case' ? '还没有历史案例。在批次详情选中一轮，点“提取成经验”。' : items.length ? '没有符合筛选的经验。' : '还没有经验。先在批次页面识别、标注，然后点“提取”。'}</p>}
           {blocks.map((b) => (
             <div key={b} className="stage-group" style={colorOf(b)}>
-              <div className="stage-head"><b>步序 {stepNo(b)}</b> {stepName(b)} <small>{inBlock(b).length} 条</small></div>
+              <div className="stage-head"><b>步序 {stepNo(b)}</b> {stepName(b)}</div>
               {GROUPS.map((g) => { const list = inBlock(b).filter((i) => i.type === g); return !!list.length && <div key={g} className="type-group">
               {tab !== 'case' && <div className="type-title">{KIND[g]} <small>{list.length}</small></div>}
               {list.map((i) => (
-                <div key={i.id} className={`exp-card ${selId === i.id ? 'on' : ''} ${i.type === 'RiskPattern' ? 'risk' : ''}`} onClick={() => setSelId(i.id)}>
-                  <div className="exp-head">
-                    <b>{i.id}</b>
-                    <span className={`st st-${i.status}`}>{STATUS[i.status] ?? i.status}</span>
-                    {i.type !== 'Case' && <ScopeTag v={i.op_scope} />}
-                    {at(i).length > 1 && <span className="tag" title="同一条经验在几个阶段都适用">跨阶段：{at(i).map(stepName).join('、')}</span>}
-                    {i.type !== 'Experience' ? i.type !== 'Case' && <span className="tag">{KIND[i.type]}{i.attrs.advice && ` · ${i.attrs.advice}`}</span> :
-                      <span className={`tag ${i.attrs.level ? 'lv-set' : ''}`} title={i.attrs.level ? '专家确定的推荐级别' : '系统初值，确认时由专家给定'}>
-                        {i.attrs.level ?? `${i.attrs.level_suggested}?`}</span>}
-                    {i.attrs.hv_level && <span className="muted">热值 {i.attrs.hv_level}</span>}
-                    {i.attrs.origin === 'round' && i.type !== 'Case' && <span className="tag">单轮提炼</span>}
-                    {i.attrs.origin === 'case' && <span className="tag">由案例归纳</span>}
-                    {rate?.[i.id] && <Credibility a={rate[i.id]} />}
-                    {i.attrs.edited && <span className="muted">已编辑</span>}
-                  </div>
-                  <div className="exp-text">{human(i.attrs.text ?? i.attrs.message)}</div>
-                  <div className="exp-sit"><b>{i.type === 'RiskPattern' ? '触发' : i.type === 'StateJudgement' ? '状态' : i.type === 'OpExperience' ? '时机' : '适用'}</b> {i.situation_text}</div>
+                <div key={i.id} data-id={i.id} className={`exp-card ${selId === i.id ? 'on' : ''} ${i.type === 'RiskPattern' ? 'risk' : ''}`} onClick={() => setSelId(i.id)}>
+                  <div className="exp-line">{headline(i)}</div>
+                  <div className="exp-meta">{nBatches(i, rate?.[i.id])} 批 · <span className={`st st-${i.status}`}>{STATUS[i.status] ?? i.status}</span>
+                    {!!rate?.[i.id]?.conflicts.length && <span className="warn-text">做法冲突</span>}{i.type === 'Experience' && !!i.attrs.cases?.length && <span className="muted">由案例归纳</span>}<small className="exp-id">{i.id}</small></div>
                 </div>))}</div> })}
             </div>))}
         </div>
         <div className="panel exp-detail">
           {sel?.type === 'OpExperience' ? <OpDetail {...panes} key={JSON.stringify([sel.id, sel.status, { ...sel.attrs, answers: null }])} item={sel} rate={rate?.[sel.id]} onChanged={load} setErr={setErr} /> : sel?.type === 'Case' ? <CaseDetail key={sel.id + sel.status} item={sel} onChanged={load} onOpen={(id) => { setTab('all'); setSelId(id) }} setErr={setErr} /> :
-            sel ? <Detail {...panes} ai={ai} onOpen={open} key={JSON.stringify([sel.id, sel.status, { ...sel.attrs, answers: null }, sel.auxiliary])} item={sel} rate={rate?.[sel.id]} levels={levels} onChanged={load} setErr={setErr} onRenew={() => run('重新提取中…', async () => { if (sel.status !== 'draft') { if (sel.status !== 'rejected') await exp.status(sel.id, 'rejected'); await exp.status(sel.id, 'draft') } const r = await exp.extract(); setNExtract((n) => n + 1); return r }, () => `${sel.id} 已重新提取为草稿。核对后确认、发布，在线才会换成新的；现在在线仍用已发布的旧版本。`)} /> : <p className="muted">选择左侧一条经验查看详情</p>}
+            sel ? <Detail {...panes} ai={ai} onOpen={open} key={JSON.stringify([sel.id, sel.status, { ...sel.attrs, answers: null }, sel.auxiliary])} item={sel} rate={rate?.[sel.id]} levels={levels} onChanged={load} setErr={setErr} onRenew={() => run('重新提取中…', async () => { if (sel.status !== 'draft') { if (sel.status !== 'rejected') await exp.status(sel.id, 'rejected'); await exp.status(sel.id, 'draft') } const r = await exp.extract(); setNExtract((n) => n + 1); return r }, () => `${sel.id} 已重新提取，待确认。发布前在线仍用旧版本。`)} /> : <p className="muted">选择左侧一条经验查看详情</p>}
         </div>
       </div>
-      {report && <ReportView r={report} />}
+      <details className="panel report" open={showReport} onToggle={(e) => setShowReport(e.currentTarget.open)}>
+        <summary>回放验证报告 {report ? <span className={report.passed ? 'ok' : 'error'}>{report.passed ? '✓ 通过' : '✕ 未通过'} {report.ts.replace('T', ' ')}</span> : <span className="muted">还没有</span>}</summary>
+        <button className="btn small" disabled={!!busy} onClick={() => run('回放验证中（约 20–30 s）…', async () => { setReport(await exp.validate()); setShowReport(true) })}>只验证，不发布</button>
+        {report && <ReportView r={report} />}
+      </details>
     </div>
   )
 }
+
+const PANES = [{ id: 'how', label: '做法' }, { id: 'proof', label: '依据' }]
 
 function Detail({ tab, onTab, ai, onOpen, item, rate, levels, onChanged, setErr, onRenew }: { tab: string; onTab: (t: string) => void; ai?: { enabled: boolean; share_stats?: boolean }; onOpen: (id: string) => void; onRenew: () => void; item: ExpItem; rate?: Assess; levels: string[]; onChanged: () => void; setErr: (s: string) => void }) {
   const a = item.attrs
@@ -205,13 +192,11 @@ function Detail({ tab, onTab, ai, onOpen, item, rate, levels, onChanged, setErr,
   const srcOf = (k: string, s: Stat) => { const o = s.stat ?? a.params?.[k]; return s.expert || (o && (s.median !== o.median || s.p25 !== o.p25 || s.p75 !== o.p75)) ? '专家确认值' : (rate?.batches ?? a.evidence.length) < 2 ? '单批次实测' : '历史中位数' }
 
   const hasDiff = isExp && !!rate?.diffs?.length
-  const tabs = [{ id: 'sum', label: '概要' }, { id: 'edit', label: isDyn ? '状态与界限' : isRisk ? '触发条件' : '条件与参数' }, ...(hasDiff ? [{ id: 'diff', label: '做法差异' }] : []),
-    { id: 'proof', label: '历史证据' }, ...(rate?.questions.length ? [{ id: 'ask', label: '待确认', n: rate.open }] : [])]
-  const at = tabs.some((t) => t.id === tab) ? tab : 'sum'
+  const at = tab === 'proof' ? tab : 'how'
   const res = rate?.result
-  const outcome: [string, React.ReactNode][] = res ? [['历史结果', <>{res.steady === res.rounds ? `${res.rounds} 轮全部回稳` : `${res.rounds} 轮中 ${res.steady} 轮回稳`}{a.effect?.settle_min != null && `，约 ${+a.effect.settle_min.toFixed(1)} 分钟`}{a.effect?.cot_drop_max != null && `；COT 通常下跌 ${+a.effect.cot_drop_max.toFixed(1)} ℃`}{res.cot_low > 0 && <b className="warn-text">；{res.cot_low} 轮 COT 曾低于规程下限</b>}{res.abnormal > 0 && <b className="warn-text">；{res.abnormal} 轮标为异常</b>}</>]] : []
-  const basis: [string, React.ReactNode] = ['依据', <Basis item={item} rate={rate} onTab={onTab} />]
-  const summary: [string, React.ReactNode][] = isExp ? [
+  const outcome: [string, ReactNode][] = res ? [['历史结果', <>{res.steady === res.rounds ? `${res.rounds} 轮全部回稳` : `${res.rounds} 轮中 ${res.steady} 轮回稳`}{a.effect?.settle_min != null && `，约 ${+a.effect.settle_min.toFixed(1)} 分钟`}{a.effect?.cot_drop_max != null && `；COT 通常下跌 ${+a.effect.cot_drop_max.toFixed(1)} ℃`}{res.cot_low > 0 && <b className="warn-text">；{res.cot_low} 轮 COT 曾低于规程下限</b>}{res.abnormal > 0 && <b className="warn-text">；{res.abnormal} 轮标为异常</b>}</>]] : []
+  const basis: [string, ReactNode] = ['依据', <Basis item={item} rate={rate} onTab={onTab} />]
+  const summary: [string, ReactNode][] = isExp ? [
     ['什么时候用', item.situation_text],
     ['怎么做', <><b>{(a.skeleton ?? []).map((s) => SYMBOL_TEXT[s] ?? s).join(' → ')}</b>
       <div className="kvs">{Object.entries(a.params ?? {}).filter(([, s]) => s?.median != null).map(([k, s]) => { const [l, v] = paramText(k, s); return <span key={k}><small className="muted">{l}</small> {v}</span> })}</div></>],
@@ -222,21 +207,18 @@ function Detail({ tab, onTab, ai, onOpen, item, rate, levels, onChanged, setErr,
   return (
     <div>
       <div className="exp-head">
-        <h3>{item.id}</h3><span className={`st st-${item.status}`}>{STATUS[item.status]}</span>
-        {isExp && <span className={`tag ${a.level ? 'lv-set' : ''}`} title={a.level ? '专家确定的推荐级别' : '系统初值，确认时由专家给定'}>{a.level ?? `${a.level_suggested}?`}</span>}
-        <span className="muted">{human(item.name)}</span>
+        <h3>{headline(item)}</h3><span className={`st st-${item.status}`}>{STATUS[item.status]}</span><small className="exp-id">{item.id}</small>
       </div>
-      <PaneTabs tabs={tabs} tab={at} onTab={onTab} />
-      <Pane on={at === 'sum'}>
+      <PaneTabs tabs={PANES} tab={at} onTab={onTab} />
+      <Pane on={at === 'how'}>
         <Brief rows={summary} />
-        <Heed rate={rate} onTab={onTab} extra={[
+        <Heed rate={rate} extra={[
           !!rate?.moved_out?.length && <>这条是旧结果：做法里的“{rate.moved_out.join('、')}”现在归为事件级，另成一条。<button className="link" onClick={onRenew}>按新的范围重新提取</button></>,
           a.pooled && <>这一档热值的样本不足，幅度按更大范围统计。</>,
-          isExp && !a.chosen && rate?.diffs?.some((d) => d.kind === 'amount') && <>各批次幅度差别大，上面取的是批次较多的一组。<button className="link" onClick={() => onTab('diff')}>{editable ? '去选用' : '看差异'}</button></>,
+          isExp && !a.chosen && rate?.diffs?.some((d) => d.kind === 'amount') && <>各批次幅度差别大，上面取的是批次较多的一组。<button className="link" onClick={() => onTab('proof')}>{editable ? '去选用' : '看差异'}</button></>,
           ...(sitDirty ? [] : rate?.necessary ?? []).filter((x) => !x.ok).map((x) => <>{x.text}：{x.basis}</>)]} />
-        <p className="muted">{isRisk ? '只提醒，不给做法。' : isDyn ? '只提示观察、等待或暂停，不给操作幅度。' : '数值是历史做法的统计，不是规程，也不是工艺限值。'}</p>
-      </Pane>
-      <Pane on={at === 'edit'}>
+        {rate && <Questions id={item.id} qs={rate.questions} onSaved={onChanged} setErr={setErr} />}
+      <details className="exp-edit"><summary>{editable ? '修改条件和数值' : '查看条件和数值'}</summary>
       {isDyn && a.bound && <div className="section">
         <div className="section-title">什么状态下提示</div>
         <p>{item.situation_text}，超出界限时提示：<b className="advice">{a.advice}</b></p>
@@ -244,26 +226,20 @@ function Detail({ tab, onTab, ai, onOpen, item, rate, levels, onChanged, setErr,
           <span className="src">{boundDirty ? '专家确认值' : a.bound.source}</span>{a.bound.by && <span className="muted">{a.bound.by}</span>}</div>
         <p className="muted">参考轮统计（{a.bound.stat.batches} 批 {a.bound.stat.n} 轮）：最小 {a.bound.stat.min}，常见 {a.bound.stat.p25}～{a.bound.stat.p75}，最大 {a.bound.stat.max} {a.bound.unit}。界限是历史范围的边缘，不是工艺限值。</p>
         {a.holdout && <p className="muted">留一批次检验：假如没见过那个批次，{a.holdout.n} 个参考轮里有 {a.holdout.false} 轮会被提示。</p>}
-        <p className="muted">只提示观察、等待或暂停，不给操作幅度，也没有执行按钮。</p>
       </div>}
       {!isDyn && <div className="section">
         <div className="section-title">{isRisk ? '什么情况下提示风险' : '什么情况下适用'}</div>
-        {isExp && <b className="distill-sub">必要条件 <small className="muted">全部成立才适用</small></b>}
+        {isExp && <b className="distill-sub">必要条件 <Help>全部成立才适用。</Help></b>}
         {raw ? <><p className="muted">手写的条件表达式：</p>
           <input className="code-input" value={cond} disabled={!editable} onChange={(e) => setCond(e.target.value)} /></> :
           <SituationEditor value={sit} onChange={setSit} disabled={!editable} block={a.bind_to} risk={isRisk} links />}
         {isExp && !sitDirty && rate?.necessary.map((x) => <p key={x.q + x.text} className={x.ok ? 'muted' : 'warn-text'}>{x.ok ? '·' : '△'} {x.text}：{x.basis}</p>)}
         {a.pooled && <p className="muted">该工况层样本不足，参数按更大范围统计。</p>}
-        {isExp && <><b className="distill-sub">辅助条件 <small className="muted">只影响匹配程度和排序，不满足也可以用</small></b>
+        {isExp && <><b className="distill-sub">辅助条件 <Help>只影响匹配程度和排序，不满足也可以用。</Help></b>
           <SituationEditor aux value={aux} onChange={setAux} disabled={!editable} block={a.bind_to} /></>}
       </div>}
       {isExp && <div className="section">
-        <div className="section-title">做法骨架</div>
-        {(a.skeleton ?? []).map((s, i) => <span key={i}>{i > 0 && <span className="arrow"> → </span>}<span className="tag">{SYMBOL_TEXT[s] ?? s}</span></span>)}
-        <span className="muted"> 作用回路类型：{(a.acts_on ?? []).join('、')}</span>
-      </div>}
-      {isExp && <div className="section">
-        <div className="section-title">{a.origin === 'round' ? '参数（取自单轮，样本 1，没有常见范围）' : '参数（每个批次权重相同：批次间的中位数 + 常见范围 P25～P75）'}</div>
+        <div className="section-title">参数 <Help>{a.origin === 'round' ? '取自单轮，样本 1，没有常见范围。' : '各批次权重相同，取批次间的中位数。P25～P75 是历史上常见的范围，不是工艺限值。'}</Help></div>
         <table className="grid">
           <thead><tr><th>参数</th><th className="num">取值</th><th className="num">P25</th><th className="num">P75</th><th>单位</th><th className="num">样本</th><th>取值来源</th><th>专家确认</th></tr></thead>
           <tbody>{Object.entries(params).map(([k, s]) => (
@@ -275,27 +251,25 @@ function Detail({ tab, onTab, ai, onOpen, item, rate, levels, onChanged, setErr,
               <td><input aria-label={`确认${PARAM[k] ?? k}`} type="checkbox" checked={srcOf(k, s) === '专家确认值'} disabled={!editable}
                 onChange={(e) => setParams({ ...params, [k]: e.target.checked ? { ...s, expert: true } : { ...s, ...(s.stat ?? a.params?.[k]), n: s.n, unit: s.unit, expert: false } })} /></td></tr>))}</tbody>
         </table>
-        <p className="muted">P25～P75 是统计范围，说明历史上怎么做，不是工艺限值。</p>
         {a.split_why && <p className="muted">由 {a.split_from} 按工况差异分出：{a.split_why}</p>}
       </div>}
       <div className="section">
-        <div className="section-title">{a.origin === 'round' ? '操作总结（可修改）' : '文本（模板生成，可修改）'}</div>
+        <div className="section-title">{isRisk ? '提醒内容' : '文字'}</div>
         <textarea rows={4} value={text} disabled={!editable} onChange={(e) => setText(e.target.value)} />
       </div>
+      </details>
       </Pane>
-      {hasDiff && <Pane on={at === 'diff'}>
-      {rate?.diffs && <Differ item={item} diffs={rate.diffs} ai={ai} onChanged={onChanged} onOpen={onOpen} setErr={setErr} />}
-      </Pane>}
       <Pane on={at === 'proof'}>
+      {hasDiff && rate?.diffs && <Differ item={item} diffs={rate.diffs} ai={ai} onChanged={onChanged} onOpen={onOpen} setErr={setErr} />}
         {rate && <p className="muted">{rate.why.join('；')}{a.cases?.length ? <>；由案例归纳：{a.cases.join('、')}</> : null} · 提取自本体 {a.extracted_from}{a.confirmed_by && ` · 确认人 ${a.confirmed_by}`}</p>}
       <div className="section">
-        <div className="section-title">证据批次（点击打开批次并定位到该轮）</div>
+        <div className="section-title">证据批次</div>
         {a.evidence.map((e) => (
           <div key={e.batch} className="rel-row"><b>{e.batch}</b>{' '}
             {e.rounds.map((n) => <Link key={n} className="chip small" to={`/batches/${e.batch}?seg=${a.bind_to}%23${n}`}>第 {n} 轮</Link>)}</div>))}
       </div>
       {!isRisk && rate && <div className="section">
-        <div className="section-title">动态响应与操作结果（证据轮实测统计，不决定是否推荐）</div>
+        <div className="section-title">操作后的变化与结果</div>
         <ResponseTable r={rate.response} />
         {rate.result && <OpResultView r={rate.result} />}
       </div>}
@@ -308,23 +282,17 @@ function Detail({ tab, onTab, ai, onOpen, item, rate, levels, onChanged, setErr,
           `${COND[k] ?? k} ${Object.entries(v).map(([x, n]) => `${x}×${n}`).join('/')}`).join('；')}</p>}
       {rate?.card && <details className="section"><summary>全部 11 项汇总</summary><Card11 rows={rate.card} /></details>}
       </Pane>
-      <Pane on={at === 'ask'}>
-      {rate && rate.questions.length > 0 && <div className="section">
-        <div className="section-title">待专家确认（{rate.open} 项未答复）</div>
-        <Questions id={item.id} qs={rate.questions} onSaved={onChanged} setErr={setErr} />
-      </div>}
-      </Pane>
-      {isExp && !sitDirty && !!item.related?.length && item.status !== 'rejected' && <Related item={item} level={level} levels={levels} brief={at !== 'sum'} />}
+      {isExp && !sitDirty && !!item.related?.length && item.status !== 'rejected' && <Related item={item} level={level} levels={levels} brief={at !== 'how'} />}
       <div className="toolbar exp-acts">
-        {editable && (dirty || at === 'edit') && <button className="btn" disabled={!dirty} onClick={save}>保存修改</button>}
+        {dirty && editable && <button className="btn" onClick={save}>保存修改</button>}
         {isExp && item.status !== 'published' && <span className="lv-pick">推荐级别
           {levels.map((l) => <button key={l} className={`chip small ${level === l ? 'on' : ''}`} disabled={!editable}
             onClick={() => { setLevel(l); if (item.status === 'confirmed') exp.edit(item.id, { level: l }).then(onChanged).catch((e) => setErr(String(e))) }}>{l}</button>)}
-          {a.level_suggested && <small className="muted">系统初值 {a.level_suggested}</small>}</span>}
+</span>}
         {item.status !== 'confirmed' && item.status !== 'published' && <button className="btn primary" disabled={dirty} onClick={() => status('confirmed', isExp ? level : undefined)}>确认</button>}
-        {item.status === 'confirmed' && <button className="btn" onClick={() => status('draft')}>退回草稿</button>}
-        {item.status !== 'rejected' && <button className="btn" onClick={() => status('rejected')}>{item.status === 'published' ? '驳回（下一版本撤回）' : '驳回'}</button>}
-        {item.status === 'rejected' && <button className="btn" onClick={() => status('draft')}>恢复为草稿</button>}
+        {item.status === 'confirmed' && <button className="btn" onClick={() => status('draft')}>退回待确认</button>}
+        {item.status !== 'rejected' && <button className="btn" onClick={() => status('rejected')}>{item.status === 'published' ? '撤回（下次发布生效）' : '驳回'}</button>}
+        {item.status === 'rejected' && <button className="btn" onClick={() => status('draft')}>恢复</button>}
         {dirty && <span className="muted">有未保存的修改</span>}
       </div>
     </div>
@@ -358,11 +326,9 @@ function Related({ item, level, levels, brief }: { item: ExpItem; level: string;
 function ReportView({ r }: { r: Report }) {
   const fmt = (s: any) => (s ? `${s.mae.toFixed(2)}（${s.p25}～${s.p75}）` : '—')
   return (
-    <div className="panel">
-      <div className="toolbar">
-        <b>回放验证报告</b>
-        <span className={r.passed ? 'ok' : 'error'}>{r.passed ? '✓ 通过' : '✕ 未通过'}</span>
-        <span className="muted">{r.ts} · 基准版本 {r.base_version ?? '—'} · 用时 {r.elapsed_s} s</span>
+    <div>
+      <div className="toolbar small">
+        <span className="muted">基准版本 {r.base_version ?? '—'} · 用时 {r.elapsed_s} s</span>
         {r.published && <span className="ok">已发布 {r.published}</span>}
         {r.published === null && r.reason && <span className="muted">未发布：{r.reason}</span>}
       </div>

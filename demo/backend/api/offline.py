@@ -569,7 +569,7 @@ def _setup(fn=None) -> dict:
 
 @router.get("/extract-setup")
 def extract_setup():
-    """提炼设置：看哪些变量、看什么变化、统计哪些操作。"""
+    """提取设置：看哪些变量、看什么变化、统计哪些操作。"""
     return _setup()
 
 
@@ -590,7 +590,7 @@ class ScopeIn(BaseModel):
 
 @router.put("/experiences/ops/{key}")
 def set_op_scope(key: str, s: ScopeIn):
-    """专家改作用范围。只记下来，点“一键提取”后按新的范围重新生成。"""
+    """专家改作用范围。只记下来，点“提取”后按新的范围重新生成。"""
     def run(con, onto, rs, items):
         if key not in {r["key"] for r in OS.analyse(con, onto, rs, DI._cache["key"]) if not r["leading"]}:
             raise KeyError(key)
@@ -758,7 +758,7 @@ def publish_experiences():
         con.close()
 
 
-# ------------------------------------------------------------- 单轮提炼成经验
+# ------------------------------------------------------------- 单轮提取成经验
 from ..offline import distill as DI          # noqa: E402
 from ..offline import llm as LLM             # noqa: E402
 

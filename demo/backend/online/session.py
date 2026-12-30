@@ -449,6 +449,7 @@ class NavSession:
             if self.runner.is_loop and ev.symbol and ev.role in ("leading", "pre_steady") and not (steady_before and steady_before.ok):
                 self._event("unsteady_op", tag=e.tag, symbol=ev.symbol, stage=ev.stage,
                             text="未稳态操作：稳态成立前检测到操作，稳态重新计时")
+        early = any(o["role"] == "pre_steady" for o in self.ops[n_ops:])
         prev_ev = len(self.runner.events)
         self._quality(t)
         self.eng.tick(t, sim.values)
@@ -465,6 +466,11 @@ class NavSession:
         self._alarms_trips()
         self._track_round(prev_round)
         self._degraded_events()
+        cs = self.current_suggestion
+        if early and cs and cs["kind"] == "loop" and cs["status"] in ("shown", "acked"):
+            # 建议出来后稳态又被打破、这时动了主导量：不算一轮，建议里的“当前 → 目标”也已过时，作废，重新稳定后按当前值再给
+            self._close_suggestion("expired")
+            self._event("suggestion_void", suggestion=cs["id"], text="未稳态时已操作，原建议作废；重新稳定后按当前值再给")
         self._suggestion_cycle(prev_stage, prev_round)
         self._dynamic(t, self.ops[n_ops:], prev_stage)
         self._op_scope(t, self.ops[n_ops:], prev_stage)

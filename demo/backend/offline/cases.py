@@ -1,6 +1,6 @@
 """历史案例：某一批次某一轮实际发生的事，不是经验。
 
-单轮提炼先存为案例；至少 min_batches 个参考批次在同样条件下有相同做法时，才能归纳为候选经验，
+单轮提取先存为案例；至少 min_batches 个参考批次在同样条件下有相同做法时，才能归纳为候选经验，
 参数用全部支持轮统计，不用单轮的数值。案例没有确认 / 发布，不参与在线建议。
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ def case_id(blk: str, batch: str, no: int) -> str:
 
 
 def migrate(con: sqlite3.Connection) -> list[str]:
-    """旧版本把单轮提炼直接存成经验：没有发布的改为历史案例；已发布的保留，可在经验库撤回。"""
+    """旧版本把单轮提取直接存成经验：没有发布的改为历史案例；已发布的保留，可在经验库撤回。"""
     out = []
     for r in con.execute("SELECT id, data_json, status FROM onto_object WHERE version=? AND type='Experience' AND status IN ('draft','confirmed','rejected') "
                          "AND json_extract(data_json, '$.attrs.origin')='round'", (X.V.WORKING,)).fetchall():

@@ -1,4 +1,4 @@
-"""单轮提炼：选中一轮 → 结构化规则 + 由规则写出的总结 → 历史案例（问题轮为风险经验草稿）。
+"""单轮提取：选中一轮 → 结构化规则 + 由规则写出的总结 → 历史案例（问题轮为风险经验草稿）。
 
 规则是唯一来源：系统从本轮事实直接算出规则（draft），总结一律由 render() 按规则写出，两者天然一致。
 用户改表单 → 重新 render；用户改文字 → 只有接了大模型才能解析（review），列出差异由用户确认后采用，采用后文字仍由规则写出。
@@ -72,7 +72,7 @@ def facts(con: sqlite3.Connection, onto: Ontology, sid: int) -> dict:
     allr = rounds(con, onto)
     r = next((x for x in allr if x["batch"] == s["batch_id"] and x["round"] == s["code"]), None)
     if r is None:
-        raise ValueError("这一轮还没有结束，不能提炼")
+        raise ValueError("这一轮还没有结束，不能提取")
     core, skel = r["core"], r["practice"]
     ob = onto.get(f"SFC:{r['block']}")
     leading = list(ob.attrs.get("leading", [])) if ob else []
@@ -84,7 +84,7 @@ def facts(con: sqlite3.Connection, onto: Ontology, sid: int) -> dict:
     ops = [dict(o) for o in con.execute("SELECT * FROM op_log WHERE batch_id=? AND ts>=? AND ts<=? AND symbol IS NOT NULL ORDER BY ts, id",
                                         (s["batch_id"], r["start_ts"], r["end_ts"]))]
     used = [o for o in ops if ann.get(o["id"]) not in skip]
-    # 用途与标注决定提炼成什么
+    # 用途与标注决定提取成什么
     over = r["label"] == "over"
     abnormal = r["usage"] in ec["usage_for_risk"]
     kind = "risk" if over or abnormal else "experience"
@@ -92,7 +92,7 @@ def facts(con: sqlite3.Connection, onto: Ontology, sid: int) -> dict:
     if r["label"] == "under":
         why = "这一轮标为“调整不足”，不作为经验"
     elif kind == "risk" and not r["feed_up"]:
-        why = "这一轮没有提量，提炼不出提量类风险经验"
+        why = "这一轮没有提量，提取不出提量类风险经验"
     elif kind == "risk" and not (r["usage"] in ec["usage_for_experience"] or (abnormal and r["usage_reason"])):
         why, need = "请先确定批次用途：风险经验只取自参考批次，或原因已核实的异常批次", True
     elif kind == "experience" and r["usage"] not in ec["usage_for_experience"]:
@@ -357,7 +357,7 @@ def save(con: sqlite3.Connection, onto: Ontology, f: dict, rule: dict, user: str
     it["id"] = item_id(f)
     old = X._row(con, it["id"])
     if old and old["status"] in ("confirmed", "published"):
-        raise ValueError(f"这一轮已提炼过，经验 {it['id']} 已确认或已发布。要重做，请先到经验库驳回它")
+        raise ValueError(f"这一轮已提取过，经验 {it['id']} 已确认或已发布。要重做，请先到经验库驳回它")
     con.execute("DELETE FROM onto_object WHERE id=? AND version=?", (it["id"], X.V.WORKING))
     con.execute("INSERT INTO onto_object (id, version, type, data_json, status) VALUES (?,?,?,?,?)",
                 (it["id"], X.V.WORKING, it["type"], json.dumps(it, ensure_ascii=False), "case" if it["type"] == "Case" else "draft"))

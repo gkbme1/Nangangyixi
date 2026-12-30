@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type Diff, type DiffRead, type ExpItem, type Stat } from '../api'
+import { Help } from './Help'
 import { human } from '../lib/steps'
 
 /** 做法差异：同一阶段、同样热值下各批次做法不同，差在哪种工况。只给建议，由专家决定。 */
@@ -16,7 +17,7 @@ export function Differ({ item, diffs, ai, onChanged, onOpen, setErr }: { item: E
   const editable = item.status === 'draft' || item.status === 'confirmed'
   const mine = (i: number, d: Diff) => { const v = d.groups.map((g) => g.params[d.param]?.median ?? 0); return item.attrs.chosen ? (v[i] === Math.max(...v)) === (item.attrs.chosen.side === 'high') : i === 0 }
   return <div className="section differ">
-    <div className="section-title">各批次做法差异 <small className="muted">同一阶段、同样热值，比较操作开始之前的工况</small></div>
+    <div className="section-title">各批次做法差异 <Help>同一阶段、同样热值，比较操作开始之前的工况。</Help></div>
     {diffs.map((d) => { const cols = COLS.filter(([k]) => d.groups.some((g) => g.params[k])), r = read[d.kind]
       return <div key={d.kind} className="diff" data-kind={d.kind}>
         <p><b>{d.title}</b> <span className={`tag v-${VERDICT[d.verdict][1]}`}>{VERDICT[d.verdict][0]}</span></p>
@@ -30,9 +31,9 @@ export function Differ({ item, diffs, ai, onChanged, onOpen, setErr }: { item: E
         {d.compare.length > 0 && <details><summary>比较了哪些工况（共 {d.n_vars} 项，列出最接近的 {d.compare.length} 项）</summary>
           <table className="grid"><thead><tr><th>工况</th>{d.groups.map((g) => <th key={g.name}>{g.name}</th>)}<th className="num">区分度</th><th className="num">碰巧的可能</th></tr></thead>
             <tbody>{d.compare.map((x) => <tr key={x.var}><td>{x.label}{x.unit && ` ${x.unit}`}</td><td>{x.a}</td><td>{x.b}</td><td className="num">{x.strength}</td><td className="num">{x.chance < 0.01 ? '<1' : Math.round(x.chance * 100)}%</td></tr>)}</tbody></table>
-          <p className="muted">区分度 1 为完全分开，0.5 为看不出。“碰巧的可能”指把这些批次随便分成两组，也有变量能分得这么开的机会；批次越少，这个机会越大。</p></details>}
+          <p className="muted"><Help label="区分度、碰巧的可能">区分度 1 为完全分开，0.5 为看不出。“碰巧的可能”指把这些批次随便分成两组，也有变量能分得这么开的机会；批次越少，这个机会越大。</Help></p></details>}
         <div className="toolbar small">
-          {d.suggest && editable && <button className="btn primary" disabled={!!busy} onClick={() => act('正在生成草稿…', async () => { const x = await exp.split(item.id, d.kind); setMade(x.created); onChanged() })}>按此条件分成两条草稿</button>}
+          {d.suggest && editable && <button className="btn primary" disabled={!!busy} onClick={() => act('正在生成…', async () => { const x = await exp.split(item.id, d.kind); setMade(x.created); onChanged() })}>按此条件分成两条</button>}
           {ai?.enabled && ai.share_stats && d.verdict !== 'few' && <button className="btn" disabled={!!busy} title="只发送上面的统计结果，不含批次号、位号、曲线和日志" onClick={() => act('AI 正在解读…', async () => { const x = await exp.explain(item.id, d.kind); setRead((o) => ({ ...o, [d.kind]: x })) })}>AI 解读</button>}
         </div>
         {r && <div className="ai-read"><b>AI 解读</b> <small className="muted">{r.model} 生成，仅供参考，不会写进经验</small>
@@ -41,7 +42,7 @@ export function Differ({ item, diffs, ai, onChanged, onOpen, setErr }: { item: E
           {r.questions.length > 0 && <><b className="distill-sub">建议问专家</b><ul>{r.questions.map((x) => <li key={x}>{human(x)}</li>)}</ul></>}
           {r.unknown.length > 0 && <p className="warn-text">△ 其中的数值 {r.unknown.join('、')} 不在统计结果里，请不要采用。</p>}</div>}
       </div> })}
-    {made.length > 0 && <p className="ok">已生成草稿：{made.map((i) => <button key={i} className="link" onClick={() => onOpen(i)}>{i}</button>)}。原来这条没有改动，不再需要时请驳回。</p>}
+    {made.length > 0 && <p className="ok">已生成，待确认：{made.map((i) => <button key={i} className="link" onClick={() => onOpen(i)}>{i}</button>)}。原来这条没有改动，不再需要时请驳回。</p>}
     {busy && <p className="muted">{busy}</p>}
   </div>
 }

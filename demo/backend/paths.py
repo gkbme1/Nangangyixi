@@ -103,7 +103,7 @@ def reset_config() -> Path:
         n += 1
     for d in ("config", "ontology"):
         shutil.copytree(h / d, bak / d)
-    for f in ("extract.local.yaml", "effect.local.yaml"):                # 界面改过的提炼设置、效果标准也回到默认，备份里有
+    for f in ("extract.local.yaml", "effect.local.yaml"):                # 界面改过的提取设置、效果标准也回到默认，备份里有
         (h / "config" / f).unlink(missing_ok=True)
     shutil.copytree(resource_dir(), h / "config", dirs_exist_ok=True, ignore=shutil.ignore_patterns("ontology"))
     shutil.rmtree(h / "ontology")

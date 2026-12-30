@@ -35,12 +35,12 @@ def _path():
 
 
 def base() -> dict:
-    """配置文件里的内容，不含专家在“提炼设置”里的改动。"""
+    """配置文件里的内容，不含专家在“提取设置”里的改动。"""
     return D._load(_path())
 
 
 def cfg() -> dict:
-    """改完文件或“提炼设置”，下次提取就生效，不用重启。"""
+    """改完文件或“提取设置”，下次提取就生效，不用重启。"""
     p = _path()
     k = (str(p), p.stat().st_mtime_ns, setup.stamp())
     if _file.get("key") != k:
@@ -95,7 +95,7 @@ def annotate(con: sqlite3.Connection, onto: Ontology, rounds: list[dict]) -> lis
     for s in {s for _, s in has}:
         bs = [b for b in n if has[b, s] / n[b] >= sc["seen_share"] and s not in lead[b]]
         share[s] = sum(has[b, s] for b in bs) / sum(n[b] for b in bs) if bs else 0.0
-    off = cfg()["skip_ops"]                              # “提炼设置”里不统计的操作
+    off = cfg()["skip_ops"]                              # “提取设置”里不统计的操作
     keep = {s for s, v in share.items() if s not in off and (ov.get(f"{s}:loop") or {}).get("scope", ROUND if v >= sc["round_share"] else EVENT) == ROUND}
     for r in rounds:
         ld = lead[r["block"]]

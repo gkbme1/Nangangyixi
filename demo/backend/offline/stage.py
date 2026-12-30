@@ -54,7 +54,7 @@ def _hit(onto: Ontology, i: dict, ref: list[dict], key) -> set:
     e = _expr(i)
     k = (key, onto.version, i["attrs"]["bind_to"], e)
     if key is None or k not in _hits:
-        if len(_hits) > 200:
+        if len(_hits) > 256:
             _hits.clear()
         t = SI.tree(e)
         _hits[k] = {(r["batch"], r["no"]) for r in SI.trial(onto, ref, t, None if t else e)["rounds"] if r["hit"]}

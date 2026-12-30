@@ -5,7 +5,7 @@ import { human, roundLabel } from '../lib/steps'
 import { Pane, PaneTabs } from './Panes'
 
 /** 经验的证据：可信程度、动态响应、操作结果、待专家确认的问题；历史案例详情。 */
-export const KIND: Record<string, string> = { Experience: '工况适用型', StateJudgement: '动态判断型', RiskPattern: '风险经验', OpExperience: '操作时机型', Case: '历史案例' }
+export const KIND: Record<string, string> = { Experience: '单轮做法', StateJudgement: '动态判断', RiskPattern: '风险经验', OpExperience: '操作时机', Case: '历史案例' }
 const CLS: Record<string, string> = { 高: 'hi', 中: 'mid', 低: 'lo' }
 
 export const CredTag = ({ v, title }: { v?: string | null; title?: string }) => v ? <span className={`tag cred-${CLS[v] ?? 'lo'}`} title={title}>可信程度 {v}</span> : null
@@ -33,20 +33,28 @@ export const OpResultView = ({ r }: { r: OpResult }) => <p>
   共 {r.rounds} 轮：回稳 {r.steady} 轮，随后进入下一轮 {r.next_round} 轮，COT 曾低于规程下限 {r.cot_low} 轮，标为异常 {r.abnormal} 轮。
   <span className="muted">当时的预期没有记录，不判断“是否达到预期”。</span></p>
 
+/** 待答复的问题：没答复的在前，最多先列 3 个；点“答复”才出现输入框。 */
 export function Questions({ id, qs, onSaved, setErr }: { id: string; qs: Assess['questions']; onSaved: () => void; setErr: (s: string) => void }) {
   const [edit, setEdit] = useState<Record<string, string>>({})
+  const drop = (k: string) => setEdit(({ [k]: _, ...rest }) => rest)
   const save = async (k: string) => {
-    try { setErr(''); await exp.answer(id, k, edit[k] ?? ''); setEdit(({ [k]: _, ...rest }) => rest); onSaved() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    try { setErr(''); await exp.answer(id, k, edit[k] ?? ''); drop(k); onSaved() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
   }
-  return <ul className="questions">{qs.map((q) => {
-    const v = edit[q.key]
+  const row = (q: Assess['questions'][0]) => { const v = edit[q.key]
     return <li key={q.key} className={q.answer ? 'done' : ''}>
-      <div>{human(q.text)}</div>
-      {q.answer && v === undefined ? <div className="answer">专家意见：{q.answer.text} <span className="muted">{q.answer.by} {q.answer.ts?.slice(0, 16)}</span> <button className="link" onClick={() => setEdit({ ...edit, [q.key]: q.answer!.text })}>修改</button></div>
-        : <div className="toolbar small"><input aria-label="专家意见" placeholder="填写专家意见" value={v ?? ''} onChange={(e) => setEdit({ ...edit, [q.key]: e.target.value })} />
-          <button className="btn" disabled={!(v ?? '').trim()} onClick={() => save(q.key)}>保存意见</button></div>}
-    </li>
-  })}</ul>
+      <div>{human(q.text)}{!q.answer && v === undefined && <button className="link" onClick={() => setEdit({ ...edit, [q.key]: '' })}>答复</button>}</div>
+      {q.answer && v === undefined && <div className="answer">专家意见：{q.answer.text} <span className="muted">{q.answer.by} {q.answer.ts?.slice(0, 16)}</span> <button className="link" onClick={() => setEdit({ ...edit, [q.key]: q.answer!.text })}>修改</button></div>}
+      {v !== undefined && <div className="toolbar small"><input autoFocus aria-label="专家意见" placeholder="填写专家意见" value={v} onChange={(e) => setEdit({ ...edit, [q.key]: e.target.value })} />
+        <button className="btn" disabled={!v.trim()} onClick={() => save(q.key)}>保存意见</button><button className="btn" onClick={() => drop(q.key)}>取消</button></div>}
+    </li> }
+  if (!qs.length) return null
+  const open = qs.filter((q) => !q.answer), done = qs.filter((q) => q.answer)
+  return <div className="section">
+    <div className="section-title">待答复的问题 {open.length}</div>
+    {open.length > 0 ? <ul className="questions">{open.slice(0, 3).map(row)}</ul> : <p className="muted">都已答复。</p>}
+    {open.length > 3 && <details><summary>还有 {open.length - 3} 个</summary><ul className="questions">{open.slice(3).map(row)}</ul></details>}
+    {done.length > 0 && <details open={open.length < 1 || undefined}><summary>已答复 {done.length} 个</summary><ul className="questions">{done.map(row)}</ul></details>}
+  </div>
 }
 
 const INIT: [string, string, string][] = [['load_start', '负荷', '%'], ['hv_level', '热值', ''], ['feed_type', '原料', ''], ['charge_type', '投料类型', ''], ['other_furnace', '另一台炉', ''],

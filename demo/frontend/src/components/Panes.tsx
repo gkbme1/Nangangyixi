@@ -3,7 +3,7 @@ import type { Assess, ExpItem } from '../api'
 import { human } from '../lib/steps'
 import { CredTag } from './Evidence'
 
-/** 经验详情的分页：默认只看“概要”，条件、证据、待确认的问题各在一页。切换时不卸载，没保存的修改不会丢。 */
+/** 经验详情的分页：先看“做法”，要核对时看“依据”。切换时不卸载，没保存的修改不会丢。 */
 export type PaneDef = { id: string; label: string; n?: number }
 export const PaneTabs = ({ tabs, tab, onTab }: { tabs: PaneDef[]; tab: string; onTab: (t: string) => void }) => <div className="tabs pane-tabs">
   {tabs.map((t) => <button key={t.id} data-pane={t.id} className={`chip ${tab === t.id ? 'on' : ''}`} aria-pressed={tab === t.id} onClick={() => onTab(t.id)}>{t.label}{!!t.n && <small> {t.n}</small>}</button>)}</div>
@@ -19,8 +19,7 @@ export const Basis = ({ item, rate, onTab }: { item: ExpItem; rate?: Assess; onT
   <button className="link" onClick={() => onTab('proof')}>看证据</button></>
 
 /** 需要专家留意的事，各带一个去处理的入口 */
-export function Heed({ rate, extra, onTab }: { rate?: Assess; extra?: ReactNode[]; onTab: (t: string) => void }) {
-  const list = [...(rate?.conflicts ?? []).map((c) => <>{human(c.text)}。</>), ...(extra ?? []),
-    ...(rate?.open ? [<>还有 {rate.open} 个问题待专家确认。<button className="link" onClick={() => onTab('ask')}>去答复</button></>] : [])].filter(Boolean)
+export function Heed({ rate, extra }: { rate?: Assess; extra?: ReactNode[] }) {
+  const list = [...(rate?.conflicts ?? []).map((c) => <>{human(c.text)}。</>), ...(extra ?? [])].filter(Boolean)
   return list.length ? <div className="heed"><b>需要留意</b><ul>{list.map((x, i) => <li key={i}>{x}</li>)}</ul></div> : null
 }

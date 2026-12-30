@@ -114,7 +114,7 @@ def test_round_numbers_follow_the_published_formulas(lib):
 
 
 def test_risk_only_when_step_exceeds_every_normal_round(lib):
-    """一键提取：问题轮的提量超过同阶段全部正常参考轮的最大提量，才生成风险。"""
+    """批量提取：问题轮的提量超过同阶段全部正常参考轮的最大提量，才生成风险。"""
     _, con, _, items = lib
     rounds = X.all_rounds(con, V.load_version(con))
     top = {}

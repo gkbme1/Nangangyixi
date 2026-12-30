@@ -194,6 +194,7 @@ class Builder:
             "step": code, "kind": "loop", "round_no": round_no + 1, "context": ctx,
             "generated_by": {"id": ch.source.id, "type": ch.source.type, "kind": ch.kind, "version": self.o.version,
                              "name": ch.source.name, "text": ch.source.attrs.get("text"),
+                             "batches": (ch.source.attrs.get("effect") or {}).get("batches"),
                              "params": p_std, "ranges": {k: list(v) for k, v in ch.ranges.items()},
                              "params_used": p if self.profile.fast else None},
             "skeleton": ch.skeleton, "actions": acts, "feed_step": feed_step,

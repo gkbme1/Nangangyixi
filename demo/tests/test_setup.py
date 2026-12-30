@@ -1,4 +1,4 @@
-"""提炼设置：看哪些变量、看什么变化、统计哪些操作；保存后下一次提取生效，默认不变时结果与原来一样。"""
+"""提取设置：看哪些变量、看什么变化、统计哪些操作；保存后下一次提取生效，默认不变时结果与原来一样。"""
 import shutil
 
 import pytest
@@ -117,7 +117,7 @@ def test_layers_follow_the_setting(env):
     put(env, layer=[])
     its = {k: i for k, i in items(env).items() if i["type"] == "Experience" and i["status"] == "draft"}
     assert its and all(i["attrs"]["hv_level"] == "不分" for i in its.values())
-    assert all("hv_level" not in i["attrs"]["conditions"] and "按提炼设置" in i["attrs"]["text"] and i["attrs"]["range"]["hv_value"] for i in its.values())
+    assert all("hv_level" not in i["attrs"]["conditions"] and "按提取设置" in i["attrs"]["text"] and i["attrs"]["range"]["hv_value"] for i in its.values())
 
 
 def test_window_and_differ_variables(env):

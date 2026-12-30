@@ -195,7 +195,7 @@ export type Response = { stats: Record<string, RangeStat>; cot_dir: Record<strin
 export type OpResult = { rounds: number; steady: number; next_round: number; cot_low: number; abnormal: number }
 export type CardRow = { label: string; text: string }
 export type OpCompare = { var: string; label: string; unit: string | null; use: string; side: string; auc: number; batches: number; batches_ok: number; did: RangeStat; not: RangeStat; ok: boolean }
-/** 提炼设置：判定量代码的清单。cells 为一个变量在各变化场景下的代码 */
+/** 提取设置：判定量代码的清单。cells 为一个变量在各变化场景下的代码 */
 export type SetupValue = { layer: string[]; differ: string[]; event: string[]; ops_off: string[]; swing_s: number }
 export type SetupRow = { id: string; label: string; unit?: string | null; layer?: string; cells: Record<string, string> }
 export type SetupView = {
@@ -272,7 +272,7 @@ export const situation = {
   values: (block: string, seg?: number, window?: number) => get<SitValues>(`/api/situation/values?block=${block}${seg ? `&segment_id=${seg}` : ''}${window ? `&window_s=${window}` : ''}`),
   trial: (b: { block: string; situation?: Situation | null; expr?: string; segment_id?: number; risk?: boolean }) => send<SitTrial>('POST', '/api/situation/trial', b),
 }
-/** 单轮提炼：事实、总结、结构化规则 */
+/** 单轮提取：事实、总结、结构化规则 */
 export type DistillRule = { kind: 'experience' | 'risk'; situation: Situation | null; skeleton?: string[]
   params?: Record<string, number | null>; feed_limit?: number | null }
 export type DistillFacts = { batch: string; round: string; kind: 'experience' | 'risk'; blocked: string | null; need_reference: boolean; others?: string[]; feed: boolean; measured: Record<string, number>
@@ -349,7 +349,7 @@ export type Prediction = { t: number[]; header: number[]; settle_s: number | nul
   band?: { hearths: Record<string, Record<string, [number[], number[]]>>; header: [number[], number[]] } }
 export type Suggestion = {
   id: number; step: string; kind: 'loop' | 'step'; round_no: number | null; status: string; t: number; ts: string
-  generated_by: { id: string; type: string; kind: string; version: string; name: string; text?: string; params?: Record<string, any>; ranges?: Record<string, number[]> } | null
+  generated_by: { id: string; type: string; kind: string; version: string; name: string; text?: string; batches?: number | null; params?: Record<string, any>; ranges?: Record<string, number[]> } | null
   actions: NavAction[]; feed_step?: number; wait_min?: number; text?: string; hint?: string; confirm?: { id: string; text: string } | null
   risk_hits: { id: string; message: string; trigger: string }[]; checked_by: string[]
   prediction: Prediction | null; violations: Violation[]; settle_s?: number | null

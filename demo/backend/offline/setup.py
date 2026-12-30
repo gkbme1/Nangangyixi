@@ -1,6 +1,6 @@
-"""提炼设置：提取前先确定看哪些变量、看什么变化、统计哪些操作。
+"""提取设置：提取前先确定看哪些变量、看什么变化、统计哪些操作。
 
-默认值在 config/offline.yaml 和 config/variables.yaml；专家在经验库“提炼设置”里改过的存成 extract.local.yaml，盖在默认值上。
+默认值在 config/offline.yaml 和 config/variables.yaml；专家在经验库“提取设置”里改过的存成 extract.local.yaml，盖在默认值上。
 只影响下一次提取和分析；已确认、已发布的经验不变。只能在系统算得出来的变量里选，不能在这里新增位号。
   layer   适用工况：参数按哪些工况分开统计
   differ  适用工况：做法不同时对比哪些变量

@@ -148,7 +148,7 @@ def _fits(onto, a, row, first, key) -> dict | None:
         out = {}
         for name, pts in (("did", row["did"]), ("not", row["not"])):
             out[name] = [(x["batch"], _true(eng, pr, first, x, a["trigger"])) for x in pts]
-        if len(_hit) > 200:
+        if len(_hit) > 256:
             _hit.clear()
         _hit[k] = out
     h = _hit[k]

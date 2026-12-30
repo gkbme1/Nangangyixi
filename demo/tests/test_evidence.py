@@ -68,7 +68,7 @@ def test_expert_value_keeps_statistics(env):
 
 
 def test_legacy_single_round_draft_becomes_case(env):
-    """旧版本单轮提炼的草稿 EXP-…-1R-… 升级后转为历史案例，原内容保留。"""
+    """旧版本单轮提取的草稿 EXP-…-1R-… 升级后转为历史案例，原内容保留。"""
     con = db.connect(api_main.DB_PATH)
     r = con.execute("SELECT data_json, version FROM onto_object WHERE id='EXP-B-N-1' AND status='draft'").fetchone()
     d = json.loads(r["data_json"])

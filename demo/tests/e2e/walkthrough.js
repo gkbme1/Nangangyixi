@@ -39,9 +39,9 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const id0 = rows[1].id
   await page.locator(`.g-row[data-batch="${id0}"]`).hover()
   const linked = await page.locator('table.overview tr.hov').getAttribute('data-batch')
-  await page.getByRole('link', { name: '对比', exact: true }).click()
-  await page.waitForTimeout(500)
-  await page.getByRole('link', { name: '批次', exact: true }).click()
+  await page.getByRole('button', { name: '对比', exact: true }).click()
+  await page.waitForURL(/#\/compare/)
+  await page.locator('.topbar').getByRole('link', { name: '历史批次', exact: true }).click()
   await page.waitForSelector('.g-bar')
   const kept = await page.locator('.g-panel').count()                  // 切换页面后布局不变
   await page.getByRole('button', { name: '左右', exact: true }).click()
@@ -52,7 +52,8 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await tr0.locator('button.link').click()
   await page.locator('.modal a').first().click()
   await page.waitForSelector('.detail h2, .detail h3')
-  check('离线1b 总览联动与链接', linked === id0 && kept === 1 && usable === 4 && page.url().includes('/ontology?obj=SFC'), `悬停 ${id0} → 表格 ${linked}；用途可选 ${usable} 项；策略 → ${decodeURIComponent(page.url().split('obj=')[1] ?? '')}`)
+  const menu1 = await page.locator('.topbar nav a, .topbar > a').allInnerTexts()
+  check('离线1b 总览联动与链接', menu1.filter((x) => x !== '投料导航 Demo').join() === '历史批次,经验库,在线导航' && linked === id0 && kept === 1 && usable === 4 && page.url().includes('/ontology?obj=SFC'), `悬停 ${id0} → 表格 ${linked}；用途可选 ${usable} 项；策略 → ${decodeURIComponent(page.url().split('obj=')[1] ?? '')}`)
 
   // 2. 正常批次：色带与轮次；点 A 第 2 轮 → 前后 10 min 日志，相关置顶、无关可折叠
   const normal = rows.find((r) => r.result === 'normal')
@@ -70,6 +71,21 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.locator('.logs-side label', { hasText: '只看相关' }).locator('input').uncheck()
   await shot('off2_batch_round')
   check('离线2 批次详情 / A 第 2 轮日志', pre === '10' && relFirst && nRel < nAll, `窗口前 ${pre} min；日志 ${nAll} 条，相关 ${nRel} 条置顶，只看相关时折叠其余`)
+
+  // 2b. 每条日志只显示当前标注，点开才出现四个选项；连续的“确认”折叠成一行，点开能看全
+  await go(page, `/batches/${normal.id}`)
+  await page.waitForSelector('table.logs tr.fold')
+  const nLog = await page.locator('table.logs tbody tr').count()
+  await page.locator('table.logs tr.fold .link').first().click()
+  const nOpen = await page.locator('table.logs tbody tr').count()
+  const cell2 = page.locator('table.logs tbody tr', { has: page.locator('.label-btns .chip.sug') }).first().locator('.label-btns')
+  const one2 = await cell2.locator('button').count()
+  await cell2.locator('button').first().click()
+  const cellOn = page.locator('.label-btns.picking')
+  const four2 = await cellOn.locator('.chip').count()
+  await cellOn.locator('.chip', { hasText: '不确定' }).click()
+  await page.locator('.label-btns .chip.on', { hasText: '不确定' }).first().waitFor()
+  check('离线2b 日志折叠与标注', nOpen > nLog + 2 && one2 === 1 && four2 >= 4 && !(await cellOn.count()), `折叠时 ${nLog} 行，展开 ${nOpen} 行；平时 ${one2} 个标注，点开 ${four2} 个`)
 
   // 3. 一键采纳系统建议
   await page.getByRole('button', { name: '采纳全部建议' }).click()
@@ -99,7 +115,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   check('离线3b 批次用途', rows3.every((r) => r.review) && nu('abnormal') === 2 && rows3.filter((r) => r.review.usage === 'abnormal').every((r) => r.review.reason),
     `${msg3b}；专家逐个确定 ${pend.map((r) => r.id).join('、') || '无'} → 参考 ${nu('reference')} / 异常 ${nu('abnormal')}（原因已写明）`)
 
-  // 4. 对比页：A、5 个批次 → 两种骨架、不同提量
+  // 4. 对比页：A、5 个批次 → 两种动作顺序、不同提量
   const five = rows.filter((r) => r.result === 'normal').slice(0, 5).map((r) => r.id)
   await go(page, `/compare?block=A&batches=${five.join(',')}`)
   await page.waitForSelector('canvas')
@@ -109,11 +125,11 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const cmp = await api(`/api/compare?block=A&batches=${five.join(',')}`)
   const heads = new Set(cmp.skeletons.map((s) => s.skeleton.split('→')[0]))
   const steps = new Set(cmp.rounds.map((r) => r.feed_step))
-  check('离线4 跨批次对比', heads.has('FEED_UP') && heads.has('FUEL_UP') && steps.size > 2 && /骨架/.test(body4), `骨架 ${cmp.skeletons.map((s) => s.skeleton).join(' / ')}；提量幅度 ${[...steps].sort().join(', ')}`)
+  check('离线4 批次对比', heads.has('FEED_UP') && heads.has('FUEL_UP') && steps.size > 2 && /动作顺序/.test(body4), `动作顺序 ${cmp.skeletons.map((s) => s.skeleton).join(' / ')}；提量幅度 ${[...steps].sort().join(', ')}`)
 
-  // 4b. 单轮提炼：规则 + 总结 → 历史案例 → 归纳为候选经验
+  // 4b. 单轮提取：规则 + 总结 → 历史案例 → 归纳为候选经验
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#2')}`)
-  await page.getByRole('button', { name: '提炼成经验' }).click()
+  await page.getByRole('button', { name: '提取成经验' }).click()
   await page.waitForSelector('.distill-rule table')
   const sum4 = await page.locator('.distill-text').inputValue()
   await shot('off4_distill')
@@ -122,12 +138,12 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.locator('.modal').getByRole('button', { name: '归纳为候选经验' }).click()
   const ind4 = await page.locator('.modal p.ok', { hasText: '已归纳为候选经验' }).textContent()
   await shot('off4_induced')
-  check('离线4b 单轮提炼', /提量|加燃料/.test(sum4) && /已存为历史案例 CASE-/.test(ok4) && /已归纳为候选经验 EXP-/.test(ind4), sum4)
+  check('离线4b 单轮提取', /提量|加燃料/.test(sum4) && /已存为历史案例 CASE-/.test(ok4) && /已归纳为候选经验 EXP-/.test(ind4), sum4)
 
   // 4b1. 批次未定用途：弹窗里直接确定为参考批次，已改的总结保留
   await api(`/api/batches/${normal.id}/review`, { usage: 'pending', reason: '' })
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#3')}`)
-  await page.getByRole('button', { name: '提炼成经验' }).click()
+  await page.getByRole('button', { name: '提取成经验' }).click()
   await page.waitForSelector('.distill-rule table')
   const off = await page.getByRole('button', { name: '存为历史案例' }).isDisabled()
   const ro4 = await page.locator('.distill-text').evaluate((e) => e.readOnly)            // 没接 AI：文字只读，改表单刷新文字
@@ -143,7 +159,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
 
   // 4b2. 当前情况条件组：加条件 → 自动试算，文字自动刷新
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#4')}`)
-  await page.getByRole('button', { name: '提炼成经验' }).click()
+  await page.getByRole('button', { name: '提取成经验' }).click()
   await page.locator('.sit-trial p.ok').waitFor()
   await page.locator('.sit-head').getByRole('button', { name: '+ 条件', exact: true }).click()
   const leaf = page.locator('.sit-leaf').last()
@@ -182,7 +198,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
     r.end(JSON.stringify({ choices: [{ message: { content: out } }] })) }) })
   await new Promise((r) => stub.listen(0, '127.0.0.1', r))
   await go(page, `/batches/${normal.id}?seg=${encodeURIComponent('A#3')}`)
-  await page.getByRole('button', { name: '提炼成经验' }).click()
+  await page.getByRole('button', { name: '提取成经验' }).click()
   await page.waitForSelector('.distill-rule table')
   await page.locator('.modal').getByRole('button', { name: 'AI 设置' }).click()
   const dlg = page.locator('.ai-form')
@@ -210,9 +226,10 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   stub.close()
   check('离线4c 界面配置 AI', cfg4.key_state === 'saved' && !JSON.stringify(cfg4).includes('walk-key') && !off4.ai.enabled, `密钥 ${cfg4.key_state}，关闭后 enabled=${off4.ai.enabled}`)
 
-  // 5s. 提炼设置：打开能看到四部分；去掉一个操作后重新提取不再出现，恢复默认后回来
+  // 5s. 设置 → 提取设置：六部分；去掉一个操作后重新提取不再出现，恢复默认后回来
   await go(page, '/experiences')
-  await page.getByRole('button', { name: '提炼设置' }).click()
+  const setting = async (n) => { await page.locator('.menu > button').click(); await page.locator('.menu-list').getByText(n, { exact: true }).click() }
+  await setting('提取设置')
   await page.waitForSelector('.setup .setup-grid')
   const n5s = await page.locator('.setup [data-pane]').count()
   const tick5 = (n) => page.getByRole('checkbox', { name: n, exact: true })
@@ -225,18 +242,18 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.getByRole('button', { name: '保存并重新提取' }).click()
   await page.waitForSelector('p.ok:has-text("提取完成")', { timeout: 120000 })
   const its5 = (await api('/api/experiences')).items.map((i) => i.id), set5 = await api('/api/extract-setup')
-  await page.getByRole('button', { name: '提炼设置' }).click()
+  await setting('提取设置')
   await page.getByRole('button', { name: '恢复默认' }).click()
   await page.getByRole('button', { name: '只保存' }).click()
-  await page.waitForSelector('p.ok:has-text("提炼设置已保存")')
+  await page.waitForSelector('p.ok:has-text("提取设置已保存")')
   const back5 = await api('/api/extract-setup')
-  check('离线5s 提炼设置', n5s === 5 && lock5 && !its5.includes('OP-DAMPER') && its5.length > 5 && set5.value.event.includes('feed_p_swing') && !back5.changed, `去掉风门后 ${its5.length} 条，恢复默认 ${!back5.changed}`)
+  check('离线5s 提取设置', n5s === 6 && lock5 && !its5.includes('OP-DAMPER') && its5.length > 5 && set5.value.event.includes('feed_p_swing') && !back5.changed, `去掉风门后 ${its5.length} 条，恢复默认 ${!back5.changed}`)
 
-  // 5. 经验库：一键提取 → 推荐 + 另一种 + 风险；确认两条 → 回放验证并发布
+  // 5. 经验库：提取 → 推荐 + 另一种 + 风险；确认 → 发布（自动先做回放验证）
   await go(page, '/experiences')
   await page.waitForSelector('.toolbar')
   const v0 = (await api('/api/ontology/versions')).current
-  await page.getByRole('button', { name: '一键提取' }).click()
+  await page.getByRole('button', { name: '提取', exact: true }).click()
   await page.waitForSelector('p.ok:has-text("提取完成")', { timeout: 120000 })
   const items = (await api("/api/experiences")).items
   const rec = items.find((i) => i.attrs.bind_to === 'A' && i.attrs.level_suggested === '推荐' && /低/.test(i.attrs.hv_level))
@@ -245,40 +262,35 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const risk = items.find((i) => i.type === 'RiskPattern')
   await shot('off5_extracted')
   const dyn = items.find((i) => i.id === 'DYN-A-LAG-F')
-  await page.locator('.exp-card', { hasText: rec.id }).first().click()
+  const card5 = (id) => page.locator(`.exp-card[data-id="${id}"]`)
+  const line5 = await card5(rec.id).innerText()
+  await card5(rec.id).click()
   const pane = (k) => page.locator(`.exp-detail [data-pane="${k}"]`).click({ timeout: 60000 })
-  await page.locator('.exp-detail [data-pane="ask"]').waitFor({ timeout: 60000 })
+  await page.locator('.exp-detail .questions li').first().waitFor({ timeout: 60000 })
   const sum5 = await page.locator('.exp-detail').innerText()
   await shot('off5_summary')
-  await pane('ask')
-  await page.locator('.exp-detail .questions li').first().waitFor({ timeout: 60000 })
   const q5 = await page.locator('.exp-detail .questions li:not(.done)').count()
+  await page.locator('.exp-detail .questions').getByRole('button', { name: '答复' }).first().click()
   await page.locator('.exp-detail .questions input').first().fill('按规程执行')
   await page.locator('.exp-detail').getByRole('button', { name: '保存意见' }).first().click()
+  await page.locator('.exp-detail summary', { hasText: '已答复 1 个' }).click({ timeout: 60000 })
   await page.locator('.exp-detail .answer', { hasText: '按规程执行' }).waitFor({ timeout: 60000 })
   await shot('off5_detail')
-  await pane('edit')
+  await page.locator('.exp-detail .exp-edit > summary').click()
   const det5 = await page.locator('.exp-detail').innerText()
   await shot('off5_detail_edit')
   await pane('proof')
   const prf5 = await page.locator('.exp-detail').innerText()
   await shot('off5_detail_proof')
-  check('离线5h 经验详情分页', /什么时候用/.test(sum5) && /怎么做/.test(sum5) && /看证据/.test(sum5) && !/P25|第 1 轮|必要条件/.test(sum5) && /证据批次/.test(prf5) && !/必要条件/.test(prf5) && !/循环块/.test(sum5), sum5.replace(/\s+/g, ' ').slice(0, 160))
-  check('离线5b 条件分类 / 来源 / 专家意见', q5 > 0 && /必要条件/.test(det5) && /辅助条件/.test(det5) && /历史中位数/.test(det5) && /可信程度/.test(sum5), `待确认 ${q5} 项，已答复 1 项`)
-  // 5b2. 本阶段综合分析：四份底稿不依赖 AI；没有直接改经验的按钮；点编号回到经验详情
+  check('离线5h 经验卡片与详情分页', line5.trim().split('\n').length <= 5 && /每轮/.test(line5) && await page.locator('.exp-detail [data-pane]').count() === 2 && /什么时候用/.test(sum5) && /怎么做/.test(sum5) && /看证据/.test(sum5) && !/P25|第 1 轮|必要条件/.test(sum5) && /证据批次/.test(prf5) && !/必要条件/.test(prf5) && !/循环块/.test(sum5), sum5.replace(/\s+/g, ' ').slice(0, 160))
+  check('离线5b 条件分类 / 来源 / 专家意见', q5 > 0 && /必要条件/.test(det5) && /辅助条件/.test(det5) && /历史中位数/.test(det5) && /可信程度/.test(prf5 + sum5), `待确认 ${q5} 项，已答复 1 项`)
+  // 5b2. 本阶段综合分析：三页，统计部分不依赖 AI；没有直接改经验的按钮；点编号回到经验详情
   await page.locator('.stage-tab[data-code="A"]').click()
   await page.getByRole('button', { name: 'AI 综合诊断' }).click()                     // 未开启时只说明怎么开，不发送
   const aiOff = await page.locator('.stage-brief .muted', { hasText: '没有开启' }).waitFor({ timeout: 60000 }).then(() => true)
   await page.locator('.modal').getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '本阶段综合分析' }).click()
   const sb = page.locator('.stage-brief')
-  await sb.locator('table').first().waitFor({ timeout: 60000 })
-  const ov = await sb.innerText()
-  await shot('off5_stage_overlap')
-  await sb.locator('[data-tab="batch"]').click()
-  const nb = await sb.locator('tbody tr').count(), bad = await sb.locator('tr.bad').count()
-  await shot('off5_stage_batches')
-  await sb.locator('[data-tab="effect"]').click()
   await sb.locator('.effect table').first().waitFor({ timeout: 60000 })
   const ef0 = await sb.innerText()
   await shot('off5_effect_plain')
@@ -289,28 +301,32 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.waitForSelector('.setup-acts:has-text("已保存")')
   await page.locator('.modal').getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '本阶段综合分析' }).click()
-  await sb.locator('[data-tab="effect"]').click()
   await sb.locator('.effect table').first().waitFor({ timeout: 60000 })
   const ef1 = await sb.innerText()
   await shot('off5_effect_scored')
   check('离线5j 效果对比', /还没有填标准/.test(ef0) && !/总分/.test(ef0) && /总分/.test(ef1) && /(效果更优|接近)/.test(ef1) && /碰到底线/.test(ef1), (ef1.match(/(按现在的标准[^\n]*|“[^\n]*接近[^\n]*)/) || [''])[0])
-  await sb.locator('[data-tab="factor"]').click()
-  const fa = await sb.innerText()
-  await shot('off5_stage_factors')
   await sb.locator('[data-tab="gap"]').click()
-  const ga = await sb.innerText()
+  const ov = await sb.innerText(), ga = ov                                          // 重叠和缺口直接列出，两张大表收起
+  const shut5 = !(await sb.locator('[data-fold="factor"] table').first().isVisible()) && !(await sb.locator('[data-fold="batch"] table').first().isVisible())
   await shot('off5_stage_gaps')
+  await sb.locator('[data-fold="factor"] > summary').click()
+  const fa = await sb.locator('[data-fold="factor"]').innerText()
+  await shot('off5_stage_factors')
+  await sb.locator('[data-fold="factor"] > summary').click()
+  await sb.locator('[data-fold="batch"] > summary').click()
+  const nb = await sb.locator('[data-fold="batch"] tbody tr').count(), bad = await sb.locator('tr.bad').count()
+  await shot('off5_stage_batches')
   await sb.locator('[data-tab="ai"]').click()
   const no5 = await sb.innerText(), act5 = await page.locator('.modal').getByRole('button', { name: /^(确认|驳回|发布|开始诊断)/ }).count()
-  await sb.locator('[data-tab="overlap"]').click()
+  await sb.locator('[data-tab="gap"]').click()
   const to5 = await sb.locator('td button.link').first().innerText()
   await sb.locator('td button.link').first().click()
-  await page.locator('.exp-card.on', { hasText: to5 }).waitFor()
-  check('离线5g 本阶段综合分析', /顺序相反/.test(ov) && nb >= 10 && bad > 0 && /碰巧的可能/.test(fa) && /火焰状态/.test(ga) && /没有开启/.test(no5) && act5 === 0 && aiOff, `${nb} 个批次，其中 ${bad} 个本阶段出过问题`)
+  await page.locator(`.exp-card.on[data-id="${to5}"]`).waitFor()
+  check('离线5g 本阶段综合分析', shut5 && /顺序相反/.test(ov) && nb >= 10 && bad > 0 && /碰巧的可能/.test(fa) && /火焰状态/.test(ga) && /没有开启/.test(no5) && act5 === 0 && aiOff, `${nb} 个批次，其中 ${bad} 个本阶段出过问题`)
   await page.locator('.stage-tab').first().click()
   // 5c. 做法差异：大步、小步两组并列，批次少时不下结论；专家选用后参数、文字、待确认问题一起更新
-  await page.locator('.exp-card', { hasText: 'EXP-A-N-1' }).first().click()
-  await pane('diff')
+  await card5('EXP-A-N-1').click()
+  await pane('proof')
   await page.locator('.differ .diff[data-kind="amount"]').waitFor({ timeout: 60000 })
   const df5 = page.locator('.differ .diff[data-kind="amount"]')
   const was5 = await df5.innerText()
@@ -327,11 +343,15 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const lg5 = (await api('/api/experiences')).items.find((i) => i.id === 'EXP-A-N-1').attrs
   check('离线5f 做法差异', !wide5 && /4 个/.test(was5) && /系统初值/.test(was5) && !/按此条件分成/.test(was5) && sm5.params.feed_step.median < lg5.params.feed_step.median && /选用以上/.test(lg5.text) && lg5.answers['spread:feed_step'], `小步 ${sm5.params.feed_step.median}，大步 ${lg5.params.feed_step.median}`)
   // 5d. 作用范围：风门是事件级，单独一条；没有稳定条件的只作历史操作事实
-  await page.getByRole('button', { name: '操作作用范围' }).click()
+  await setting('提取设置')
+  await page.locator('.setup [data-pane="scope"]').click()
   await page.waitForSelector('.scope-table')
   const scopeTxt = await page.locator('.scope-table').innerText()
+  await shot('off5_scope_table')
+  await page.locator('.modal').getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('button', { name: '更多筛选' }).click()
   await page.locator('.scope-pick button', { hasText: '事件级' }).click()
-  await page.locator('.exp-card', { hasText: 'OP-DAMPER' }).click()
+  await card5('OP-DAMPER').click()
   await pane('proof')
   await page.locator('.exp-detail summary', { hasText: '11 项' }).click()
   const c11 = await page.locator('.exp-detail .card11 th').allInnerTexts()
@@ -341,25 +361,24 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.locator('.scope-pick button', { hasText: '全部' }).click()
   // 5e. 按阶段切换：只剩该阶段的经验，跨阶段的经验在每个阶段都能看到
   await page.locator('.stage-tab[data-code="B"]').click()
-  const stHeads = await page.locator('.stage-head').allInnerTexts(), idsB = await page.locator('.exp-card .exp-head > b').allInnerTexts()
+  const stHeads = await page.locator('.stage-head').allInnerTexts(), idsB = await page.locator('.exp-card .exp-id').allInnerTexts()
   await shot('off5_stage')
   await page.locator('.stage-tab', { hasText: '全部阶段' }).click()
   const nHeads = await page.locator('.stage-head').count()
   check('离线5e 按阶段分类', stHeads.length === 1 && /70–90/.test(stHeads[0]) && idsB.includes('OP-DAMPER') && !idsB.some((x) => /-A-/.test(x)) && nHeads > 3, `${stHeads[0].replace(/\s+/g, ' ')}；全部阶段共 ${nHeads} 组`)
-  await page.getByRole('button', { name: '操作作用范围' }).click()
   for (const it of [rec, risk, dyn, { id: 'OP-DAMPER' }]) {
-    await page.locator('.exp-card', { hasText: it.id }).first().click()
+    await card5(it.id).click()
     await page.getByRole('button', { name: '确认', exact: true }).click()
     await sleep(400)
   }
-  await page.getByRole('button', { name: '回放验证并发布' }).click()
-  await page.waitForFunction(() => /已发布新本体版本|未发布/.test(document.body.innerText), null, { timeout: 300000 })
+  await page.getByRole('button', { name: /^发布/ }).click()
+  await page.waitForFunction(() => /已发布新版本|未发布：/.test(document.body.innerText), null, { timeout: 300000 })
   const msg5 = await page.locator('p.ok, p.error').first().textContent()
   await shot('off5_published')
   const v1 = (await api('/api/ontology/versions')).current
   const lv = (await api('/api/experiences')).items.find((i) => i.id === rec?.id)?.attrs.level
   check('离线5 经验提取 / 确认 / 发布', rec && alt && risk && v1 !== v0 && /已发布/.test(msg5) && lv === '推荐',
-    `草稿 ${items.length} 条（推荐 ${rec?.id}，另一种 ${alt?.id}，风险 ${risk?.id}：${risk?.attrs.message?.slice(0, 30)}…）；确认 ${rec?.id}（推荐级别 ${lv}）、${risk?.id} → ${msg5}`)
+    `待确认 ${items.length} 条（推荐 ${rec?.id}，另一种 ${alt?.id}，风险 ${risk?.id}：${risk?.attrs.message?.slice(0, 30)}…）；确认 ${rec?.id}（推荐级别 ${lv}）、${risk?.id} → ${msg5}`)
 
   // 5c. 工况场景：样本数、数据不足、对应经验
   await go(page, '/scenes')
@@ -371,12 +390,12 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('off5_scenes')
   check('离线5c 工况场景', /数据不足/.test(sc1) && /DYN-A-LAG-F/.test(sc2) && /已发布/.test(sc2), sc1.replace(/\s+/g, ' ').slice(0, 60))
 
-  // 5f. 经验库：多条经验同时适用时怎么选（默认收起，点开看顺序）
+  // 5f. 经验库：多条经验同时适用时怎么选（平时只有一个问号，鼠标停上去才显示）
   await go(page, '/experiences')
   const pr = page.locator('.pick-rule')
-  await pr.locator('summary').waitFor()
-  const shut = !(await pr.locator('ol').isVisible())
-  await pr.locator('summary').click()
+  await pr.waitFor()
+  const shut = !(await pr.locator('ol').count())
+  await pr.hover()
   const prT = await pr.locator('ol').innerText()
   await shot('off5_pick_rule')
   check('离线5f 择优规则说明', shut && ['做法一致', '推荐级别', '条件更具体', '匹配程度', '样本批次数'].every((x, k, a) => prT.indexOf(x) > (k ? prT.indexOf(a[k - 1]) : -1)), prT.replace(/\s+/g, ' ').slice(0, 80))
@@ -433,7 +452,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   // 7. 策略与机制：四个模块、数值取自接口、不出现内部代码，链接能到本体浏览
   const mech = await api('/api/meta/mechanisms')
   await go(page, '/')
-  await page.locator('.tile', { hasText: '策略与机制' }).click()
+  await setting('策略与机制')
   await page.waitForSelector('.mech-sec')
   let mt = '', opened = 0
   const srcs = []                                                       // 每页的来源标签
@@ -460,7 +479,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await tabs.nth(1).click()                                             // 第 2 页主干：三步依次排列，细节默认收起
   await page.waitForSelector('.mech-step')
   const steps3 = await page.locator('.mech-step h3').allInnerTexts(), kinds4 = await page.locator('.mech-kinds dt').allInnerTexts()
-  const folds = await page.locator('#mech-distill details').count(), trunk = steps3.length === 3 && ['事先有什么', '提炼的时候怎么做', '怎么出来结果'].every((x, k) => steps3[k].includes(x))
+  const folds = await page.locator('#mech-distill details').count(), trunk = steps3.length === 3 && ['事先有什么', '提取的时候怎么做', '怎么出来结果'].every((x, k) => steps3[k].includes(x))
     && kinds4.join() === '单轮做法,做法差异,事件级操作,动态判断,风险经验' && folds === mech.tables.filter((t) => t.module === 'distill').length + 3 && !(await page.locator('#mech-distill details[open]').count())
   await shot('off7_distill')
   await tabs.nth(2).click()                                             // 第 3 页顶部 4 步主线，第 4 页顶部总括
@@ -512,19 +531,30 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.waitForSelector('.sug-card .actions', { timeout: 600000 })
   await api(`/api/online/sessions/${sid}/control`, { action: 'pause' })
   const card = await page.locator('.sug-card').innerText()
-  await page.getByRole('button', { name: '依据' }).click()
+  await page.getByRole('button', { name: '看依据' }).click()
   await page.waitForSelector('.trace a[href*="/batches/"]', { timeout: 10000 })
   const tr = await page.locator('.trace').innerText()
   await shot('on2_suggestion_trace', '.nav-center')
-  check('在线2 建议与依据', card.includes(rec.id) && card.includes(v1) && /第 [\d,\s]+ 轮|轮/.test(tr),
-    `建议卡依据 ${rec.id}（${v1}）；依据面板展开到证据批次与轮次、约束 → 联锁 → 来源`)
+  check('在线2 建议与依据', /依据 \d+ 个历史批次/.test(card) && !card.includes(rec.id) && tr.includes(rec.id) && tr.includes(v1) && /第 [\d,\s]+ 轮|轮/.test(tr),
+    `建议卡“${card.match(/依据 \d+ 个[^\n看]*/)?.[0]}”；依据面板写明 ${rec.id}（${v1}），展开到证据批次与轮次、约束 → 联锁 → 来源`)
   const sug2 = (await st()).suggestion
-  check('在线2a 置信区间与可选做法', !!sug2.prediction?.band && sug2.confidence?.level === 'ok' && /置信区间/.test(card) &&
-    (!sug2.option || /可选做法/.test(card)),
+  const shut2 = !/可选做法|参照案例/.test(card)                           // 平时收起，点“更多参考”才显示
+  await page.locator('.sug-more > summary').click()
+  const more2 = await page.locator('.sug-more').innerText(), note2 = await page.locator('.sug-card').innerText()
+  check('在线2a 置信区间与可选做法', !!sug2.prediction?.band && sug2.confidence?.level === 'ok' && shut2 && (await page.locator('.sug-card canvas').count()) > 0 &&
+    (!sug2.option || /可选做法/.test(more2)) && (!sug2.selection?.note || (note2.includes(sug2.selection.note) && (!/只有 \d+ 批支撑/.test(sug2.selection.note) || /只有 \d+ 批支撑/.test(card)))),
     `预测带置信区间（COT ±${(sug2.confidence?.ci?.cot_gain ?? 0) * 100}% 增益）；${sug2.option ? `可选做法 ${sug2.option.id}：${sug2.option.text}` : '无可选做法（同块只有一条经验）'}`)
 
   check('在线2a2 择优说明', sug2.selection ? tr.includes(sug2.selection.text) && sug2.selection.n > 1 : !/择优/.test(tr), sug2.selection?.text ?? '只有一条适用，不显示')
   await page.getByRole('button', { name: '收起依据' }).click()
+  // 2c. 安全余量：平时只列最紧张的几项和全部需要注意的；点开看全部
+  const cs2 = (await st()).constraints, cp = page.locator('.nav-cons')
+  const few2 = await cp.locator('.cons-row').count(), txt2 = await cp.innerText()
+  await cp.getByRole('button', { name: /全部 \d+ 项/ }).click()
+  const all2 = await cp.locator('.cons-row').count()
+  await shot('on2c_margin', '.nav-cons')
+  const warn2 = cs2.filter((c) => ['yellow', 'red'].includes(c.level))
+  check('在线2c 安全余量', few2 < all2 && warn2.every((c) => txt2.includes(c.name)), `平时 ${few2} 项，全部 ${all2} 项；需要注意的 ${warn2.length} 项都在`)
   // 2b. 参照案例与 8 组进料（v0.3 §3.3.5、表 3-4）
   await page.locator('.sug-card').getByRole('button', { name: /参照案例/ }).click()
   await page.locator('.sug-card').getByRole('button', { name: /进料按 8 组分配/ }).click()

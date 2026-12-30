@@ -146,7 +146,7 @@ def overview_plot(results: list[dict], path: Path) -> None:
                 va="center", fontsize=9, color=res_color[b["result"]])
     ax.set_yticks([])
     ax.set_xlabel("自通料起的时间 (min)")
-    ax.set_title("历史批次总览（剧本真值）：色带 = 步/循环块，竖线 = 轮起点")
+    ax.set_title("历史批次（剧本真值）：色带 = 步/循环块，竖线 = 轮起点")
     ax.legend(handles=[Patch(color=c, label=k) for k, c in STEP_COLORS.items() if k != "PREP"],
               ncol=9, loc="upper center", bbox_to_anchor=(0.5, -0.08), fontsize=8)
     ax.set_xlim(left=0)

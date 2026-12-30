@@ -445,8 +445,6 @@ input.bound { width: 90px; }
 
 .distill-review { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 8px 12px; margin: 8px 0; } .distill-review p { margin: 6px 0; } .distill-review table.grid { background: #fff; } .distill-review table.grid td { white-space: normal; }
 .distill-rule input[type=checkbox] { width: auto; } .distill-text[readonly] { background: #f7f8fa; }
-.pick-rule { font-size: 13px; margin: -4px 0 10px; } .pick-rule summary { cursor: pointer; width: fit-content; } .pick-rule summary .muted { text-decoration: underline; margin-left: 4px; }
-.pick-rule[open] { border-left: 2px solid var(--line); padding-left: 10px; } .pick-rule p { margin: 6px 0; } .pick-rule ol { margin: 4px 0; padding-left: 20px; line-height: 1.7; }
 .trace-pick { color: var(--text-2); }
 .related p { margin: 3px 0; font-size: 13px; }
 /* 策略与机制 */
@@ -534,3 +532,30 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .setup-grid td { padding-top: 4px; padding-bottom: 4px; } .setup-grid input[type=checkbox] { width: 16px; height: 16px; margin: 0; } .setup-min { width: 64px; }
 .setup-acts { position: sticky; bottom: -14px; margin: 10px -18px -14px; padding: 10px 18px; background: #fff; border-top: 1px solid #e2e7ee; }
 .effect h4 { margin: 12px 0 4px; } .effect .effect-why { display: block; color: #9b1c12; } .effect .effect-batch { display: block; white-space: nowrap; text-align: left; } .effect-say { font-weight: 600; }
+
+/* 菜单、说明问号、两行卡片 */
+.menu { position: relative; }
+.menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; min-width: 132px; display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.18); overflow: hidden; }
+.topbar .menu-list > * { padding: 9px 14px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.topbar .menu-list > *:hover, .topbar .menu-list > *:focus-visible { background: var(--accent-soft); }
+.help { cursor: help; color: var(--text-2); font-size: 12px; font-weight: 400; white-space: nowrap; }
+.help > i { display: inline-block; width: 15px; height: 15px; line-height: 14px; margin-left: 3px; text-align: center; font-style: normal; font-size: 11px; border: 1px solid #b4bbc6; border-radius: 50%; }
+.help:hover > i, .help:focus > i { border-color: var(--accent); color: var(--accent); }
+.help-pop { position: fixed; z-index: 60; overflow: auto; padding: 6px 0; cursor: default; }
+.help-box { display: block; white-space: normal; background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 8px 12px; font-size: 13px; line-height: 1.6; text-align: left; }
+.help-box ol { margin: 4px 0; padding-left: 20px; } .help-box p { margin: 4px 0; }
+.exp-line { font-weight: 600; line-height: 1.5; }
+.exp-meta { display: flex; gap: 6px; align-items: center; margin-top: 2px; font-size: 12px; color: var(--text-2); }
+.exp-id { margin-left: auto; color: #8a909a; font-size: 11px; font-weight: 400; }
+.exp-filter { margin-bottom: 10px; } .more-filter { margin: -4px 0 10px; } .more-filter .kind-pick:first-child { margin-left: 0; }
+.exp-edit { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; } .exp-edit > summary, .report > summary, .scene-more > summary, .sug-more > summary { cursor: pointer; color: #1a5fae; }
+.report > summary > span { margin-left: 8px; } .report .btn.small { margin: 8px 0; }
+.stage-brief h4 { margin: 12px 0 6px; } .stage-brief > details { margin-top: 12px; } .stage-brief > details > summary { cursor: pointer; font-weight: 600; }
+.chip.none { border-color: transparent; background: none; color: #8a909a; } .chip.none:hover { border-color: var(--line); }
+table.logs tr.fold td { color: var(--text-2); }
+.sug-why { margin: 4px 0 8px; } .sug-more { margin-top: 8px; } .scene-more { margin-top: 12px; }
+.section-title > button.link { font-size: 12px; font-weight: 400; }
+.toolbar > a:not(.btn), .sug-why a, .detail-link { color: #1a5fae; } .exp-filter, .more-filter { align-items: center; }
+.sug-why .link { margin-left: 8px; } .label-btns.picking { white-space: normal; width: 150px; } .label-btns.picking .chip { margin-bottom: 3px; }
+a { color: #1a5fae; } .modal td .link { text-align: left; } .scope-table td.num { white-space: nowrap; }
+.check small { margin-left: 8px; } .effect .effect-why { white-space: normal; max-width: 230px; } .exp-filter .chip, .more-filter .chip { margin: 0; }

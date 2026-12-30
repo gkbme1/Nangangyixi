@@ -1,3 +1,4 @@
+import { Help } from '../components/Help'
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { offline, STRATEGY_TEXT, USAGE_TEXT, type BatchRow, type OverviewLinks } from '../api'
@@ -51,7 +52,7 @@ function Axis({ max, onWidth }: { max: number; onWidth: (w: number) => void }) {
   </div>
 }
 
-/** 批次总览（§8.2、概要设计 v0.3 §3.2.4）：用途与标注进度、筛选、步骤甘特、表格；勾选批次进入对比。
+/** 历史批次（§8.2、概要设计 v0.3 §3.2.4）：用途与标注进度、筛选、步骤甘特、表格；勾选批次进入对比。
  * 宽屏：每个批次一行，左侧信息、右侧步序色条；窄屏：色条在上、表格在下，悬停联动。 */
 export default function BatchesPage() {
   const [rows, setRows] = useState<BatchRow[]>([])
@@ -110,7 +111,7 @@ export default function BatchesPage() {
   return (
     <div className="page">
       <div className="toolbar">
-        <h2>批次总览</h2>
+        <h2>历史批次</h2>
         <label>结果 <select value={fRes} onChange={(e) => setFRes(e.target.value)}><option value="">全部</option>
           {uniq('result').map((v) => <option key={v} value={v}>{RESULT_LABEL[v] ?? v}</option>)}</select></label>
         <label>策略 <select value={fStrat} onChange={(e) => setFStrat(e.target.value)}><option value="">全部</option>
@@ -121,28 +122,25 @@ export default function BatchesPage() {
           {[...Object.keys(USAGE_TEXT), 'unreviewed'].map((v) => <option key={v} value={v}>{USAGE_TEXT[v] ?? '未确定'}</option>)}</select></label>
         <span className="spacer" />
         <span className="seg-btns"><button className={wide ? 'on' : ''} onClick={() => setLayout('side')}>左右</button><button className={wide ? '' : 'on'} onClick={() => setLayout('stack')}>上下</button></span>
-        <span className="muted">已选 {sel.length} 个批次</span>
-        <button className="btn primary" disabled={sel.length < 1}
-          onClick={() => nav(`/compare?batches=${sel.join(',')}`)}>跨批次对比</button>
+        <button className="btn primary" title="先勾选要对比的批次；不勾选时默认取前几个"
+          onClick={() => nav(sel.length ? `/compare?batches=${sel.join(',')}` : '/compare')}>对比{sel.length > 0 && ` ${sel.length} 个批次`}</button>
       </div>
       {err && <p className="error">{err}</p>}
       <div className="panel usage-bar">
         <b>批次用途</b>
         {Object.entries(USAGE_TEXT).map(([k, t]) => <span key={k}><span className={`usage usage-${k}`}>{t}</span> {nUse(k)}</span>)}
         <span>未确定 {nUnreviewed}</span>
-        <span className="muted">经验只从参考批次提取；风险经验只从原因已核实的异常批次归纳。虚线框是系统初筛意见，点一下由工艺专家确定或修改。</span>
+        <Help>经验只从参考批次提取，风险经验只从原因已核实的异常批次归纳。虚线框是系统初筛意见，点一下由工艺专家确定或修改。</Help>
         <span className="spacer" />
         <button className="btn" disabled={!nUnreviewed} onClick={accept}>按初筛意见批量确定</button>
       </div>
       {msg && <p className="ok">{msg}</p>}
       <div className="legend-row muted">
-        <span>规程步序：</span>
         {getStages().map((g) => {
           const id = links?.steps[g.codes.find((c) => links.refs[c]?.length && rows.some((r) => r.strategies.some((x) => x.code === c))) ?? g.codes[0]]
           return <span key={g.no + g.name} title={g.note}><i className="swatch" style={{ background: STAGE_COLOR[g.color] }} />
             <To to={id && onto(id)} title={`${g.note}。点击查看本体中的定义`}>{g.no} {g.name}</To></span>
         })}
-        <span>色条：悬停看用时，点击进入该段；横轴为自批次窗口起点的分钟数</span>
       </div>
       {!wide && <div className="panel g-panel">
         {shown.map((r) => <div key={r.id} className={`g-row ${cls(r.id)}`} data-batch={r.id} {...on(r.id)}>

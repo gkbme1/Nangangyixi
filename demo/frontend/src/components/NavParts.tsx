@@ -2,6 +2,7 @@ import { notify, useCanOperate } from '../lib/conn'
 import { human, roundLabel, stepLabel, stepName, stepNo } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Help } from './Help'
 import { EChart } from './EChart'
 import { online } from '../api'
 import type { ConstraintRow, FeedGroup, NavAction, NavEvent, Prediction, RefCase, SfcItem, Snapshot, Suggestion } from '../api'
@@ -16,7 +17,7 @@ const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFix
 export function SfcPanel({ snap }: { snap: Snapshot }) {
   return (
     <div className="panel nav-sfc">
-      <div className="section-title">SFC · 本体 {snap.onto_version}</div>
+      <div className="section-title">步序</div>
       {snap.sfc.map((s: SfcItem) => {
         const loop = s.type === 'LoopBlock'
         return (
@@ -60,8 +61,7 @@ export function PermitPanel({ snap }: { snap: Snapshot }) {
   const allOk = p.auto.every((a) => a.ok) && p.manual.every(isOn)
   return (
     <div className="panel">
-      <h3 className="card-title">许可核对</h3>
-      <p className="muted">自动项由判据实时计算（在模拟 DCS 面板切“运行”、开进料切断阀）；人工项由班长逐项勾选。全部满足后才能进入主流程。</p>
+      <h3 className="card-title">许可核对 <Help>自动项由信号判断：在模拟 DCS 面板切“运行”、开进料切断阀。人工项由班长逐项勾选。</Help></h3>
       <div className="permit-grid">
         <div>
           <div className="section-title">自动项</div>
@@ -246,21 +246,22 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
   if (sug.kind === 'step') {
     return (
       <div className="panel sug-card">
-        <div className="sug-head"><h3 className="card-title">步 {sug.step} 操作要点</h3>
-          {g && <span className="tag">规则 {g.id} · {g.version}</span>}</div>
+        <div className="sug-head"><h3 className="card-title">步序 {sug.step} 操作要点</h3></div>
         <div className="sug-text">{sug.text}</div>
         {sug.hint && <div className="muted">提示：{sug.hint}</div>}
         {snap.confirm_pending && (
           <div className="confirm-box">
             <div><b>{snap.confirm_pending.text}</b></div>
-            <div className="muted">外操完成后点“外操确认”（这是确认，不是执行）。未确认时，若喷枪阀开、压力建立且检测到下一段提负荷的主导动作，系统会推断推进并标注“系统推断，未人工确认”。</div>
             <button className="btn primary" disabled={!can} onClick={() => online.confirmField(snap.id).catch(notify)}>外操确认</button>
+            <Help>外操完成后点，这是确认，不是执行。没有点时，如果喷枪阀已开、压力已建立，并且检测到下一段的提量动作，系统会推断已完成，并标注“未人工确认”。</Help>
           </div>
         )}
       </div>
     )
   }
   if (sug.coverage && sug.coverage.status !== 'ok') return <NoAdviceCard snap={snap} sug={sug} />
+  // 样本少的特化经验排在通用经验前面时，要让操作员看得到
+  const few = sug.selection?.note?.match(/只有 \d+ 批支撑/)?.[0]
   const hasAlt = !!sug.alternative && sug.violations.length > 0
   const cur = view === 'alt' && hasAlt ? sug.alternative! : sug
   const active = ['shown', 'acked'].includes(sug.status)
@@ -269,18 +270,13 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
       <div className="sug-head">
         <h3 className="card-title">步序 {stepLabel(sug.step)} · 第 {sug.round_no} 轮建议</h3>
         <span className={`st st-sug-${sug.status}`}>{SUG_STATUS[sug.status] ?? sug.status}</span>
-        {g && <span className="tag">{g.type === 'Experience' ? `经验 ${g.id}（已发布 ${g.version}）` : `规则 ${g.id}（${g.version}）`}</span>}
         <span className="spacer" />
         <span className="muted">{sug.ts.slice(11)} 给出</span>
       </div>
-      {g?.text && <div className="sug-text">{human(g.text)}</div>}
-      {sug.practice?.kept && <div className="muted">本次投料保持同一做法（{sym(sug.practice.symbol ?? '')}在先）</div>}
-      {sug.selection?.note && <div className="muted pick-note">{sug.selection.note}</div>}
-      {sug.option && (
-        <div className="option-line" title={human(sug.option.full_text)}>可选做法 <b>{sug.option.id}</b>（{sug.option.level}{sug.option.batches ? `，${sug.option.batches} 个批次` : ''}）：{sug.option.text}</div>
-      )}
+      {g && <div className="sug-why">{g.type === 'Experience' ? `依据${g.batches ? ` ${g.batches} 个` : ''}历史批次的常用做法` : '没有适用的已发布经验，按默认规则'}{few && <span className="warn-text">（{few}）</span>}
+        <button className="link" onClick={() => setShowTrace(!showTrace)}>{showTrace ? '收起依据' : '看依据'}</button></div>}
       {sug.confidence?.level === 'low' && (
-        <div className="lowconf-box"><b>{sug.confidence.text}</b>：{sug.confidence.reasons?.join('；')}。本轮不显示预测、不做预测校验，约束面板仍实时监控。</div>
+        <div className="lowconf-box"><b>{sug.confidence.text}</b>：{sug.confidence.reasons?.join('；')}。本轮不显示预测。</div>
       )}
       {sug.violations.length > 0 && (
         <div className="viol-box">
@@ -302,24 +298,16 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
         </div>
       )}
       <ActionsTable actions={cur.actions} />
-      {(cur as any).feed_groups?.length > 0 && <FeedGroups groups={(cur as any).feed_groups} />}
       <div className="muted">
-        本轮提量 {num(cur.feed_step ?? 0)} t/h{sug.wait_min ? ` · 稳定 ${sug.wait_min} min 后下一轮` : ''}
-        {sug.confidence?.level === 'low' ? '' : cur.settle_s != null ? ` · 预计 ${cur.settle_s.toFixed(0)} s 回稳` : ' · 5 分钟内未回稳'}
-        {cur.prediction?.band && ' · 虚线为置信区间'}
-        {g?.params && Object.keys(g.ranges ?? {}).length > 0 && ` · 参数取经验中位数`}
+        {[sug.wait_min && `稳定 ${sug.wait_min} min 后下一轮`, sug.confidence?.level === 'low' ? '' : cur.settle_s != null ? `预计 ${cur.settle_s.toFixed(0)} s 回稳` : '5 分钟内未回稳'].filter(Boolean).join(' · ')}
       </div>
       {cur.prediction && <PredChart pred={cur.prediction} rows={snap.constraints} violations={cur.violations} />}
-      {sug.cases && <CasesPanel cases={sug.cases} />}
       {sug.risk_hits.length > 0 && (
         <div className="risk-box">! 历史风险提示：{sug.risk_hits.map((r) => <div key={r.id}><b>{r.id}</b> {human(r.message)}</div>)}</div>
       )}
       <div className="toolbar">
         <button className="btn" disabled={sug.status !== 'shown' || !can} onClick={() => online.ack(snap.id, sug.id).catch(notify)}>已阅</button>
-        <button className="btn" disabled={!active || !can} onClick={() => setRejecting(!rejecting)}>不采纳（原因）</button>
-        <button className="btn" onClick={() => setShowTrace(!showTrace)}>{showTrace ? '收起依据' : '依据'}</button>
-        <span className="spacer" />
-        <span className="muted">操作在模拟 DCS 面板完成，系统自动识别执行</span>
+        <button className="btn" disabled={!active || !can} onClick={() => setRejecting(!rejecting)}>不采纳</button>
       </div>
       {rejecting && active && (
         <div className="reject-box">
@@ -334,6 +322,13 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
       )}
       {sug.status === 'rejected' && <div className="muted">未采纳原因：{sug.reject_reason}</div>}
       {showTrace && <TracePanel sessionId={snap.id} sug={sug} />}
+      <details className="sug-more"><summary>更多参考</summary>
+        {sug.practice?.kept && <div className="muted">本次投料保持同一做法（{sym(sug.practice.symbol ?? '')}在先）</div>}
+        {sug.selection?.note && <div className="muted pick-note">{sug.selection.note}</div>}
+        {sug.option && <div className="option-line" title={human(sug.option.full_text)}>可选做法 <b>{sug.option.id}</b>（{sug.option.level}{sug.option.batches ? `，${sug.option.batches} 个批次` : ''}）：{sug.option.text}</div>}
+        {(cur as any).feed_groups?.length > 0 && <FeedGroups groups={(cur as any).feed_groups} />}
+        {sug.cases && <CasesPanel cases={sug.cases} />}
+      </details>
     </div>
   )
 }
@@ -411,7 +406,7 @@ function NoAdviceCard({ snap, sug }: { snap: Snapshot; sug: Suggestion }) {
         <div>{human(cov.text)}</div>
       </div>
       <CasesPanel cases={sug.cases ?? []} fallback />
-      <div className="muted">系统每 1 分钟重新判断一次；工况回到范围内后恢复正常建议。约束面板仍实时监控。</div>
+      <div className="muted">系统每 1 分钟重新判断一次。</div>
       {snap.id > 0 && null}
     </div>
   )
@@ -448,9 +443,9 @@ export function LastDone({ snap }: { snap: Snapshot }) {
   if (!d) return null
   const dv = d.deviation
   return (
-    <div className="panel">
-      <div className="sug-head"><b>上一轮执行对比 · {roundLabel(d.round)}</b>
-        <span className={`st ${dv.order_ok && !dv.missing.length ? 'st-confirmed' : 'st-rejected'}`}>{dv.order_ok ? '顺序一致' : '顺序不同'}{dv.missing.length ? ` · 遗漏 ${dv.missing.length}` : ''}{dv.extra.length ? ` · 多余 ${dv.extra.length}` : ''}</span></div>
+    <details className="panel">
+      <summary className="sug-head"><b>上一轮执行对比 · {roundLabel(d.round)}</b>
+        <span className={`st ${dv.order_ok && !dv.missing.length ? 'st-confirmed' : 'st-rejected'}`}>{dv.order_ok ? '顺序一致' : '顺序不同'}{dv.missing.length ? ` · 遗漏 ${dv.missing.length}` : ''}{dv.extra.length ? ` · 多余 ${dv.extra.length}` : ''}</span></summary>
       <table className="grid">
         <thead><tr><th>动作</th><th>炉膛</th><th className="num">建议</th><th className="num">实际</th><th className="num">差</th></tr></thead>
         <tbody>{dv.rows.map((r, i) => (
@@ -458,7 +453,7 @@ export function LastDone({ snap }: { snap: Snapshot }) {
             <td className="num">{r.status === 'missing' ? '遗漏' : r.status === 'extra' ? '多余' : signed(r.diff ?? 0)}</td></tr>))}</tbody>
       </table>
       <div className="muted">建议顺序 {dv.order_suggested.map(sym).join(' → ')}；实际 {dv.order_actual.map(sym).join(' → ') || '—'}</div>
-    </div>
+    </details>
   )
 }
 
@@ -474,7 +469,18 @@ function MarginBar({ r }: { r: ConstraintRow }) {
   )
 }
 
-export function ConstraintPanel({ rows }: { rows: ConstraintRow[] }) {
+/** 报警、越限、没有数据、正在计时的项，任何时候都要显示 */
+const urgent = (r: ConstraintRow) => ['yellow', 'red', 'violated', 'unknown'].includes(r.level) || r.delay_elapsed != null || !!r.all_bad || !!r.degraded
+const N_TIGHT = 4
+
+/** 平时只显示最紧张的几项，有报警时报警项全部显示；点“全部”看其余的。 */
+export function ConstraintPanel({ rows: whole }: { rows: ConstraintRow[] }) {
+  const [all, setAll] = useState(false)
+  const key = (r: ConstraintRow) => r.id + r.scope
+  const calm = whole.filter((r) => !urgent(r) && r.level !== 'inactive' && r.margin !== null).sort((a, b) => (a.eta_s ?? Infinity) - (b.eta_s ?? Infinity) || a.margin! / (a.bar_scale || 1) - b.margin! / (b.bar_scale || 1))
+  const nUrgent = whole.filter(urgent).length
+  const keep = new Set([...whole.filter(urgent), ...calm.slice(0, Math.max(0, N_TIGHT - nUrgent))].map(key))
+  const rows = all ? whole : whole.filter((r) => keep.has(key(r)))
   const groups = [
     { title: '联锁', rows: rows.filter((r) => r.kind === 'interlock') },
     { title: '规程限值', rows: rows.filter((r) => r.kind !== 'interlock') },
@@ -485,8 +491,8 @@ export function ConstraintPanel({ rows }: { rows: ConstraintRow[] }) {
   }
   return (
     <div className="panel nav-cons">
-      <div className="section-title">约束面板</div>
-      {groups.map((g) => (
+      <div className="section-title">安全余量 <button className="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? '只看最紧张的' : `全部 ${whole.length} 项`}</button></div>
+      {groups.filter((g) => g.rows.length > 0).map((g) => (
         <div key={g.title}>
           <div className="cons-group">{g.title}</div>
           {g.rows.map((r) => {
@@ -505,15 +511,16 @@ export function ConstraintPanel({ rows }: { rows: ConstraintRow[] }) {
                 </div>
                 <div className="cons-bot muted">
                   {r.kind === 'interlock' ? `联锁值 ${f.lim}` : `限值 ${f.lim}`}
+                  {r.eta_s != null && <span className="eta"> · 预计 {fmtSim(r.eta_s)} 后触发</span>}
+                  {(all || urgent(r)) && <>
                   {r.n_inputs > 1 && ` · 越限测点 ${r.n_beyond}/${r.n_inputs}`}
                   {!!r.delay_s && (r.delay_elapsed != null
                     ? <span className="eta"> · 延时计时 {r.delay_elapsed}/{r.delay_s} s</span> : ` · 延时 ${r.delay_s} s`)}
                   {r.degraded && <span className="eta"> · 坏值 {r.n_bad} 路，按 {r.n_inputs - (r.n_bad ?? 0)} 路表决</span>}
                   {r.all_bad && <span className="eta"> · 测点全部坏值，需人工确认</span>}
                   {r.limit_note && <span> · {r.limit_note}</span>}
-                  {r.eta_s != null && <span className="eta"> · 预计 {fmtSim(r.eta_s)} 后触发</span>}
                   {r.consequence && <span> · 后果：<b className={r.consequence.includes('全炉') ? 'conseq-full' : ''}>{r.consequence}</b></span>}
-                  {r.level === 'inactive' && ` · 适用于 ${r.applies_to.join('/')}`}
+                  {r.level === 'inactive' && ` · 适用于 ${r.applies_to.join('/')}`}</>}
                 </div>
               </div>
             )
@@ -628,16 +635,16 @@ export function EventFeed({ events, filter }: { events: NavEvent[]; filter?: (e:
 /** 动态判断型经验的在线提示：只提示观察、等待、暂停，没有执行按钮。 */
 export function HintPanel({ snap }: { snap: Snapshot }) {
   return <>{!!snap.op_hints?.length && <div className="panel hint-box op-hints" role="status">
-    <div className="section-title">阶段 / 事件操作提示（仅供参考，由操作员判断是否需要）</div>
+    <div className="section-title">操作提示（仅供参考）</div>
     {snap.op_hints.map((h) => <div key={h.id} className="hint-row"><span className={`tag scope-${h.scope === '事件级' ? 'event' : 'stage'}`}>{h.scope}</span>
       <div><b>{h.condition ? `${h.condition}：` : '本步通常要做：'}</b>历史做法 {h.action}
-        <div className="muted">{h.now && `当前 ${h.now} · `}{h.of_batches ? `${h.batches}/${h.of_batches} 个批次做过，每批次 ${h.usual} · ` : ''}依据：{h.source}{h.scope === '事件级' ? ' · 不固定在第几轮' : ` · 本次已做 ${h.done} 次`} · {h.id}</div></div></div>)}
+        <Help>{h.now && `当前 ${h.now}。`}{h.of_batches ? `${h.batches}/${h.of_batches} 个批次做过，每批次 ${h.usual}。` : ''}依据：{h.source}。{h.scope === '事件级' ? '不固定在第几轮。' : `本次已做 ${h.done} 次。`}{h.id}</Help></div></div>)}
   </div>}{!!snap.hints?.length && (
     <div className="panel hint-box" role="status">
-      <div className="section-title">动态判断（经验，仅供参考，不替代规程和联锁）</div>
+      <div className="section-title">动态判断（仅供参考）</div>
       {snap.hints.map((h) => (
         <div key={h.id} className="hint-row"><b className="advice">{h.advice}</b>
-          <div>{human(h.text)}<div className="muted">当前 {h.value} {h.unit}，界限 {h.bound} {h.unit}（{h.source}，{h.batches} 个批次） · {h.id}</div></div></div>))}
+          <div>{human(h.text)}<div className="muted">当前 {h.value} {h.unit}，界限 {h.bound} {h.unit} <Help>{h.source}，{h.batches} 个批次，{h.id}。不替代规程和联锁。</Help></div></div></div>))}
     </div>
   )}</>
 }
@@ -698,11 +705,10 @@ export function ConditionsPanel({ snap, compact }: { snap: Snapshot; compact?: b
   )
   return (
     <div className="panel">
-      <h3 className="card-title">工况识别 · {snap.furnace}{snap.other_furnace ? `（${snap.other_furnace} 作为受影响对象）` : ''}</h3>
+      <h3 className="card-title">工况识别 · {snap.furnace} <Help>原料、投料类型、热值等标签用来匹配经验。{snap.other_furnace && `${snap.other_furnace} 共用原料总管，会受影响。`}</Help></h3>
       <table className="attrs"><tbody>{snap.conditions.map((c) => (
-        <tr key={c.name}><td>{c.name}</td><td><b>{typeof c.value === 'number' ? num(c.value, Math.abs(c.value) < 5 ? 3 : 1) : String(c.value ?? '—')}</b>
-          {c.tag && c.tag !== c.value && <span className="muted"> → 经验工况标签“{c.tag}”</span>}</td><td className="muted">{c.source}</td></tr>))}</tbody></table>
-      <p className="muted">原料模式、投料类型等标签参与经验匹配（适用条件与匹配程度）。</p>
+        <tr key={c.name} title={c.source}><td>{c.name}</td><td><b>{typeof c.value === 'number' ? num(c.value, Math.abs(c.value) < 5 ? 3 : 1) : String(c.value ?? '—')}</b>
+          {c.tag && c.tag !== c.value && <span className="muted"> （{c.tag}）</span>}</td></tr>))}</tbody></table>
     </div>
   )
 }
@@ -731,7 +737,7 @@ export function PostPanel({ snap }: { snap: Snapshot }) {
             </label>))}
         </div>
       </div>
-      {!p.auto.find((a) => a.id === 'Q-AUTO')?.ok && p.active && <p className="muted">投料期间 QIC 按手动对待；请在模拟 DCS 面板把 QIC 投自动。</p>}
+      {!p.auto.find((a) => a.id === 'Q-AUTO')?.ok && p.active && <p className="muted">请在模拟 DCS 面板把 QIC 投自动。</p>}
     </div>
   )
 }

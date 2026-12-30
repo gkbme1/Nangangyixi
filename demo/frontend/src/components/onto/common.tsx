@@ -9,7 +9,7 @@ export const CAT_LABEL: Record<string, string> = { equipment: '设备', knowledg
 /** 类型名：经验类与经验库用同一套叫法 */
 export const typeName = (t: string, label?: string) => KIND[t] ?? label ?? t
 export type Pick = (id: string) => void
-export const STATUS: Record<string, string> = { published: '已发布', confirmed: '已确认', draft: '草稿', defined: '已定义' }
+export const STATUS: Record<string, string> = { published: '已发布', confirmed: '已确认', draft: '待确认', defined: '已定义' }
 
 export const Chip = ({ id, label, pick, sel, near, title }: { id: string; label?: string; pick: Pick; sel?: string; near?: boolean; title?: string }) => (
   <button className={`chip small ${sel === id ? 'on' : near ? 'near' : ''}`} data-obj={id} title={title ?? id} onClick={() => pick(id)}>{label ? human(label) : id}</button>)

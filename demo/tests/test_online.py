@@ -260,7 +260,7 @@ def test_navigation_page_has_no_execute_button():
     text = (src / "pages" / "Navigate.tsx").read_text(encoding="utf-8") + (src / "components" / "NavParts.tsx").read_text(encoding="utf-8")
     labels = [l.strip() for l in re.findall(r">([^<>]*)</button>", text)]
     assert labels and not [l for l in labels if "执行" in l]
-    assert "外操确认" in labels and "已阅" in labels and "不采纳（原因）" in labels
+    assert "外操确认" in labels and "已阅" in labels and "不采纳" in labels
 
 
 # ---------------------------------------------------------------- 步骤 11（概要设计 v0.3 §3.3–3.4）
@@ -495,3 +495,29 @@ def test_selection_reason_on_suggestion(db):
     o["EXP-T1"].attrs["level"], o["EXP-T2"].attrs["level"] = "可选", "推荐"
     s = build()
     assert s["generated_by"]["id"] == "EXP-T1" and s["selection"]["by"] == "practice" and "先提量" in s["selection"]["text"]
+
+
+def test_suggestion_void_after_unsteady_operation(db):
+    """建议出来后稳态被打破时动手：不算一轮，旧建议作废，重新稳定后按当前值给新的；自动演示不会卡住。"""
+    from types import SimpleNamespace
+    nav = NavSession("S1", db_path=db, autopilot=True, persist=False)
+    nav.set_autopilot(True, delay_s=5)
+    loop = lambda n: bool(n.current_suggestion) and n.current_suggestion["kind"] == "loop"
+    run(nav, until=loop)
+    old, tick, k = nav.current_suggestion, nav.eng.tick, len(nav.ops)
+
+    def shaky(*x):                                       # 动手那几秒稳态恰好不成立
+        tick(*x)
+        nav.eng.results["CRIT:steady"] = SimpleNamespace(ok=False, since=None)
+    nav.eng.tick = shaky
+    run(nav, until=lambda n: any(o["role"] == "pre_steady" for o in n.ops[k:]))
+    nav.eng.tick = tick
+    assert nav.runner.round is None and nav.current_suggestion is None and old["status"] == "expired"
+    assert any(e["kind"] == "suggestion_void" for e in nav.events)
+    run(nav, until=loop)
+    new = nav.current_suggestion
+    a = next(x for x in new["actions"] if x["symbol"] == "FEED_UP")
+    assert new["id"] != old["id"] and a["from"] == pytest.approx(nav.sim.cmd[a["tags"][0]])
+    t0 = nav.sim.t
+    run(nav, until=lambda n: n.runner.round is not None)
+    assert nav.sim.t - t0 < 60

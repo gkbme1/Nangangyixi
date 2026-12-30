@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { exp, type Assess, type CardRow, type ExpItem, type OpScopes } from '../api'
 import { human, roundLabel, stepLabel } from '../lib/steps'
 import { Questions, ResponseTable } from './Evidence'
+import { Help } from './Help'
+import { headline } from '../lib/exp'
 import { Basis, Brief, Heed, Pane, PaneTabs } from './Panes'
 import { SituationEditor } from './Situation'
 
@@ -20,13 +22,13 @@ export function ScopePanel({ version, onOpen, onChanged }: { version: number; on
   const load = () => exp.ops().then(setD).catch((e) => setErr(e instanceof Error ? e.message : String(e)))
   useEffect(() => { load() }, [version]) // eslint-disable-line react-hooks/exhaustive-deps
   const set = async (key: string, name: string, v: string | null) => {
-    try { setErr(''); await exp.setScope(key, v); await load(); onChanged(`“${name}”的作用范围已改，点“一键提取”后按新的范围重新生成。`) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    try { setErr(''); await exp.setScope(key, v); await load(); onChanged(`“${name}”的作用范围已改，重新提取后生效。`) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
   }
   if (err && !d) return <p className="error">{err}</p>
   if (!d) return <p className="muted">正在统计每种操作…</p>
-  if (!d.rows.length) return <p className="muted">没有参考批次的操作记录。请先在“批次总览”确定参考批次。</p>
+  if (!d.rows.length) return <p className="muted">没有参考批次的操作记录。请先到“历史批次”确定参考批次。</p>
   return <>
-    <p className="muted">日志里的先后顺序只说明操作发生在哪里，不能证明为什么操作。系统按出现比例、次数和位置初判，专家可以改。</p>
+    <p>每种操作按哪种范围总结。系统已初判，专家可以改。<Help>系统按出现比例、次数和位置初判。日志里的先后顺序只说明操作发生在哪里，不能证明为什么操作。</Help></p>
     <table className="grid scope-table"><thead><tr><th>操作</th><th>发生阶段</th><th>作用范围</th><th>依据</th><th className="num">每批次次数</th><th className="num">批次</th><th>触发条件</th><th>对应条目</th></tr></thead>
       <tbody>{d.rows.map((r) => <tr key={r.key + r.leading}>
         <td><b>{r.name}</b></td><td>{r.stages.map(stepLabel).join('、')}</td>
@@ -42,7 +44,7 @@ export function ScopePanel({ version, onOpen, onChanged }: { version: number; on
       <table className="grid"><thead><tr><th>分组</th><th>变量</th><th>用途</th></tr></thead>
         <tbody>{d.groups.map((g) => <tr key={g.id}><th>{g.name}</th><td>{g.variables.map((v) => v.label).join('、')}{g.id === 'guard' && '、联锁与规程限值'}</td><td>{g.note}</td></tr>)}
           <tr><th>没有位号</th><td>{d.unrecorded.join('、')}</td><td>历史数据里找不到，只能由专家补充</td></tr></tbody></table>
-      <p className="muted">在“提炼设置”里增减。</p></details>
+</details>
   </>
 }
 
@@ -60,32 +62,30 @@ export function OpDetail({ tab, onTab, item, rate, onChanged, setErr }: { tab: s
   const act = async (f: () => Promise<unknown>) => { try { setErr(''); await f(); onChanged() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } }
   const save = () => act(() => exp.edit(item.id, { ...(sitDirty ? { situation: sit } : {}), ...(text !== (a.text ?? '') ? { text } : {}) }))
   const rng = (s?: { min: number; max: number } | null, u = '') => !s ? '—' : s.min === s.max ? `${s.min}${u}` : `${s.min}～${s.max}${u}`
-  const tabs = [{ id: 'sum', label: '概要' }, { id: 'edit', label: '触发条件' }, { id: 'proof', label: '历史证据' }, ...(rate?.questions.length ? [{ id: 'ask', label: '待确认', n: rate.open }] : [])]
-  const at0 = tabs.some((t) => t.id === tab) ? tab : 'sum'
+  const at0 = tab === 'proof' ? tab : 'how'
   const row = (l: string) => { const t = rate?.card?.find((r) => r.label === l)?.text; return t ? human(t) : l === '触发条件' ? item.situation_text : '统计中…' }
   return <div>
-    <div className="exp-head"><h3>{item.id}</h3><span className={`st st-${item.status}`}>{fact ? '历史操作事实' : { draft: '草稿', confirmed: '已确认', published: '已发布', rejected: '驳回' }[item.status] ?? item.status}</span><ScopeTag v={a.op_scope} />
-      <span className="muted">{item.name}</span></div>
-    {fact && <p className="warn-text">△ 没有找到稳定的触发条件，只记录历史上做过，不能当作规则，也不会发布。专家补充条件并保存后才成为草稿。</p>}
-    {op?.stale && <p className="warn-text">△ 作用范围或参考批次已经改变，请重新“一键提取”。</p>}
-    <PaneTabs tabs={tabs} tab={at0} onTab={onTab} />
-    <Pane on={at0 === 'sum'}>
+    <div className="exp-head"><h3>{headline(item)}</h3><span className={`st st-${item.status}`}>{fact ? '历史操作事实' : { draft: '待确认', confirmed: '已确认', published: '已发布', rejected: '已驳回' }[item.status] ?? item.status}</span><ScopeTag v={a.op_scope} /><small className="exp-id">{item.id}</small></div>
+    {fact && <p className="warn-text">△ 没有找到稳定的触发条件，只作记录，不会发布。专家补充条件后才能当作经验。</p>}
+    {op?.stale && <p className="warn-text">△ 作用范围或参考批次已经改变，请重新提取。</p>}
+    <PaneTabs tabs={[{ id: 'how', label: '做法' }, { id: 'proof', label: '依据' }]} tab={at0} onTab={onTab} />
+    <Pane on={at0 === 'how'}>
       <Brief rows={[...(['触发条件', '操作动作', '执行频次'] as const).map((l): [string, React.ReactNode] => [NAMES[l], row(l)]), ['适用阶段', (a.stages ?? [a.bind_to]).map(stepLabel).join('、')], ['依据', <Basis item={item} rate={rate} onTab={onTab} />]]} />
-      <Heed rate={rate} onTab={onTab} extra={[op?.fit && op.fit.not_hit > 0 && <>没做这项操作的 {op.fit.not} 轮里，有 {op.fit.not_hit} 轮条件也成立，在线可能多提示。</>]} />
-      <p className="muted">只提示核对，没有执行按钮。</p>
-    </Pane>
-    <Pane on={at0 === 'edit'}>
+      <Heed rate={rate} extra={[op?.fit && op.fit.not_hit > 0 && <>没做这项操作的 {op.fit.not} 轮里，有 {op.fit.not_hit} 轮条件也成立，在线可能多提示。</>]} />
+      {rate && <Questions id={item.id} qs={rate.questions} onSaved={onChanged} setErr={setErr} />}
+    <details className="exp-edit"><summary>{editable ? '修改触发条件和文字' : '查看触发条件和文字'}</summary>
     <div className="section"><div className="section-title">触发条件 {a.trigger_state === '稳定条件' ? <span className="src">历史统计</span> : a.trigger_state === '专家给定' ? <span className="src expert">专家给定</span> : <span className="tag warn-tag">待分析</span>}</div>
       {!event && <p className="muted">阶段级操作进入本步后提示，可以不填条件；填了就要条件成立才提示。</p>}
       <SituationEditor value={sit} onChange={setSit} disabled={!editable} block={a.bind_to} aux />
     </div>
-    <div className="section"><div className="section-title">文字（可修改；改触发条件会自动重写）</div><textarea rows={3} value={text} disabled={!editable} onChange={(e) => setText(e.target.value)} /></div>
+    <div className="section"><div className="section-title">文字 <Help>改触发条件后会自动重写。</Help></div><textarea rows={3} value={text} disabled={!editable} onChange={(e) => setText(e.target.value)} /></div>
+    </details>
     </Pane>
     <Pane on={at0 === 'proof'}>
       {rate && <p className="muted">{rate.why.join('；')}{a.confirmed_by && ` · 确认人 ${a.confirmed_by}`}</p>}
-    <div className="section"><div className="section-title">证据（点击定位到批次）</div>
+    <div className="section"><div className="section-title">证据批次</div>
       {a.evidence.map((e) => <div key={e.batch} className="rel-row"><b>{e.batch}</b> {[...new Set((e.at ?? []).map((x) => x.code))].map((c) => <Link key={c} className="chip small" to={at(e.batch, c)}>{roundLabel(c)}</Link>)}</div>)}</div>
-    <div className="section"><div className="section-title">历史发生位置 <small className="muted">只说明在哪里做过，不说明为什么</small></div>
+    <div className="section"><div className="section-title">历史上在哪里做 <Help>只说明在哪里做过，不说明为什么。</Help></div>
       <div className="kvs">
         <span><small className="muted">次数分布</small> {Object.entries(w.stages).map(([s, n]) => `${stepLabel(s)} ${n} 次`).join('，')}</span>
         {w.between !== null && <span><small className="muted">轮内 / 两轮之间</small> {w.in_round} / {w.between} 次</span>}
@@ -97,23 +97,19 @@ export function OpDetail({ tab, onTab, item, rate, onChanged, setErr }: { tab: s
       {op?.fit && !sitDirty && <><p>放回历史：{op.fit.did_ok}/{op.fit.did} 次操作前条件成立；没做的 {op.fit.not} 轮里，有 {op.fit.not_hit} 轮条件也成立。</p>
         <details><summary>按批次看</summary><table className="grid"><thead><tr><th>批次</th><th className="num">做了，条件成立</th><th className="num">没做，条件也成立</th></tr></thead>
           <tbody>{Object.entries(op.fit.by_batch).map(([b, x]) => <tr key={b}><td>{b}</td><td className="num">{x[0]}/{x[1]}</td><td className="num">{x[2]}/{x[3]}</td></tr>)}</tbody></table></details></>}
-      {!!op?.compare.length && <><b className="distill-sub">各变量的对比 <small className="muted">同一批次内比较“做了”和“没做”；区分度 1 为完全分开，0.5 看不出差别</small></b>
+      {!!op?.compare.length && <><b className="distill-sub">各变量的对比 <Help>同一批次内比较“做了”和“没做”。区分度 1 为完全分开，0.5 看不出差别。</Help></b>
         <table className="grid"><thead><tr><th>变量</th><th className="num">做了（中位数）</th><th className="num">没做（中位数）</th><th className="num">区分度</th><th className="num">对得上的批次</th><th>结论</th></tr></thead>
           <tbody>{op.compare.map((c) => <tr key={c.var} className={c.ok ? 'best' : ''}><td>{c.label}</td><td className="num">{c.did.median} {c.unit}</td><td className="num">{c.not.median} {c.unit}</td><td className="num">{c.auc.toFixed(2)}</td><td className="num">{c.batches_ok}/{c.batches}</td>
             <td>{c.ok ? '稳定' : c.use === 'progress' ? <span className="muted">只说明位置，不当作原因</span> : <span className="muted">不稳定</span>}</td></tr>)}</tbody></table></>}
     </div>}
-    {rate && Object.keys(rate.response.stats).length > 0 && <div className="section"><div className="section-title">操作后约 1 分钟的参数变化</div><ResponseTable r={rate.response} />
-      <p className="muted">同一时间还有提量、燃料在起作用，变化不能全部归到这项操作。</p></div>}
+    {rate && Object.keys(rate.response.stats).length > 0 && <div className="section"><div className="section-title">操作后约 1 分钟的变化 <Help>同一时间还有提量、燃料在起作用，变化不能全部归到这项操作。</Help></div><ResponseTable r={rate.response} /></div>}
     {rate?.card && <details className="section"><summary>全部 11 项汇总</summary><Card11 rows={rate.card} /></details>}
     </Pane>
-    <Pane on={at0 === 'ask'}>
-    {rate && rate.questions.length > 0 && <div className="section"><div className="section-title">待专家确认（{rate.open} 项未答复）</div><Questions id={item.id} qs={rate.questions} onSaved={onChanged} setErr={setErr} /></div>}
-    </Pane>
     <div className="toolbar exp-acts">
-      {editable && (dirty || at0 === 'edit') && <button className="btn" disabled={!dirty} onClick={save}>保存修改</button>}
+      {dirty && editable && <button className="btn" onClick={save}>保存修改</button>}
       {item.status === 'draft' && <button className="btn primary" disabled={dirty} onClick={() => act(() => exp.status(item.id, 'confirmed'))}>确认</button>}
-      {item.status === 'confirmed' && <button className="btn" onClick={() => act(() => exp.status(item.id, 'draft'))}>退回草稿</button>}
-      {!fact && item.status !== 'rejected' && <button className="btn" onClick={() => act(() => exp.status(item.id, 'rejected'))}>{item.status === 'published' ? '驳回（下一版本撤回）' : '驳回'}</button>}
+      {item.status === 'confirmed' && <button className="btn" onClick={() => act(() => exp.status(item.id, 'draft'))}>退回待确认</button>}
+      {!fact && item.status !== 'rejected' && <button className="btn" onClick={() => act(() => exp.status(item.id, 'rejected'))}>{item.status === 'published' ? '撤回（下次发布生效）' : '驳回'}</button>}
       {item.status === 'rejected' && <button className="btn" onClick={() => act(() => exp.status(item.id, 'draft'))}>恢复</button>}
       {dirty && <span className="muted">有未保存的修改</span>}
     </div>
