@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type Assess, type CaseRecord, type ExpItem, type OpResult, type Response } from '../api'
 import { human, roundLabel } from '../lib/steps'
+import { Pane, PaneTabs } from './Panes'
 
 /** 经验的证据：可信程度、动态响应、操作结果、待专家确认的问题；历史案例详情。 */
 export const KIND: Record<string, string> = { Experience: '工况适用型', StateJudgement: '动态判断型', RiskPattern: '风险经验', OpExperience: '操作时机型', Case: '历史案例' }
@@ -56,6 +57,7 @@ export function CaseDetail({ item, onChanged, onOpen, setErr }: { item: ExpItem;
   const [d, setD] = useState<CaseRecord | null>(null)
   const [why, setWhy] = useState('')
   const [busy, setBusy] = useState(false)
+  const [tab, setTab] = useState('sum')
   const ev = item.attrs.evidence[0]
   useEffect(() => { exp.caseOf(item.id).then(setD).catch((e) => setWhy(e instanceof Error ? e.message : String(e))) }, [item.id])
   const act = async (f: () => Promise<unknown>) => { setBusy(true); setErr(''); try { await f() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
@@ -65,20 +67,25 @@ export function CaseDetail({ item, onChanged, onOpen, setErr }: { item: ExpItem;
     <p className="muted">来源：<Link to={`/batches/${ev.batch}?seg=${encodeURIComponent(`${item.attrs.bind_to}#${ev.rounds[0]}`)}`}>{ev.batch} {roundLabel(`${item.attrs.bind_to}#${ev.rounds[0]}`)}</Link>。下面全部是这一轮的实测值，只说明这样做过一次，不能当作普遍规律。</p>
     {item.attrs.text && <div className="section"><div className="section-title">总结</div><p>{human(item.attrs.text)}</p></div>}
     {why ? <p className="warn-text">△ {why}</p> : !d ? <p className="muted">读取这一轮的记录…</p> : <>
-      <div className="section"><div className="section-title">1 初始条件</div>
-        <div className="kvs">{INIT.filter(([k]) => d.initial[k] != null).map(([k, l, u]) => <span key={k}><small className="muted">{l}</small> {d.initial[k]} {u}</span>)}</div></div>
-      <div className="section"><div className="section-title">2 操作动作</div>
-        <table className="grid"><thead><tr><th className="num">开始后 s</th><th>动作</th><th>位号</th><th className="num">原值</th><th className="num">新值</th></tr></thead>
-          <tbody>{d.ops.map((o, i) => <tr key={i}><td className="num">{o.at_s}</td><td>{o.action}</td><td>{o.tag}</td><td className="num">{o.old}</td><td className="num">{o.new}</td></tr>)}</tbody></table>
-        <div className="kvs">{MEAS.filter(([k]) => d.measured[k] != null).map(([k, l, u]) => <span key={k}><small className="muted">{l}</small> {d.measured[k]} {u}</span>)}<span className="src">单批次实测</span></div></div>
-      <div className="section"><div className="section-title">3 动态响应</div><ResponseTable r={d.response} single /></div>
-      <div className="section"><div className="section-title">4 操作结果</div>
+      <PaneTabs tabs={[{ id: 'sum', label: '概要' }, { id: 'log', label: '这一轮的记录' }]} tab={tab} onTab={setTab} />
+      <Pane on={tab === 'sum'}>
+      <div className="section"><div className="section-title">操作结果</div>
         <p>{d.result.steady ? '已回稳' : '没有回稳'}；{d.result.next_round ? '随后进入下一轮' : '之后没有同阶段的下一轮'}；{d.result.cot_low ? `COT 最低 ${d.cot_min} ℃，曾低于规程下限` : `COT 最低 ${d.cot_min ?? '—'} ℃`}{d.result.abnormal ? '；标为异常' : ''}。</p></div>
-      <div className="section"><div className="section-title">5 归纳为候选经验</div>
+      <div className="section"><div className="section-title">归纳为候选经验</div>
         {d.induced.length > 0 && <p>已归纳：{d.induced.map((i) => <button key={i} className="link" onClick={() => onOpen(i)}>{i}</button>)}</p>}
         {s && <><p>同样条件、同样动作顺序的做法：{s.batches} 个参考批次、{s.list.length} 轮（至少需要 {s.need} 个批次）。</p>
           <details><summary>查看相似轮</summary><div className="kvs">{s.list.map((x) => <Link key={x.batch + x.no} to={`/batches/${x.batch}?seg=${encodeURIComponent(`${item.attrs.bind_to}#${x.no}`)}`}>{x.batch} 第 {x.no} 轮（提量 {x.feed_step}）{x.own && ' 本案例'}</Link>)}</div></details></>}
       </div>
+      </Pane>
+      <Pane on={tab === 'log'}>
+      <div className="section"><div className="section-title">初始条件</div>
+        <div className="kvs">{INIT.filter(([k]) => d.initial[k] != null).map(([k, l, u]) => <span key={k}><small className="muted">{l}</small> {d.initial[k]} {u}</span>)}</div></div>
+      <div className="section"><div className="section-title">操作动作</div>
+        <table className="grid"><thead><tr><th className="num">开始后 s</th><th>动作</th><th>位号</th><th className="num">原值</th><th className="num">新值</th></tr></thead>
+          <tbody>{d.ops.map((o, i) => <tr key={i}><td className="num">{o.at_s}</td><td>{o.action}</td><td>{o.tag}</td><td className="num">{o.old}</td><td className="num">{o.new}</td></tr>)}</tbody></table>
+        <div className="kvs">{MEAS.filter(([k]) => d.measured[k] != null).map(([k, l, u]) => <span key={k}><small className="muted">{l}</small> {d.measured[k]} {u}</span>)}<span className="src">单批次实测</span></div></div>
+      <div className="section"><div className="section-title">动态响应</div><ResponseTable r={d.response} single /></div>
+      </Pane>
     </>}
     <div className="toolbar">
       {item.status !== 'rejected' ? <>

@@ -520,3 +520,10 @@ input.bound { width: 90px; }
 table.grid.wrap td { white-space: normal; vertical-align: top; } table.grid.wrap td.nowrap { white-space: nowrap; }
 .tag.v-bad { background: #fde8e6; color: #9b1c12; margin-left: 6px; }
 a.btn { text-decoration: none; color: inherit; display: inline-block; }
+
+/* 经验详情：分页，操作按钮固定在底部 */
+.pane-tabs { margin: 8px 0; flex-wrap: wrap; } .pane > .section:first-child { border-top: 0; } .pane p { margin: 6px 0; }
+.exp-brief { width: 100%; border-collapse: collapse; } .exp-brief th { width: 92px; white-space: nowrap; text-align: left; vertical-align: top; color: var(--text-2); font-weight: 400; } .exp-brief th, .exp-brief td { padding: 8px 6px; border-bottom: 1px solid #f0f2f5; line-height: 1.6; } .exp-brief .kvs { margin-top: 4px; }
+.heed { background: #fff8e6; border-radius: 6px; padding: 8px 12px; margin: 10px 0; } .heed ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.6; }
+.exp-detail .link { color: #1a5fae; margin-left: 4px; }
+.exp-acts { position: sticky; bottom: -8px; background: #fff; border-top: 1px solid var(--line); padding: 8px 0 12px; margin: 8px 0 -8px; }
