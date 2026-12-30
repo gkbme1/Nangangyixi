@@ -40,7 +40,7 @@ export function AiDialog({ onClose, onSaved }: { onClose: () => void; onSaved?: 
         <fieldset disabled={!old || !!busy}>
           <label className="check"><input type="checkbox" checked={f.enabled} onChange={(e) => edit({ enabled: e.target.checked })} /> 开启 AI（用于“提炼成经验”里，把改过的总结文字解析成规则）</label>
           <label className="check"><input type="checkbox" checked={f.share_stats} disabled={!f.enabled} onChange={(e) => edit({ share_stats: e.target.checked })} /> 允许 AI 解读做法差异（点“AI 解读”时发送统计结果：两组的批次数、每轮幅度和工况范围，不含批次号、位号、曲线和日志）</label>
-          <label className="check"><input type="checkbox" checked={f.share_stage} disabled={!f.enabled} onChange={(e) => edit({ share_stage: e.target.checked })} /> 允许 AI 做阶段综合诊断（点“开始诊断”时发送本阶段的四份底稿：各批次的工况、做法和结果，各条经验的条件和幅度，以及统计结果。批次和经验用代号，不含位号、曲线、日志和手工填写的文字）</label>
+          <label className="check"><input type="checkbox" checked={f.share_stage} disabled={!f.enabled} onChange={(e) => edit({ share_stage: e.target.checked })} /> 允许 AI 做阶段综合诊断（点“AI 综合诊断”或“开始诊断”时发送本阶段的四份底稿：各批次的工况、做法和结果，各条经验的条件和幅度，以及统计结果。批次和经验用代号，不含位号、曲线、日志和手工填写的文字）</label>
           <label htmlFor="ai-url">服务地址</label>
           <input id="ai-url" value={f.base_url} placeholder="如 http://10.0.0.8:8000/v1" onChange={(e) => edit({ base_url: e.target.value })} />
           <label htmlFor="ai-model">模型名</label>
@@ -55,7 +55,7 @@ export function AiDialog({ onClose, onSaved }: { onClose: () => void; onSaved?: 
         </fieldset>
         {moved && !key && <p className="warn-text">△ 服务地址换了，原来的密钥不会发给新地址；新服务需要密钥时请重新填写</p>}
         {old?.key_state === 'unreadable' && !key && !clear && !moved && <p className="warn-text">△ 已保存的密钥读不出来（可能换了 Windows 用户），请重新填写</p>}
-        <p className="muted">服务要提供 /chat/completions 接口。总结、规则和差异比较由系统完成，不经过 AI；只有点“让 AI 更新规则”时，才把框里的总结文字（问题轮含核实原因）发送到上面的地址，点“AI 解读”时才发送差异比较的统计结果，点“开始诊断”时才发送阶段底稿。操作记录和曲线都不发送。测试连接只发一句固定的话。</p>
+        <p className="muted">服务要提供 /chat/completions 接口。总结、规则和差异比较由系统完成，不经过 AI；只有点“让 AI 更新规则”时，才把框里的总结文字（问题轮含核实原因）发送到上面的地址，点“AI 解读”时才发送差异比较的统计结果，点“AI 综合诊断”或“开始诊断”时才发送阶段底稿。操作记录和曲线都不发送。测试连接只发一句固定的话。</p>
         <div className="toolbar small">
           <button className="btn primary" disabled={!old || !!busy}>保存</button>
           <button type="button" className="btn" disabled={!old || !!busy || !f.base_url.trim() || !f.model.trim()}

@@ -245,6 +245,9 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   check('离线5b 条件分类 / 来源 / 专家意见', q5 > 0 && /必要条件/.test(det5) && /辅助条件/.test(det5) && /历史中位数/.test(det5) && /可信程度/.test(sum5), `待确认 ${q5} 项，已答复 1 项`)
   // 5b2. 本阶段综合分析：四份底稿不依赖 AI；没有直接改经验的按钮；点编号回到经验详情
   await page.locator('.stage-tab[data-code="A"]').click()
+  await page.getByRole('button', { name: 'AI 综合诊断' }).click()                     // 未开启时只说明怎么开，不发送
+  const aiOff = await page.locator('.stage-brief .muted', { hasText: '没有开启' }).waitFor({ timeout: 60000 }).then(() => true)
+  await page.locator('.modal').getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '本阶段综合分析' }).click()
   const sb = page.locator('.stage-brief')
   await sb.locator('table').first().waitFor({ timeout: 60000 })
@@ -265,7 +268,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const to5 = await sb.locator('td button.link').first().innerText()
   await sb.locator('td button.link').first().click()
   await page.locator('.exp-card.on', { hasText: to5 }).waitFor()
-  check('离线5g 本阶段综合分析', /顺序相反/.test(ov) && nb >= 10 && bad > 0 && /碰巧的可能/.test(fa) && /火焰状态/.test(ga) && /没有开启/.test(no5) && act5 === 0, `${nb} 个批次，其中 ${bad} 个本阶段出过问题`)
+  check('离线5g 本阶段综合分析', /顺序相反/.test(ov) && nb >= 10 && bad > 0 && /碰巧的可能/.test(fa) && /火焰状态/.test(ga) && /没有开启/.test(no5) && act5 === 0 && aiOff, `${nb} 个批次，其中 ${bad} 个本阶段出过问题`)
   await page.locator('.stage-tab').first().click()
   // 5c. 做法差异：大步、小步两组并列，批次少时不下结论；专家选用后参数、文字、待确认问题一起更新
   await page.locator('.exp-card', { hasText: 'EXP-A-N-1' }).first().click()

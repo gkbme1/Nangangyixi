@@ -30,7 +30,7 @@ export default function ExperiencesPage() {
   const [ver, setVer] = useState<string | null>(null)
   const [nRef, setNRef] = useState<number | null>(null)
   const [levels, setLevels] = useState<string[]>(['推荐', '可选'])
-  const [ai, setAi] = useState<{ enabled: boolean; share_stats?: boolean }>()
+  const [ai, setAi] = useState<{ enabled: boolean; share_stats?: boolean; share_stage?: boolean }>()
   const [report, setReport] = useState<Report | null>(null)
   const [tab, setTab] = useState('all')
   const [kind, setKind] = useState('all')
@@ -40,7 +40,7 @@ export default function ExperiencesPage() {
   const [nExtract, setNExtract] = useState(0)
   const [rate, setRate] = useState<Record<string, Assess> | null>(null)
   const [selId, setSelId] = useState<string | null>(sp.get('id'))
-  const [brief, setBrief] = useState(sp.get('brief') === '1')
+  const [brief, setBrief] = useState<'' | 'overlap' | 'ai'>(sp.get('brief') === '1' ? 'overlap' : '')
   const [pane, setPane] = useState({ id: '', tab: 'sum' })            // 换一条经验就回到概要；保存、刷新后停在原来那页
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
@@ -124,9 +124,10 @@ export default function ExperiencesPage() {
           return <button key={c} data-code={c} className={`stage-tab ${cur === c ? 'on' : ''}`} style={colorOf(c)} aria-pressed={cur === c} disabled={!n} onClick={() => pick(c)}>
             <b>{stepNo(c)}</b><span>{stepName(c)}</span><small>{n ? `${n} 条` : '暂无'}{r > 0 && <em> · 风险 {r}</em>}</small></button> })}
       </div>
-      {tab !== 'case' && LOOPS.includes(cur) && <div className="toolbar small stage-ops"><button className="btn" onClick={() => setBrief(true)}>本阶段综合分析</button>
+      {tab !== 'case' && LOOPS.includes(cur) && <div className="toolbar small stage-ops"><button className="btn primary ai-main" title={ai?.enabled && ai.share_stage ? '通看本阶段的全部经验和批次，给出整理建议' : '还没有开启，点开看怎么开启'} onClick={() => setBrief('ai')}>AI 综合诊断</button>
+        <button className="btn" onClick={() => setBrief('overlap')}>本阶段综合分析</button>
         <span className="muted">把本阶段的全部经验和批次放在一起看：哪些重叠或矛盾，差异可能来自哪里，还缺什么证据。</span></div>}
-      {brief && LOOPS.includes(cur) && <StageBrief block={cur} onClose={() => setBrief(false)} onOpen={(id) => { setBrief(false); setTab('all'); setKind('all'); setScope('all'); setSelId(id) }} />}
+      {brief && LOOPS.includes(cur) && <StageBrief block={cur} start={brief} onClose={() => setBrief('')} onOpen={(id) => { setBrief(''); setTab('all'); setKind('all'); setScope('all'); setSelId(id) }} />}
       <div className="exp-main">
         <div className="panel exp-list">
           {!shown.length && <p className="muted">{tab === 'case' ? '还没有历史案例。在批次详情选中一轮，点“提炼成经验”。' : items.length ? '没有符合筛选的经验。' : '还没有经验。先在批次页面识别、标注，然后点“一键提取”。'}</p>}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type StageDrafts, type BriefBatch, type Diagnosis } from '../api'
 import { human, stepName, stepNo } from '../lib/steps'
@@ -16,14 +16,17 @@ const pct = (x: number) => (x < 0.01 ? '<1%' : `${Math.round(x * 100)}%`)
 const result = (r: BriefBatch) => [r.trip && '停车', r.rework && `返工 ${r.rework} 轮`, r.over && `过量 ${r.over} 轮`, r.under && `不足 ${r.under} 轮`].filter(Boolean).join('，') || '正常'
 const curves = (block: string, ids: string[]) => `/compare?block=${block}&batches=${ids.slice(0, 8).join(',')}`
 
-export function StageBrief({ block, onOpen, onClose }: { block: string; onOpen: (id: string) => void; onClose: () => void }) {
+export function StageBrief({ block, start, onOpen, onClose }: { block: string; start: 'overlap' | 'ai'; onOpen: (id: string) => void; onClose: () => void }) {
   const [d, setD] = useState<StageDrafts | null>(null)
   const [ai, setAi] = useState<Diagnosis | null>(null)
-  const [tab, setTab] = useState<(typeof TABS)[number][0]>('overlap')
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>(start)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   useEffect(() => { exp.brief(block).then((x) => { setD(x); setAi(x.diagnosis) }).catch((e) => setErr(e instanceof Error ? e.message : String(e))) }, [block])
   const ask = async () => { setBusy(true); setErr(''); try { setAi(await exp.diagnose(block)) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
+  // 从“AI 综合诊断”按钮进来：已开启且还没有结果时直接开始；有结果就先看结果，不重复发送
+  const auto = useRef(start === 'ai')
+  useEffect(() => { if (d && auto.current) { auto.current = false; if (d.ai.enabled && d.ai.share_stage && !d.diagnosis) ask() } }, [d]) // eslint-disable-line react-hooks/exhaustive-deps
   const n: Record<string, number | null> = d ? { overlap: d.overlaps.rows.length, batch: d.batches.length, factor: d.factors.length, gap: null, ai: null } : {}
 
   return <Modal wide title={`本阶段综合分析：步序 ${stepNo(block)} ${stepName(block)}`} onClose={onClose}>

@@ -527,3 +527,4 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .heed { background: #fff8e6; border-radius: 6px; padding: 8px 12px; margin: 10px 0; } .heed ul { margin: 4px 0 0; padding-left: 18px; line-height: 1.6; }
 .exp-detail .link { color: #1a5fae; margin-left: 4px; }
 .exp-acts { position: sticky; bottom: -8px; background: #fff; border-top: 1px solid var(--line); padding: 8px 0 12px; margin: 8px 0 -8px; }
+.ai-main { font-weight: 600; font-size: 15px; padding: 8px 18px; }
