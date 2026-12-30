@@ -42,7 +42,7 @@ export function ScopePanel({ version, onOpen, onChanged }: { version: number; on
       <table className="grid"><thead><tr><th>分组</th><th>变量</th><th>用途</th></tr></thead>
         <tbody>{d.groups.map((g) => <tr key={g.id}><th>{g.name}</th><td>{g.variables.map((v) => v.label).join('、')}{g.id === 'guard' && '、联锁与规程限值'}</td><td>{g.note}</td></tr>)}
           <tr><th>没有位号</th><td>{d.unrecorded.join('、')}</td><td>历史数据里找不到，只能由专家补充</td></tr></tbody></table>
-      <p className="muted">在 config/variables.yaml 增减，改完点“一键提取”生效，不用重启。</p></details>
+      <p className="muted">在“提炼设置”里增减。</p></details>
   </>
 }
 

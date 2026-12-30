@@ -17,6 +17,7 @@ from ..ontology.model import Ontology
 from . import data as D
 from . import experience as X
 from . import llm
+from . import setup
 from . import situation as SI
 
 ACTIONS = ("FEED_UP", "FUEL_UP", "COT_UP", "DAMPER", "DS_ADJ")       # 单轮规则能表达的动作，与模板、大模型说明一致
@@ -40,7 +41,7 @@ _mu = threading.Lock()
 
 def rounds(con: sqlite3.Connection, onto: Ontology) -> list[dict]:
     """全部轮的统计要读所有批次的时序，约 3 s；边界、标注、用途都没变时直接复用。"""
-    key = (con.execute("PRAGMA database_list").fetchone()[2], onto.version, *(
+    key = (con.execute("PRAGMA database_list").fetchone()[2], onto.version, setup.stamp(), *(
         hash(tuple(tuple(r) for r in con.execute(q))) for q in (
             "SELECT id, batch_id, code, start_ts, end_ts, auto_or_manual FROM segment ORDER BY id",
             "SELECT op_log_id, segment_id, label FROM annotation ORDER BY id",

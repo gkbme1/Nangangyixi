@@ -23,7 +23,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const errs = []
   const page = await ctx.newPage()
   page.on('pageerror', (e) => errs.push('pageerror: ' + e.message))
-  page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()) })
+  page.on('console', (m) => { if (m.type() === 'error') errs.push(`${m.text()} ${m.location().url}`) })
   const shot = (name, loc) => (loc ? page.locator(loc).first() : page).screenshot({ path: OUT + name + '.png' })
 
   // ================================================================ 离线
@@ -209,6 +209,28 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const off4 = await api('/api/admin/ai', { ...cfg4, enabled: false, key: '' })
   stub.close()
   check('离线4c 界面配置 AI', cfg4.key_state === 'saved' && !JSON.stringify(cfg4).includes('walk-key') && !off4.ai.enabled, `密钥 ${cfg4.key_state}，关闭后 enabled=${off4.ai.enabled}`)
+
+  // 5s. 提炼设置：打开能看到四部分；去掉一个操作后重新提取不再出现，恢复默认后回来
+  await go(page, '/experiences')
+  await page.getByRole('button', { name: '提炼设置' }).click()
+  await page.waitForSelector('.setup .setup-grid')
+  const n5s = await page.locator('.setup [data-pane]').count()
+  const tick5 = (n) => page.getByRole('checkbox', { name: n, exact: true })
+  await page.locator('.setup [data-pane="ops"]').click()
+  const lock5 = await tick5('统计 提量').isDisabled()
+  await tick5('统计 风门微调').uncheck()
+  await page.locator('.setup [data-pane="event"]').click()
+  await tick5('原料压力 波动').check()
+  await shot('off5_setup')
+  await page.getByRole('button', { name: '保存并重新提取' }).click()
+  await page.waitForSelector('p.ok:has-text("提取完成")', { timeout: 120000 })
+  const its5 = (await api('/api/experiences')).items.map((i) => i.id), set5 = await api('/api/extract-setup')
+  await page.getByRole('button', { name: '提炼设置' }).click()
+  await page.getByRole('button', { name: '恢复默认' }).click()
+  await page.getByRole('button', { name: '只保存' }).click()
+  await page.waitForSelector('p.ok:has-text("提炼设置已保存")')
+  const back5 = await api('/api/extract-setup')
+  check('离线5s 提炼设置', n5s === 4 && lock5 && !its5.includes('OP-DAMPER') && its5.length > 5 && set5.value.event.includes('feed_p_swing') && !back5.changed, `去掉风门后 ${its5.length} 条，恢复默认 ${!back5.changed}`)
 
   // 5. 经验库：一键提取 → 推荐 + 另一种 + 风险；确认两条 → 回放验证并发布
   await go(page, '/experiences')

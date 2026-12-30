@@ -286,14 +286,17 @@ def extract(con: sqlite3.Connection, onto: Ontology | None = None) -> dict:
             # 2) 参数按热值分层：样本够的层单独成经验；其余热值合并统计
             layers = [(hv, [r for r in rs if r["hv_level"] == hv]) for hv in HV_ALL]
             layers = [(hv, lr) for hv, lr in layers if lr and ok(lr)]
+            by = cfg.get("layer_by", ["hv_level"])
+            if "hv_level" not in by:                                 # 提炼设置里选了不按热值分
+                layers = []
             rest = [hv for hv in HV_ALL if hv not in {h for h, _ in layers}]
             groups = [(hv, HV_CODE[hv], f"hv_level == '{hv}'", lr, False) for hv, lr in layers]
             if rest == HV_ALL:
-                groups.append(("不分", "P", "", rs, True))             # 各热值都不够：不分热值
+                groups.append(("不分", "P", "", rs, True if "hv_level" in by else cfg.get("pooled_off_note", "（按提炼设置，参数不分热值统计）")))   # 各热值都不够：不分热值
             elif rest:
                 cond = " or ".join(f"hv_level == '{h}'" for h in rest)
                 groups.append(("/".join(rest), "P", f"({cond})" if len(rest) > 1 else cond, rs, True))
-            for dim in cfg.get("layer_by", [])[1:]:
+            for dim in [k for k in by if k != "hv_level"]:
                 groups = _split(groups, dim, ok, cfg)
             for hv, code, cond, grs, pooled in groups:
                 full = (cond + load_cond) if cond else load_cond.removeprefix(" and ")

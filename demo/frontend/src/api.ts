@@ -195,6 +195,14 @@ export type Response = { stats: Record<string, RangeStat>; cot_dir: Record<strin
 export type OpResult = { rounds: number; steady: number; next_round: number; cot_low: number; abnormal: number }
 export type CardRow = { label: string; text: string }
 export type OpCompare = { var: string; label: string; unit: string | null; use: string; side: string; auc: number; batches: number; batches_ok: number; did: RangeStat; not: RangeStat; ok: boolean }
+/** 提炼设置：判定量代码的清单。cells 为一个变量在各变化场景下的代码 */
+export type SetupValue = { layer: string[]; differ: string[]; event: string[]; ops_off: string[]; swing_s: number }
+export type SetupRow = { id: string; label: string; unit?: string | null; layer?: string; cells: Record<string, string> }
+export type SetupView = {
+  forms: { id: string; name: string; how: string }[]; cats: SetupRow[]; signals: SetupRow[]; watch: SetupRow[]; acted: string[]; position: string[]; guard: string[]; unrecorded: string[]
+  layer_min_batches: number; swing_range: [number, number]; ops: { id: string; label: string; loop: string; times: number; batches: number; locked: boolean }[]
+  other: { times: number; names: string[]; kinds: number }; value: SetupValue; defaults: SetupValue; changed: boolean; by?: string; at?: string
+}
 export type OpScopes = { scopes: string[]; unrecorded: string[]; groups: { id: string; name: string; note: string; variables: { id: string; label: string }[] }[]
   rows: { key: string; symbol: string; name: string; stages: string[]; scope: string; suggest: string; scope_by: string | null; leading: boolean; near: boolean; why: string; times: number
     batches: number; of_batches: number; per_batch: RangeStat; state: string | null; item: string | null }[] }
@@ -299,6 +307,9 @@ export const exp = {
   edit: (id: string, changes: Record<string, any>) => send<ExpItem>('PUT', `/api/experiences/${id}`, changes),
   assess: () => get<Record<string, Assess>>('/api/experiences/assess'),
   ops: () => get<OpScopes>('/api/experiences/ops'),
+  setup: () => get<SetupView>('/api/extract-setup'),
+  saveSetup: (v: SetupValue) => send<SetupView>('PUT', '/api/extract-setup', v),
+  resetSetup: () => send<SetupView>('DELETE', '/api/extract-setup'),
   setScope: (key: string, scope: string | null) => send('PUT', `/api/experiences/ops/${encodeURIComponent(key)}`, { scope }),
   caseOf: (id: string) => get<CaseRecord>(`/api/experiences/${id}/case`),
   induce: (id: string) => send<ExpItem>('POST', `/api/experiences/${id}/induce`),

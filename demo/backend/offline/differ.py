@@ -22,6 +22,7 @@ from . import data as D
 from . import experience as X
 from . import llm
 from . import scope as SC
+from . import setup
 from . import situation as SI
 
 ORIGIN = "diff"
@@ -53,7 +54,7 @@ def peers(item: dict, rounds: list[dict]) -> tuple[list[dict], list[dict], list[
 def states(onto: Ontology, rounds: list[dict], block: str, key=None, every: bool = False) -> dict[str, dict]:
     """参考批次在本阶段第一轮开始之前的工况。{批次: {变量: 数值或取值}}；炉膛量取两炉膛中较高的。every：给进来的批次都算，不只参考批次。"""
     from . import evidence as EV
-    k = (key, onto.version, block, every, json.dumps(cfg(), sort_keys=True))
+    k = (key, onto.version, block, every, setup.stamp(), json.dumps(cfg(), sort_keys=True))
     if key is not None and k in _cache:
         return _cache[k]
     qs = {v: SI.quantities()[v] for v in cfg()["vars"]}

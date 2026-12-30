@@ -43,6 +43,13 @@ extract:
     risk_abnormal: "单轮每炉膛提量 {feed_step} t/h（正常做法最多 {limit} t/h）时，历史上 COT 最低跌到 {cot_min} ℃ 并返工。"
     risk_reason: "专家核实原因：{reason}。"
 
+# 变化场景：一个变量怎么变才算数。经验库“提炼设置”里按变量勾选；没有 func 的直接看当前数值。
+#   波动、突变由程序按下面的写法给每个连续变化的量配好，代码为“变量_swing”“变量_slope”；situation.quantities 里已写的以那里为准
+changes:
+  level: {name: 越限, how: 当前数值高于或低于某个界限}
+  swing: {name: 波动, how: 最近一段时间内最高减最低, func: swing, window_s: 300, suffix: 波动}
+  slope: {name: 突变, how: 最近 1 分钟平均每分钟升降多少，升为正、降为负, func: slope, window_s: 60, suffix: 变化率, per: /min}
+
 # 批次用途初筛（概要设计 v0.3 §3.2.3）：只给意见，用途由工艺专家确定
 review:
   group_by: [feed_type, charge_type, hv_level]   # 按工况分组，分组内比较用时

@@ -212,10 +212,11 @@ class Engine:
                 if isinstance(w, ast.Call) and w.func.id in ("slope", "std", "swing")]
         der = {x.attr if isinstance(x, ast.Attribute) else x.id for w in wins for x in ast.walk(w) if isinstance(x, (ast.Attribute, ast.Name))} & set(self.derived)
         start = 0
-        if not holds and not der and n > 1:            # 没有持续时间、也没有派生量的变化率：历史整段装入，只算最后一秒
+        past = self._whole(data, der, n) if not holds and n > 1 else None
+        if past is not None:                           # 没有持续时间：历史整段装入（派生量整段一次算完），只算最后一秒
             start = n - 1
-            for tag, x in data.items():
-                s = self.series[tag] = Series(max(n, 64))
+            for key, x in {**data, **past}.items():
+                s = self.series[key] = Series(max(n, 64))
                 s.buf[:start], s.n = x[:start], start
         for i in range(start, n):
             self.t = float(i)
@@ -224,6 +225,53 @@ class Engine:
                 self._push(tag, x[i])
             self._derive({n: d for n, d in self.derived.items() if n in used})
             self._watch_holds(holds)
+
+    def _whole(self, data: dict[str, np.ndarray], names: set[str], n: int) -> dict[str, np.ndarray] | None:
+        """派生量整段历史一次算完，与逐秒算的结果一致；表达式里有整段算不了的写法时返回 None，改为逐秒算。"""
+        out: dict[str, np.ndarray] = {}
+
+        def of(key: str) -> np.ndarray:
+            if not key.startswith("DER:"):
+                return np.asarray(data[key], dtype=float) if key in data else np.full(n, np.nan)
+            if key not in out:
+                name, scope = key[4:].split("@")
+                d = self.derived[name]
+                x = go(self.compile(d.attrs["expr"]).body, {"binding": {"h": scope} if d.attrs.get("scope") == "hearth" else {}, "site": "", "extra": {}})
+                if np.ndim(x) > 1:
+                    raise ExprError("派生量应为单个值")
+                out[key] = np.broadcast_to(np.asarray(x, dtype=float), (n,))
+            return out[key]
+
+        def go(m: ast.AST, ctx: dict):
+            if isinstance(m, (ast.Name, ast.Attribute, ast.Constant)):
+                x = self._ev(m, ctx)
+                if isinstance(x, Sig):
+                    return of(x.keys[0]) if x.scalar else np.array([of(k) for k in x.keys])
+                if isinstance(x, (int, float)) and not isinstance(x, bool):
+                    return x
+            elif isinstance(m, ast.BinOp):
+                a, b = go(m.left, ctx), go(m.right, ctx)
+                if np.ndim(a) < 2 and np.ndim(b) < 2:
+                    if isinstance(m.op, ast.Div):                       # 逐秒算时除以 0 记为无值
+                        b = np.where(np.asarray(b, dtype=float) == 0, np.nan, b)
+                    f = {ast.Add: np.add, ast.Sub: np.subtract, ast.Mult: np.multiply, ast.Div: np.divide}.get(type(m.op))
+                    if f:
+                        return f(a, b)
+            elif isinstance(m, ast.Call) and m.func.id == "v":
+                return go(m.args[0], ctx)
+            elif isinstance(m, ast.Call) and m.func.id in ("vote", "sum", "min", "max") and (len(m.args) == 1 or m.func.id == "vote"):
+                x = go(m.args[0], ctx)
+                if np.ndim(x) == 2:
+                    return np.sort(x, axis=0)[len(x) // 2] if m.func.id == "vote" else {"sum": np.sum, "min": np.min, "max": np.max}[m.func.id](x, axis=0)
+            raise ExprError("整段算不了")
+
+        try:
+            for name in names:
+                for scope in self._derived_scopes(self.derived[name]):
+                    of(f"DER:{name}@{scope}")
+        except (ExprError, KeyError, AttributeError):
+            return None
+        return out
 
     def map_tags(self, sigs) -> set[str]:
         """本体关系推出的信号（按主炉）→ 本引擎所导航的炉的信号。"""

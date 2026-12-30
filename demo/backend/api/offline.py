@@ -426,6 +426,7 @@ from ..offline import stage as ST             # noqa: E402
 from ..offline import scenes as SC             # noqa: E402
 from ..offline import ops as OP                # noqa: E402
 from ..offline import scope as OS              # noqa: E402
+from ..offline import setup as SU              # noqa: E402
 from ..ontology import versions as _V          # noqa: E402
 
 _last_report: dict = {}
@@ -470,6 +471,7 @@ def experiences():
 
 
 @router.post("/experiences/extract")
+@SU.steady
 def extract_experiences():
     con = _con()
     try:
@@ -494,6 +496,7 @@ def edit_experience(oid: str, changes: dict):
         con.close()
 
 
+@SU.steady
 def _rated(fn):
     con = _con()
     try:
@@ -536,9 +539,48 @@ def _assess(con, onto, rs, items) -> dict:
 def op_scopes():
     """每种操作的作用范围（阶段级 / 单轮级 / 事件级）与变量清单。"""
     def run(con, onto, rs, items):
-        gs = [{**g, "variables": [{"id": k, "label": v.get("label", k), "unit": v.get("unit")} for k, v in OS.variables().items() if v["group"] == g["id"]]} for g in OS.cfg()["groups"]]
+        gs = [{**g, "variables": [{"id": k, "label": v.get("label", k), "unit": v.get("unit")} for k, v in OS.variables().items() if v["group"] == g["id"] and not v.get("off")]} for g in OS.cfg()["groups"]]
         return {"rows": OP.table(OS.analyse(con, onto, rs, DI._cache["key"])), "scopes": list(OS.SCOPES), "groups": gs, "unrecorded": OS.cfg().get("unrecorded", [])}
     return _rated(run)
+
+
+class SetupIn(BaseModel):
+    layer: list[str]
+    differ: list[str]
+    event: list[str]
+    ops_off: list[str] = []
+    swing_s: float
+
+
+def _setup(fn=None) -> dict:
+    con = _con()
+    try:
+        if fn:
+            fn()
+        return SU.view(con, _onto())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"设置没有保存：{e.strerror}")
+    finally:
+        con.close()
+
+
+@router.get("/extract-setup")
+def extract_setup():
+    """提炼设置：看哪些变量、看什么变化、统计哪些操作。"""
+    return _setup()
+
+
+@router.put("/extract-setup")
+def save_extract_setup(d: SetupIn):
+    """只影响下一次提取，已确认、已发布的经验不变。"""
+    return _setup(lambda: SU.save(d.model_dump(), _onto(), actor("工艺工程师")))
+
+
+@router.delete("/extract-setup")
+def reset_extract_setup():
+    return _setup(SU.reset)
 
 
 class ScopeIn(BaseModel):
@@ -664,6 +706,7 @@ def experience_status(oid: str, s: StatusIn):
 
 
 @router.post("/experiences/validate")
+@SU.steady
 def validate_experiences():
     con = _con()
     try:
@@ -675,6 +718,7 @@ def validate_experiences():
 
 
 @router.post("/experiences/publish")
+@SU.steady
 def publish_experiences():
     con = _con()
     try:
@@ -695,6 +739,7 @@ class DistillIn(BaseModel):
     rule: dict = {}
 
 
+@SU.steady
 def _distill(sid: int, fn):
     con = _con()
     try:
@@ -757,6 +802,7 @@ def situation_catalog():
 
 
 @router.get("/situation/values")
+@SU.steady
 def situation_values(block: str, segment_id: int | None = None, window_s: float | None = None):
     """同一阶段参考轮开始前各判定量的范围；给了轮的编号时带上该轮的值；给了 window_s 时只返回波动类的量，按这个统计时长。"""
     if window_s is not None and not SI.window_range()[0] <= window_s <= SI.window_range()[1]:
@@ -771,6 +817,7 @@ def situation_values(block: str, segment_id: int | None = None, window_s: float 
 
 
 @router.post("/situation/trial")
+@SU.steady
 def situation_trial(d: TrialIn):
     """在历史轮上试算：参考轮里哪些符合，问题轮（异常、停车、调整过量）里哪些符合。"""
     t = SI.clean(d.situation)

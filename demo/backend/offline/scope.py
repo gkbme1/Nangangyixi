@@ -21,6 +21,7 @@ from ..engine.expr import Engine
 from ..ontology.model import Ontology
 from ..store.timeseries import read_wide
 from . import data as D
+from . import setup
 
 ROUND, STAGE, EVENT = "单轮级", "阶段级", "事件级"
 SCOPES = (ROUND, STAGE, EVENT)
@@ -28,13 +29,22 @@ PENDING = "待分析"
 _file: dict = {}
 
 
-def cfg() -> dict:
-    """改完文件下次提取就生效，不用重启。"""
+def _path():
     p = paths.config_dir() / "variables.yaml"
-    p = p if p.exists() else paths.resource_dir() / "variables.yaml"
-    k = (str(p), p.stat().st_mtime_ns)
+    return p if p.exists() else paths.resource_dir() / "variables.yaml"
+
+
+def base() -> dict:
+    """配置文件里的内容，不含专家在“提炼设置”里的改动。"""
+    return D._load(_path())
+
+
+def cfg() -> dict:
+    """改完文件或“提炼设置”，下次提取就生效，不用重启。"""
+    p = _path()
+    k = (str(p), p.stat().st_mtime_ns, setup.stamp())
     if _file.get("key") != k:
-        c = D._load(p)
+        c = setup.over_variables(base(), D.offline_config()["situation"]["quantities"])
         gs = {g["id"] for g in c["groups"]}
         for v, x in c["variables"].items():
             q = D.offline_config()["situation"]["quantities"].get(v) or {}
@@ -85,7 +95,8 @@ def annotate(con: sqlite3.Connection, onto: Ontology, rounds: list[dict]) -> lis
     for s in {s for _, s in has}:
         bs = [b for b in n if has[b, s] / n[b] >= sc["seen_share"] and s not in lead[b]]
         share[s] = sum(has[b, s] for b in bs) / sum(n[b] for b in bs) if bs else 0.0
-    keep = {s for s, v in share.items() if (ov.get(f"{s}:loop") or {}).get("scope", ROUND if v >= sc["round_share"] else EVENT) == ROUND}
+    off = cfg()["skip_ops"]                              # “提炼设置”里不统计的操作
+    keep = {s for s, v in share.items() if s not in off and (ov.get(f"{s}:loop") or {}).get("scope", ROUND if v >= sc["round_share"] else EVENT) == ROUND}
     for r in rounds:
         ld = lead[r["block"]]
         out = {s for s in r["skeleton"] if s not in ld and s not in keep and s in share}
@@ -94,6 +105,10 @@ def annotate(con: sqlite3.Connection, onto: Ontology, rounds: list[dict]) -> lis
         r["practice"] = [*r["core"], *aux]
         r["others"] = sorted(out)
     return rounds
+
+
+def _leading_all(onto: Ontology) -> set[str]:
+    return {s for o in onto.by_type("LoopBlock") for s in o.attrs.get("leading", [])}
 
 
 def _leading(onto: Ontology, code: str) -> list[str]:
@@ -106,14 +121,14 @@ def _group_ops(con, onto, bid: str, segs: list[dict], merge_s: float) -> list[di
     """同一操作相隔很近的算一次；带上所属阶段、是否在轮内、距本阶段上一次主导动作多久。"""
     ec = D.offline_config()["extract"]
     ann = {r["op_log_id"]: r["label"] for r in con.execute("SELECT op_log_id, label FROM annotation WHERE op_log_id IS NOT NULL ORDER BY id")}
-    T = pd.Timestamp
+    T, off = pd.Timestamp, cfg()["skip_ops"]
     steps = [(s["code"], s["kind"], T(s["start_ts"]), T(s["end_ts"])) for s in segs if s["kind"] != "round" and s["end_ts"]]
     rnds = [(s["code"], T(s["start_ts"]), T(s["end_ts"])) for s in segs if s["kind"] == "round" and s["end_ts"]]
     out: list[dict] = []
     last: dict[str, dict] = {}
     main: dict[str, pd.Timestamp] = {}
     for o in con.execute("SELECT * FROM op_log WHERE batch_id=? AND symbol IS NOT NULL ORDER BY ts, id", (bid,)):
-        if ann.get(o["id"]) in ec["exclude_log_labels"]:
+        if ann.get(o["id"]) in ec["exclude_log_labels"] or o["symbol"] in off and o["symbol"] not in _leading_all(onto):
             continue
         t, s = T(o["ts"]), o["symbol"]
         st = next((x for x in reversed(steps) if x[2] <= t <= x[3]), None)
@@ -146,8 +161,8 @@ _cache: dict = {}
 
 def analyse(con: sqlite3.Connection, onto: Ontology, rounds: list[dict], key=None) -> list[dict]:
     """参考批次里每种操作一行：出现比例、次数、位置、初判的作用范围；非单轮级的带上动作前后的变量状态。"""
+    cfg()                                                # 先读配置，键里才是最新的
     k = (key, _file.get("key"), str(sorted((x["key"], x["scope"]) for x in overrides(con).values())))
-    cfg()
     if key is not None and _cache.get("key") == k:
         return _cache["rows"]
     ec, sc, tc, ov = D.offline_config()["extract"], cfg()["scope"], cfg()["trigger"], overrides(con)
@@ -290,7 +305,7 @@ def _cluster(iv: dict[str, tuple[float, float]], tol: float, side: str) -> list[
 
 def find_trigger(did: list[dict], no: list[dict], tc: dict) -> dict:
     """逐个变量、逐个批次比较。返回对比表，以及选出的条件（没有稳定条件时 found=None）。"""
-    vs = {k: v for k, v in variables().items() if v["use"] in ("trigger", "round", "progress") and not v.get("values")}
+    vs = {k: v for k, v in variables().items() if v["use"] in ("trigger", "round", "progress") and not v.get("values") and not v.get("off")}
     rows = []
     for k, v in vs.items():
         for side, agg in (("lt", min), ("gt", max)):

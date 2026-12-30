@@ -87,12 +87,14 @@ def test_prime_shortcut_equals_second_by_second():
     """没有持续时间时整段装入的捷径，与逐秒推演结果相同。"""
     o = load_definitions()
     e1, e2 = Engine(o), Engine(o)
-    ex = ["both(slope(h.cot_avg, 60) > 0)", "both(h.fg_p_vote > 0)", "load_pct > 0"]
+    ex = ["both(slope(h.cot_avg, 60) > 0)", "both(h.fg_p_vote > 0)", "load_pct > 0", "both(swing(h.feed_p_vote, 60) > 0)", "both(slope(h.ds_ratio, 60) > 0)"]
     rng = np.random.default_rng(0)
     data = {t: 50 + rng.normal(size=70).cumsum() for t in sorted(set().union(*(e1.expr_tags(x) for x in ex)))}
+    assert e1._whole(data, {"feed_p_vote", "ds_ratio"}, 70)                       # 派生量也走捷径
     e1.prime(data, ex)
     e2.prime(data, [*ex, "hold(both(h.cot_avg > 0), 1)"])                        # 有 hold → 逐秒
-    for q, b in (("slope(h.cot_avg, 60)", {"h": e1.hearths[0]}), ("h.fg_p_vote", {"h": e1.hearths[1]}), ("load_pct", {})):
+    for q, b in (("slope(h.cot_avg, 60)", {"h": e1.hearths[0]}), ("h.fg_p_vote", {"h": e1.hearths[1]}), ("load_pct", {}),
+                 ("swing(h.feed_p_vote, 60)", {"h": e1.hearths[1]}), ("slope(h.ds_ratio, 60)", {"h": e1.hearths[0]})):
         assert e1._val(e1.eval(q, b)) == pytest.approx(e2._val(e2.eval(q, b))), q
 
 
@@ -115,7 +117,7 @@ def test_swing_window_is_part_of_the_condition(monkeypatch):
     assert SI.expr(t) == "both(swing(h.cot_avg, 600) < 3)" and SI.tree(SI.expr(t)) == t and SI.text(t) == "两炉膛前 10 分钟内 COT 波动 小于 3 ℃"
     assert SI.text(t, False) == "两炉膛 COT 波动 小于 3 ℃"                                                  # 认旧总结用
     assert SI.tree("not both(not 1 <= swing(h.cot_avg, 90) < 3)")["items"][0] == {**sw, "op": "between", "value": [1, 3], "scope": "any", "window_s": 90}
-    assert SI.tree("both(swing(h.cot_avg, 5) < 3)") is None and SI.tree("both(swing(h.fg_p_vote, 300) < 3)") is None
+    assert SI.tree("both(swing(h.cot_avg, 5) < 3)") is None and SI.tree("both(std(h.fg_p_vote, 300) < 3)") is None
     assert "没有填" in SI.problems(w(None))[0] and "1～30 分钟" in SI.problems(w(10))[0] and SI.problems(w(1801)) and not SI.problems(w(1800))
     assert "window_s" not in SI.clean(G("and", {**COT, "window_s": 600}))["items"][0]
     c = {q["id"]: q["window_s"] for q in SI.catalog(load_definitions())["quantities"]}

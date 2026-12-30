@@ -127,7 +127,7 @@ def test_situation_in_distill_edit_trial_and_replay(env):
 
     vals = lambda w: env.get("/api/situation/values", params={"block": "A", "segment_id": sid, "window_s": w})
     v5, v15 = v["cot_swing"], vals(900).json()                               # 时长不同，本轮值与参考范围跟着变
-    assert list(v15) == ["cot_swing"] and vals(300).json()["cot_swing"] == v5 and vals(5).status_code == 400
+    assert "cot_swing" in v15 and all(k.endswith("_swing") for k in v15) and vals(300).json()["cot_swing"] == v5 and vals(5).status_code == 400
     assert all(b >= a for a, b in zip(v5["values"], v15["cot_swing"]["values"])) and v15["cot_swing"]["ref"][1] >= v5["ref"][1]
     lim = max(v5["values"]) + 0.05
     sw = lambda w: t({"join": "and", "items": [{"q": "cot_swing", "op": "lt", "value": lim, "scope": "both", "window_s": w}]})

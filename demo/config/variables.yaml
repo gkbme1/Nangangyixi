@@ -1,4 +1,5 @@
-# 变量清单：提取经验时看哪些变量、各作什么用。可以增减，改完在经验库点“一键提取”生效，不用重启。
+# 变量清单：提取经验时看哪些变量、各作什么用。这里是默认值；专家在经验库“提炼设置”里的选择存在 extract.local.yaml，盖在这里之上。
+# 改完在经验库点“一键提取”生效，不用重启。
 #   variables 的键沿用 offline.yaml → situation.quantities 的判定量；那里没有的，在这里写 label、expr（本体表达式）、unit。
 #   use（用途）决定变量怎么用：
 #     applies  判断经验是否适用，不当作触发原因
@@ -32,6 +33,7 @@ variables:
   ds_ratio: {group: event}
   vhs: {group: guard, label: 超高压蒸汽温度, expr: "vote(furnace.vhs, 'high')", unit: ℃}
 unrecorded: [火焰状态, 现场指令, 操作员的判断]      # 没有位号、历史数据里找不到，只能由专家补充
+acted: [feed_pv, qic_op]                         # 操作直接改变的量：是操作的结果，不当作适用工况来对比
 
 # 作用范围初判：阶段级 / 单轮级 / 事件级。专家可在经验库改
 scope:

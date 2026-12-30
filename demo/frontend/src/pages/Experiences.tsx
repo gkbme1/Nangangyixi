@@ -9,6 +9,7 @@ import { getStages, stageOf, stepName, stepNo } from '../lib/steps'
 import { Differ } from '../components/Differ'
 import { Basis, Brief, Heed, Pane, PaneTabs } from '../components/Panes'
 import { StageBrief } from '../components/StageBrief'
+import { ExtractSetup } from '../components/ExtractSetup'
 import { Card11, OpDetail, SCOPES, ScopePanel, ScopeTag } from '../components/OpScope'
 import { RankRules } from '../components/RankRules'
 import { CaseDetail, Credibility, KIND, OpResultView, Questions, ResponseTable } from '../components/Evidence'
@@ -37,6 +38,7 @@ export default function ExperiencesPage() {
   const [scope, setScope] = useState('all')
   const [stage, setStage] = useState(sp.get('stage') ?? 'all')
   const [showOps, setShowOps] = useState(false)
+  const [setup, setSetup] = useState(false)
   const [nExtract, setNExtract] = useState(0)
   const [rate, setRate] = useState<Record<string, Assess> | null>(null)
   const [selId, setSelId] = useState<string | null>(sp.get('id'))
@@ -58,6 +60,9 @@ export default function ExperiencesPage() {
     setBusy(label); setErr(''); setMsg('')
     try { const r = await f(); if (after) setMsg(after(r)); await load() } catch (e) { setErr(String(e)) } finally { setBusy('') }
   }
+
+  const extract = () => run('提取中…', async () => { const r = await exp.extract(); setNExtract((n) => n + 1); return r },
+    (r) => `提取完成：新草稿 ${r.created.length} 条${r.kept.length ? `，保留已处理的 ${r.kept.length} 条` : ''}`)
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: 0, case: 0, fact: 0 }
@@ -85,8 +90,8 @@ export default function ExperiencesPage() {
         <span className="muted">当前发布版本 <b>{ver ?? '—'}</b> · 参考批次 <b>{nRef ?? '—'}</b> 个</span>
         <span className="spacer" />
         <button className={`btn ${showOps ? 'on' : ''}`} aria-pressed={showOps} onClick={() => setShowOps(!showOps)}>操作作用范围</button>
-        <button className="btn" disabled={!!busy} onClick={() => run('提取中…', async () => { const r = await exp.extract(); setNExtract((n) => n + 1); return r },
-          (r) => `提取完成：新草稿 ${r.created.length} 条${r.kept.length ? `，保留已处理的 ${r.kept.length} 条` : ''}`)}>一键提取</button>
+        <button className="btn" disabled={!!busy} title="看哪些变量、看什么变化、统计哪些操作" onClick={() => setSetup(true)}>提炼设置</button>
+        <button className="btn" disabled={!!busy} onClick={extract}>一键提取</button>
         <button className="btn" disabled={!!busy} onClick={() => run('回放验证中（全部批次重新识别，约 20–30 s）…', async () => setReport(await exp.validate()))}>回放验证</button>
         <button className="btn primary" disabled={!!busy || nConfirmed === 0} title={nConfirmed ? '' : '先确认至少一条经验'}
           onClick={() => run('回放验证并发布中…', async () => { const r = await exp.publish(); setReport(r); return r },
@@ -97,6 +102,7 @@ export default function ExperiencesPage() {
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
 
+      {setup && <ExtractSetup onClose={() => setSetup(false)} onSaved={(go) => { if (go) extract(); else setMsg('提炼设置已保存，点“一键提取”后按新的设置重新生成。') }} />}
       {showOps && <div className="panel"><h3 className="card-title">操作作用范围与变量清单</h3><ScopePanel version={nExtract} onOpen={open} onChanged={setMsg} /></div>}
       <div className="tabs">
         {['all', 'draft', 'confirmed', 'published', 'rejected'].map((t) => (

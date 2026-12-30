@@ -132,7 +132,7 @@ def clean(t, depth: int = 0):
 def can_hold(q: str) -> bool:
     """能逐秒观察的量才有“持续”。工况标签、轮次、建议幅度没有。"""
     x = quantities()[q]
-    return x.get("per") == "hearth" or x["group"] == "全炉"
+    return x.get("per") == "hearth" or x["group"] == "全炉" or bool(x.get("base"))
 
 
 def problems(t, risk: bool = False) -> list[str]:

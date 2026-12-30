@@ -33,12 +33,19 @@ def ui_config() -> dict:
     return _load(UI_CFG)
 
 
-@lru_cache(maxsize=1)
-def offline_config() -> dict:
+def base_config() -> dict:
+    """配置文件里的内容，不含专家在“提炼设置”里的改动。"""
     c = _load(OFFLINE_CFG)
     with open(paths.resource_dir() / OFFLINE_CFG.name, encoding="utf-8") as f:      # 升级后新增的判定量也补进现场配置
         c["situation"]["quantities"] = {**yaml.safe_load(f)["situation"]["quantities"], **c["situation"]["quantities"]}
     return c
+
+
+@lru_cache(maxsize=1)
+def offline_config() -> dict:
+    """正在生效的配置；保存“提炼设置”时重新读取。"""
+    from . import setup
+    return setup.over_offline(base_config())
 
 
 # ------------------------------------------------------------------ segments
