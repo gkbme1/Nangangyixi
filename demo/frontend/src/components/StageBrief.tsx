@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type StageDrafts, type BriefBatch, type Diagnosis } from '../api'
 import { human, stepName, stepNo } from '../lib/steps'
+import { EffectCompare } from './EffectCompare'
 import { KIND } from './Evidence'
 import { Modal } from './Review'
 
 /** 本阶段综合分析：程序算四份底稿，AI（可选）看底稿给建议，专家在经验详情里处理。这里没有任何直接改经验的按钮。 */
-const TABS = [['overlap', '经验重叠与冲突'], ['batch', '全批次对照'], ['factor', '变量检验'], ['gap', '证据缺口'], ['ai', 'AI 综合诊断']] as const
+const TABS = [['overlap', '经验重叠与冲突'], ['batch', '全批次对照'], ['effect', '效果对比'], ['factor', '变量检验'], ['gap', '证据缺口'], ['ai', 'AI 综合诊断']] as const
 const REL: Record<string, [string, string]> = { order: ['顺序相反', 'mid'], amount: ['幅度不一致', 'mid'], same: ['实质重复', 'mid'], merge: ['可考虑合并', 'mid'], repeat: ['重复提示', 'mid'], risk: ['碰到风险界限', 'bad'] }
 const FLAG: Record<string, [string, string]> = { stable: ['稳定差异', 'ok'], maybe: ['可能有关', 'mid'], chance: ['很可能碰巧', ''], weak: ['分不开', ''], few: ['批次太少', ''] }
 const VERDICT: Record<string, [string, string]> = { stable: ['找到稳定差异', 'ok'], maybe: ['可能有关', 'mid'], none: ['工况看不出原因', ''], few: ['批次太少', ''] }
@@ -16,7 +17,7 @@ const pct = (x: number) => (x < 0.01 ? '<1%' : `${Math.round(x * 100)}%`)
 const result = (r: BriefBatch) => [r.trip && '停车', r.rework && `返工 ${r.rework} 轮`, r.over && `过量 ${r.over} 轮`, r.under && `不足 ${r.under} 轮`].filter(Boolean).join('，') || '正常'
 const curves = (block: string, ids: string[]) => `/compare?block=${block}&batches=${ids.slice(0, 8).join(',')}`
 
-export function StageBrief({ block, start, onOpen, onClose }: { block: string; start: 'overlap' | 'ai'; onOpen: (id: string) => void; onClose: () => void }) {
+export function StageBrief({ block, start, onOpen, onClose, onStandard }: { block: string; start: 'overlap' | 'ai' | 'effect'; onStandard?: () => void; onOpen: (id: string) => void; onClose: () => void }) {
   const [d, setD] = useState<StageDrafts | null>(null)
   const [ai, setAi] = useState<Diagnosis | null>(null)
   const [tab, setTab] = useState<(typeof TABS)[number][0]>(start)
@@ -27,16 +28,17 @@ export function StageBrief({ block, start, onOpen, onClose }: { block: string; s
   // 从“AI 综合诊断”按钮进来：已开启且还没有结果时直接开始；有结果就先看结果，不重复发送
   const auto = useRef(start === 'ai')
   useEffect(() => { if (d && auto.current) { auto.current = false; if (d.ai.enabled && d.ai.share_stage && !d.diagnosis) ask() } }, [d]) // eslint-disable-line react-hooks/exhaustive-deps
-  const n: Record<string, number | null> = d ? { overlap: d.overlaps.rows.length, batch: d.batches.length, factor: d.factors.length, gap: null, ai: null } : {}
+  const n: Record<string, number | null> = d ? { overlap: d.overlaps.rows.length, batch: d.batches.length, effect: null, factor: d.factors.length, gap: null, ai: null } : {}
 
   return <Modal wide title={`本阶段综合分析：步序 ${stepNo(block)} ${stepName(block)}`} onClose={onClose}>
     <div className="stage-brief">
-      <p className="muted">前四页由程序统计，不依赖 AI。结论只供参考，不会改动经验；点经验编号，到它的详情里确认、驳回、拆分或定级。</p>
+      <p className="muted">前五页由程序统计，不依赖 AI。结论只供参考，不会改动经验；点经验编号，到它的详情里确认、驳回、拆分或定级。</p>
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} data-tab={k} className={`chip ${tab === k ? 'on' : ''}`} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}{n[k] != null && <small className="muted"> {n[k]}</small>}</button>)}</div>
       {err && <p className="error">{err}</p>}
       {!d && !err && <p className="muted">正在统计本阶段的全部批次和经验…</p>}
       {d && tab === 'overlap' && <Overlap d={d} onOpen={onOpen} />}
       {d && tab === 'batch' && <Batches d={d} onOpen={onOpen} />}
+      {d && tab === 'effect' && <EffectCompare block={block} onOpen={onOpen} onStandard={onStandard} />}
       {d && tab === 'factor' && <Factors d={d} />}
       {d && tab === 'gap' && <Gaps d={d} onOpen={onOpen} />}
       {d && tab === 'ai' && <Ai d={d} r={ai} busy={busy} ask={ask} onOpen={onOpen} />}

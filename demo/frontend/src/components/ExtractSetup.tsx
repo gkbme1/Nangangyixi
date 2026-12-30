@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { exp, type SetupRow, type SetupValue, type SetupView } from '../api'
+import { EffectStandard } from './EffectStandard'
 import { Pane, PaneTabs } from './Panes'
 import { Modal } from './Review'
 
@@ -7,11 +8,12 @@ import { Modal } from './Review'
 const KEYS = ['layer', 'differ', 'event', 'ops_off'] as const
 const same = (a: SetupValue, b: SetupValue) => a.swing_s === b.swing_s && KEYS.every((k) => [...a[k]].sort().join() === [...b[k]].sort().join())
 
-export function ExtractSetup({ onClose, onSaved }: { onClose: () => void; onSaved: (extract: boolean) => void }) {
+export function ExtractSetup({ start = 'apply', block, onClose, onSaved }: { start?: string; block?: string; onClose: () => void; onSaved: (extract: boolean) => void }) {
   const [d, setD] = useState<SetupView | null>(null)
   const [v, setV] = useState<SetupValue | null>(null)
   const [min, setMin] = useState('')
-  const [tab, setTab] = useState('apply')
+  const [tab, setTab] = useState(start)
+  const [std, setStd] = useState(false)                  // 效果标准有没有未保存的修改
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const show = (x: SetupValue) => { setV(x); setMin(String(x.swing_s / 60)) }
@@ -25,7 +27,7 @@ export function ExtractSetup({ onClose, onSaved }: { onClose: () => void; onSave
   const dirty = !same(cur, d.value), isDefault = same(cur, d.defaults)
   const [lo, hi] = d.swing_range.map((x) => x / 60)
   const badMin = !(cur.swing_s >= d.swing_range[0] && cur.swing_s <= d.swing_range[1])
-  const stop = badMin ? `“变化场景”里的波动时长应在 ${lo}～${hi} 分钟之间` : !v.event.length ? '“事件触发”至少选一个变量' : !v.differ.length ? '“适用工况”的“对比差异”至少选一个变量' : ''
+  const stop = std ? '“效果评价”有未保存的标准，请先保存' : badMin ? `“变化场景”里的波动时长应在 ${lo}～${hi} 分钟之间` : !v.event.length ? '“事件触发”至少选一个变量' : !v.differ.length ? '“适用工况”的“对比差异”至少选一个变量' : ''
   const save = async (extract: boolean) => {
     setBusy(true); setErr('')
     try { if (dirty) { if (isDefault) await exp.resetSetup(); else await exp.saveSetup(cur) } onSaved(extract); onClose() } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(false) }
@@ -37,8 +39,8 @@ export function ExtractSetup({ onClose, onSaved }: { onClose: () => void; onSave
 
   return <Modal wide title="提炼设置" onClose={onClose}>
     <div className="setup">
-    <p className="muted">提取前先确定看什么。改完点“保存并重新提取”生效；已确认、已发布的经验和在线提示不变。</p>
-    <PaneTabs tab={tab} onTab={setTab} tabs={[{ id: 'apply', label: '适用工况' }, { id: 'change', label: '变化场景' }, { id: 'ops', label: '操作变量' }, { id: 'event', label: '事件触发' }]} />
+    <p className="muted">{tab === 'effect' ? '提取后比较哪种做法效果更好。单独保存，立即生效。' : '提取前先确定看什么。改完点“保存并重新提取”生效；已确认、已发布的经验和在线提示不变。'}</p>
+    <PaneTabs tab={tab} onTab={setTab} tabs={[{ id: 'apply', label: '适用工况' }, { id: 'change', label: '变化场景' }, { id: 'ops', label: '操作变量' }, { id: 'event', label: '事件触发' }, { id: 'effect', label: '效果评价' }]} />
     <Pane on={tab === 'apply'}>
       <p><b>用哪些变量说明经验在什么工况下适用。</b></p>
       <ul className="setup-notes">
@@ -75,12 +77,13 @@ export function ExtractSetup({ onClose, onSaved }: { onClose: () => void; onSave
       <p className="muted">已选 {v.event.length} 项。看得越多，越容易碰巧对得上，建议只勾工艺上说得通的。</p>
       <p className="muted">{d.position.join('、')}只说明操作发生在哪里，不当作原因。{d.guard.join('、')}和联锁只作安全边界。{d.unrecorded.join('、')}没有位号，只能由专家补充。</p>
     </Pane>
-    {err && <p className="error">{err}</p>}
-    <div className="toolbar small setup-acts">
+    <Pane on={tab === 'effect'}><EffectStandard block={block} onDirty={setStd} /></Pane>
+    {tab !== 'effect' && err && <p className="error">{err}</p>}
+    {tab !== 'effect' && <div className="toolbar small setup-acts">
       <button className="btn primary" disabled={busy || !!stop} title={stop} onClick={() => save(true)}>{dirty ? '保存并重新提取' : '重新提取'}</button>
       <button className="btn" disabled={busy || !!stop || !dirty} title={stop} onClick={() => save(false)}>只保存</button>
       <button className="btn" disabled={busy || isDefault} onClick={() => show(d.defaults)}>恢复默认</button>
       <span className="muted">{stop ? <span className="warn-text">△ {stop}</span> : dirty ? '有未保存的修改' : d.changed ? `${d.by ?? ''} 改于 ${(d.at ?? '').replace('T', ' ')}` : '当前是默认设置'}</span>
-    </div></div>
+    </div>}</div>
   </Modal>
 }

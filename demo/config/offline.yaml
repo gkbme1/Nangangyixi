@@ -6,7 +6,7 @@ extract:
   min_rounds: 4
   # 只用专家确定的参考批次（概要设计 v0.3 §3.2.7）：每个批次先取自己的中位数，再在批次间取中位数 + 常见范围（p25～p75）；
   # 各批次幅度差得多时不混在一起，取批次多的一组，另一组写明（见 variables.yaml → differ）；
-  # 效果评价只展示，不参与推荐。推荐级别（推荐 / 可选）由专家确认时给定，系统只给初值。
+  # 效果评价（含下面的效果对比）只作建议，不参与推荐。推荐级别（推荐 / 可选）由专家确认时给定，系统只给初值。
   usage_for_experience: [reference]
   usage_for_risk: [abnormal]
   layer_by: [hv_level, charge_type, other_furnace, feed_type]   # 参数按工况分层：热值按样本够的层分；其余维度至少两个取值样本都够才分
@@ -49,6 +49,16 @@ changes:
   level: {name: 越限, how: 当前数值高于或低于某个界限}
   swing: {name: 波动, how: 最近一段时间内最高减最低, func: swing, window_s: 300, suffix: 波动}
   slope: {name: 突变, how: 最近 1 分钟平均每分钟升降多少，升为正、降为负, func: slope, window_s: 60, suffix: 变化率, per: /min}
+
+# 效果对比：同一阶段、同样热值下比较几种做法。都是越小越好；满分标准、0 分标准和权重由专家在“提炼设置 → 效果评价”里填，这里不给默认值
+effect:
+  floor: [PROC-COT, low]            # 底线：COT 低于本体里的这个规程限值就不评为更优；停车、返工也是底线
+  close: 0.2                        # 各项权重各自增减 20% 之内名次会反过来的，算接近
+  metrics:
+    cot_drop: {label: COT 稳定, what: 每轮 COT 最大跌幅, unit: ℃}
+    stage_min: {label: 用时, what: 本阶段第一轮开始到最后一轮结束, unit: 分钟}
+    settle: {label: 回稳快慢, what: 每轮回稳时间, unit: 分钟}
+    ops: {label: 操作量, what: 每轮操作次数, unit: 次}
 
 # 批次用途初筛（概要设计 v0.3 §3.2.3）：只给意见，用途由工艺专家确定
 review:

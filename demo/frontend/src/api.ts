@@ -222,6 +222,17 @@ export type DiffRead = { reading: string; reasons: string[]; questions: string[]
 /** 阶段综合分析：程序统计的四份底稿，AI 诊断可选 */
 export type BriefBatch = { id: string; usage: 'reference' | 'abnormal'; state: Record<string, number | string | null>; hv_level: string; rounds: number; order: string; mixed: boolean
   amount: number | null; amount_max: number; fuel_delay_s: number | null; cot_drop_max: number | null; settle_min: number | null; rework: number; over: number; under: number; trip: boolean; problem: boolean; items: string[] }
+export type Standard = { good: number; bad: number; weight: number }
+export type Metric = { id: string; label: string; what: string; unit: string }
+export type EffectStandards = { metrics: Metric[]; blocks: string[]; ranges: Record<string, Record<string, [number, number] | null>>; value: Record<string, Record<string, Standard>>; by?: string; at?: string }
+export type EffectPractice = {
+  name: string; amount: string; batches: string[]; items: string[]; state: 'ok' | 'plain' | 'lack' | 'few' | 'broke'; mark?: 'best' | 'near'; total: number | null
+  broke: { batch: string; why: string[] }[]; values: Record<string, number | null>; spread: Record<string, [number, number] | null>; scores: Record<string, number>
+}
+export type EffectView = {
+  block: string; metrics: Metric[]; standard: Record<string, Standard>; floor: { name: string; value: number } | null; min_batches: number
+  groups: { hv: string; verdict: 'plain' | 'few' | 'near' | 'best'; text: string; practices: EffectPractice[] }[]
+}
 export type StageDrafts = { block: string; name: string; amount: { param: string; unit: string; name: string }
   items: { id: string; type: ExpItem['type']; status: string; level: string | null; level_set: boolean; credibility: string | null; batches: number }[]
   overlaps: { rows: { items: string[]; type: string; relation: string; kind: string; rounds: number | null; text: string }[]; apart: string[][]; compared: number }
@@ -317,6 +328,9 @@ export const exp = {
   choose: (id: string, group: number) => send<ExpItem>('POST', `/api/experiences/${id}/differ/choose`, { group }),
   split: (id: string, kind: string) => send<{ created: string[] }>('POST', `/api/experiences/${id}/differ/${kind}/split`),
   explain: (id: string, kind: string) => send<DiffRead>('POST', `/api/experiences/${id}/differ/${kind}/explain`),
+  standards: () => get<EffectStandards>('/api/effect-standards'),
+  saveStandards: (value: Record<string, Record<string, Record<string, number | null>>>) => send<EffectStandards>('PUT', '/api/effect-standards', { value }),
+  effect: (block: string) => get<EffectView>(`/api/stages/${block}/effect`),
   brief: (block: string) => get<StageDrafts>(`/api/stages/${block}/brief`),
   diagnose: (block: string) => send<Diagnosis>('POST', `/api/stages/${block}/diagnose`),
   scenes: () => get<Scenes>('/api/scenes'),

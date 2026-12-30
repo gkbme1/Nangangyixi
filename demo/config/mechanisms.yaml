@@ -51,6 +51,13 @@ tables:
       - {path: evidence.credibility.中, label: 中, text: "至少 {batches} 批且 {rounds} 轮", mark: calibrate}
       - {path: evidence.spread_max, label: 各批次差别大, text: "常见范围宽度超过中位数的 {v}%", pct: true, mark: calibrate}
       - {path: evidence.conflict_diff, label: 同一做法幅度不一致, text: "提量中位数相差超过 {v}%", pct: true, mark: calibrate}
+  - id: effect
+    module: distill
+    title: 效果对比
+    note: 先看底线，再按专家填的标准和权重打分；标准没填就只列数值。只作建议，不改推荐级别和在线排序。
+    file: offline
+    rows:
+      - {path: effect.close, label: 两种做法算接近, text: "各项权重增减 {v}% 之内名次会反过来", pct: true, mark: calibrate}
   - id: differ
     module: distill
     title: 做法差异分析

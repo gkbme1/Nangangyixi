@@ -533,3 +533,4 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 .setup .setup-notes { margin: 4px 0 8px; padding-left: 20px; } .setup-grid .tick, .setup-grid th[colspan], .setup-grid thead tr + tr th { text-align: center; }
 .setup-grid td { padding-top: 4px; padding-bottom: 4px; } .setup-grid input[type=checkbox] { width: 16px; height: 16px; margin: 0; } .setup-min { width: 64px; }
 .setup-acts { position: sticky; bottom: -14px; margin: 10px -18px -14px; padding: 10px 18px; background: #fff; border-top: 1px solid #e2e7ee; }
+.effect h4 { margin: 12px 0 4px; } .effect .effect-why { display: block; color: #9b1c12; } .effect .effect-batch { display: block; white-space: nowrap; text-align: left; } .effect-say { font-weight: 600; }

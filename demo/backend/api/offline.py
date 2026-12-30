@@ -422,6 +422,7 @@ from ..offline import validate as VAL          # noqa: E402
 from ..offline import cases as CA              # noqa: E402
 from ..offline import differ as DF             # noqa: E402
 from ..offline import evidence as EV           # noqa: E402
+from ..offline import effect as EF            # noqa: E402
 from ..offline import stage as ST             # noqa: E402
 from ..offline import scenes as SC             # noqa: E402
 from ..offline import ops as OP                # noqa: E402
@@ -665,6 +666,34 @@ def stage_brief(block: str):
         b, d = _brief(con, onto, rs, items, block), _diagnosis.get(block)
         return {**b, "ai": LLM.public(), "diagnosis": d and {**d, "stale": d["sig"] != ST.signature(ST.payload(b, items))}}
     return _rated(run)
+
+
+@router.get("/stages/{block}/effect")
+def stage_effect(block: str):
+    """效果对比：同样热值下几种做法的数值、得分和结论。只作建议。"""
+    return _rated(lambda con, onto, rs, items: EF.compare(onto, items, rs, block))
+
+
+@router.get("/effect-standards")
+def effect_standards():
+    """效果评价的标准和权重，带上各阶段的历史范围。"""
+    return _rated(lambda con, onto, rs, items: EF.standards(onto, rs))
+
+
+class StandardsIn(BaseModel):
+    value: dict[str, dict[str, dict[str, float | None]]]
+
+
+@router.put("/effect-standards")
+def save_effect_standards(d: StandardsIn):
+    """保存后立即生效，不用重新提取。"""
+    try:
+        EF.save(d.value, _onto(), actor("工艺工程师"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"标准没有保存：{e.strerror}")
+    return effect_standards()
 
 
 @router.post("/stages/{block}/diagnose")

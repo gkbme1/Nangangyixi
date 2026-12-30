@@ -38,11 +38,11 @@ export default function ExperiencesPage() {
   const [scope, setScope] = useState('all')
   const [stage, setStage] = useState(sp.get('stage') ?? 'all')
   const [showOps, setShowOps] = useState(false)
-  const [setup, setSetup] = useState(false)
+  const [setup, setSetup] = useState<'' | 'apply' | 'effect'>('')
   const [nExtract, setNExtract] = useState(0)
   const [rate, setRate] = useState<Record<string, Assess> | null>(null)
   const [selId, setSelId] = useState<string | null>(sp.get('id'))
-  const [brief, setBrief] = useState<'' | 'overlap' | 'ai'>(sp.get('brief') === '1' ? 'overlap' : '')
+  const [brief, setBrief] = useState<'' | 'overlap' | 'ai' | 'effect'>(sp.get('brief') === '1' ? 'overlap' : '')
   const [pane, setPane] = useState({ id: '', tab: 'sum' })            // 换一条经验就回到概要；保存、刷新后停在原来那页
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
@@ -90,7 +90,7 @@ export default function ExperiencesPage() {
         <span className="muted">当前发布版本 <b>{ver ?? '—'}</b> · 参考批次 <b>{nRef ?? '—'}</b> 个</span>
         <span className="spacer" />
         <button className={`btn ${showOps ? 'on' : ''}`} aria-pressed={showOps} onClick={() => setShowOps(!showOps)}>操作作用范围</button>
-        <button className="btn" disabled={!!busy} title="看哪些变量、看什么变化、统计哪些操作" onClick={() => setSetup(true)}>提炼设置</button>
+        <button className="btn" disabled={!!busy} title="看哪些变量、看什么变化、统计哪些操作" onClick={() => setSetup('apply')}>提炼设置</button>
         <button className="btn" disabled={!!busy} onClick={extract}>一键提取</button>
         <button className="btn" disabled={!!busy} onClick={() => run('回放验证中（全部批次重新识别，约 20–30 s）…', async () => setReport(await exp.validate()))}>回放验证</button>
         <button className="btn primary" disabled={!!busy || nConfirmed === 0} title={nConfirmed ? '' : '先确认至少一条经验'}
@@ -102,7 +102,7 @@ export default function ExperiencesPage() {
       {msg && <p className="ok">{msg}</p>}
       {err && <p className="error">{err}</p>}
 
-      {setup && <ExtractSetup onClose={() => setSetup(false)} onSaved={(go) => { if (go) extract(); else setMsg('提炼设置已保存，点“一键提取”后按新的设置重新生成。') }} />}
+      {setup && <ExtractSetup start={setup} block={LOOPS.includes(cur) ? cur : undefined} onClose={() => setSetup('')} onSaved={(go) => { if (go) extract(); else setMsg('提炼设置已保存，点“一键提取”后按新的设置重新生成。') }} />}
       {showOps && <div className="panel"><h3 className="card-title">操作作用范围与变量清单</h3><ScopePanel version={nExtract} onOpen={open} onChanged={setMsg} /></div>}
       <div className="tabs">
         {['all', 'draft', 'confirmed', 'published', 'rejected'].map((t) => (
@@ -132,8 +132,8 @@ export default function ExperiencesPage() {
       </div>
       {tab !== 'case' && LOOPS.includes(cur) && <div className="toolbar small stage-ops"><button className="btn primary ai-main" title={ai?.enabled && ai.share_stage ? '通看本阶段的全部经验和批次，给出整理建议' : '还没有开启，点开看怎么开启'} onClick={() => setBrief('ai')}>AI 综合诊断</button>
         <button className="btn" onClick={() => setBrief('overlap')}>本阶段综合分析</button>
-        <span className="muted">把本阶段的全部经验和批次放在一起看：哪些重叠或矛盾，差异可能来自哪里，还缺什么证据。</span></div>}
-      {brief && LOOPS.includes(cur) && <StageBrief block={cur} start={brief} onClose={() => setBrief('')} onOpen={(id) => { setBrief(''); setTab('all'); setKind('all'); setScope('all'); setSelId(id) }} />}
+        <span className="muted">把本阶段的全部经验和批次放在一起看：哪些重叠或矛盾，哪种做法效果更好，差异可能来自哪里，还缺什么证据。</span></div>}
+      {brief && LOOPS.includes(cur) && <StageBrief block={cur} start={brief} onStandard={() => { setBrief(''); setSetup('effect') }} onClose={() => setBrief('')} onOpen={(id) => { setBrief(''); setTab('all'); setKind('all'); setScope('all'); setSelId(id) }} />}
       <div className="exp-main">
         <div className="panel exp-list">
           {!shown.length && <p className="muted">{tab === 'case' ? '还没有历史案例。在批次详情选中一轮，点“提炼成经验”。' : items.length ? '没有符合筛选的经验。' : '还没有经验。先在批次页面识别、标注，然后点“一键提取”。'}</p>}
