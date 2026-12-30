@@ -307,6 +307,25 @@ def test_ai_settings_apply_at_once_and_never_return_key(ai):
     assert not ai.post("/api/admin/ai", json=form(ai, enabled=False)).json()["ai"]["enabled"]
 
 
+def test_loopback_service_bypasses_system_proxy(ai, monkeypatch):
+    for u, want in {"http://localhost:1/v1": True, "http://LOCALHOST/v1": True, "http://127.0.0.1:1/v1": True, "http://127.9.9.9/v1": True, "http://[::1]:1/v1": True,
+                    "http://10.0.0.8/v1": False, "https://localhost.example.com/v1": False, "http://127.0.0.1.example.com/v1": False, "": False}.items():
+        assert llm._is_loopback(u) is want, u
+    for k in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(k, raising=False)
+    conf = lambda url: {"base_url": url, "model": "m", "key": None, "timeout_s": 5}
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")                                # 连不上的代理
+    _LLM.replies = ["正常", 302]
+    assert llm.chat("s", "u", conf(ai.url)) == "正常"
+    with pytest.raises(llm.LLMError, match="跳转"):                                       # 直连时仍不跟随跳转
+        llm.chat("s", "u", conf(ai.url))
+    monkeypatch.setenv("http_proxy", ai.url[:-3])                                          # 非本机地址照旧走代理
+    _LLM.replies = ["正常", 302]
+    assert llm.chat("s", "u", conf("http://ai.example.com/v1")) == "正常" and _LLM.seen[-1][0] == "http://ai.example.com/v1/chat/completions"
+    with pytest.raises(llm.LLMError, match="跳转"):
+        llm.chat("s", "u", conf("http://ai.example.com/v1"))
+
+
 def test_ai_key_stays_with_its_service(ai, monkeypatch):
     monkeypatch.setenv("FEEDNAV_AI_KEY", "env-k")
     assert ai.post("/api/admin/ai", json=form(ai)).json()["key_state"] == "env"

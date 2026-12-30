@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -181,6 +182,15 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _is_loopback(url: str) -> bool:
+    """地址是不是本机（localhost 或回环 IP）。"""
+    host = urlsplit(url).hostname or ""
+    try:
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:                              # 普通域名
+        return False
+
+
 def chat(system: str, user: str, c: dict | None = None) -> str:
     c = c or config()
     head = {"Content-Type": "application/json"}
@@ -189,7 +199,8 @@ def chat(system: str, user: str, c: dict | None = None) -> str:
     body = {"model": c["model"], "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     try:
         req = urllib.request.Request(c["base_url"].rstrip("/") + "/chat/completions", json.dumps(body).encode(), head)
-        with urllib.request.build_opener(_NoRedirect).open(req, timeout=c["timeout_s"]) as r:
+        direct = [urllib.request.ProxyHandler({})] if _is_loopback(c["base_url"]) else []      # 本机服务直连，不走系统代理
+        with urllib.request.build_opener(_NoRedirect, *direct).open(req, timeout=c["timeout_s"]) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
         hint = {401: "，请检查密钥", 403: "，请检查密钥", 404: "，请检查服务地址和模型名"}.get(e.code, "，地址发生跳转，请填写最终地址" if 300 <= e.code < 400 else "")
