@@ -43,7 +43,7 @@ export function Questions({ id, qs, onSaved, setErr }: { id: string; qs: Assess[
   const row = (q: Assess['questions'][0]) => { const v = edit[q.key]
     return <li key={q.key} className={q.answer ? 'done' : ''}>
       <div>{human(q.text)}{!q.answer && v === undefined && <button className="link" onClick={() => setEdit({ ...edit, [q.key]: '' })}>答复</button>}</div>
-      {q.answer && v === undefined && <div className="answer">专家意见：{q.answer.text} <span className="muted">{q.answer.by} {q.answer.ts?.slice(0, 16)}</span> <button className="link" onClick={() => setEdit({ ...edit, [q.key]: q.answer!.text })}>修改</button></div>}
+      {q.answer && v === undefined && <div className="answer">专家意见：{q.answer.text} <span className="muted">{q.answer.by} {q.answer.ts?.slice(0, 16).replace('T', ' ')}</span> <button className="link" onClick={() => setEdit({ ...edit, [q.key]: q.answer!.text })}>修改</button></div>}
       {v !== undefined && <div className="toolbar small"><input autoFocus aria-label="专家意见" placeholder="填写专家意见" value={v} onChange={(e) => setEdit({ ...edit, [q.key]: e.target.value })} />
         <button className="btn" disabled={!v.trim()} onClick={() => save(q.key)}>保存意见</button><button className="btn" onClick={() => drop(q.key)}>取消</button></div>}
     </li> }

@@ -1,3 +1,4 @@
+import { Loading } from './Loading'
 import { Help } from './Help'
 import { useEffect, useState } from 'react'
 import { exp, type EffectStandards, type Standard } from '../api'
@@ -26,7 +27,7 @@ export function EffectStandard({ block, onDirty }: { block?: string; onDirty: (x
   useEffect(() => { exp.standards().then((x) => { show(x); setAt(block && x.blocks.includes(block) ? block : x.blocks[0]) }).catch(fail) }, [block])
   const dirty = !!d && JSON.stringify(v) !== JSON.stringify(toForm(d))
   useEffect(() => { onDirty(dirty) }, [dirty]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d || !v[at]) return err ? <p className="error">{err}</p> : <p className="muted">正在统计历史范围…</p>
+  if (!d || !v[at]) return err ? <p className="error">{err}</p> : <Loading>正在统计历史范围…</Loading>
 
   const set = (m: string, k: keyof Standard, x: string) => { setMsg(''); setErr(''); setV({ ...v, [at]: { ...v[at], [m]: { ...v[at][m], [k]: x } } }) }
   const total = d.metrics.reduce((s, m) => s + (num(v[at][m.id].weight) || 0), 0)

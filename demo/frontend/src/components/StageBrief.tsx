@@ -1,3 +1,4 @@
+import { Loading } from './Loading'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type StageDrafts, type BriefBatch, type Diagnosis } from '../api'
@@ -34,7 +35,7 @@ export function StageBrief({ block, start, onOpen, onClose, onStandard }: { bloc
     <div className="stage-brief">
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} data-tab={k} className={`chip ${tab === k ? 'on' : ''}`} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}<span className="spacer" /><span className="muted">只供参考，不改动经验</span></div>
       {err && <p className="error">{err}</p>}
-      {!d && !err && <p className="muted">正在统计本阶段的全部批次和经验…</p>}
+      {!d && !err && <Loading>正在统计本阶段的全部批次和经验…</Loading>}
       {d && tab === 'effect' && <EffectCompare block={block} onOpen={onOpen} onStandard={onStandard} />}
       {d && tab === 'gap' && <>
         <h4>经验之间的问题 {d.overlaps.rows.length > 0 && d.overlaps.rows.length}</h4><Overlap d={d} onOpen={onOpen} />

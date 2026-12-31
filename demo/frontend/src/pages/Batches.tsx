@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading'
 import { Help } from '../components/Help'
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -8,9 +9,8 @@ import { getStages, human, stepLabel, stepNo, stepName, type Stage } from '../li
 import { SYMBOL_TEXT } from '../lib/useNav'
 import { useStored } from '../lib/stored'
 
-const COND_TEXT = (c: Record<string, string>) => [c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`].filter(Boolean).join(' · ')
+const COND = (c: Record<string, string>) => [[c.feed_type, c.charge_type].filter(Boolean).join(' · '), c.other_furnace && `另一台炉${c.other_furnace}`].filter(Boolean)
 const onto = (id: string) => `/ontology?obj=${encodeURIComponent(id)}`
-const WIDE = '(min-width: 1500px)'
 
 type Bar = { stage: Stage; s: number; e: number; parts: BatchRow['segments']; rounds: number; seg: string }
 type Tip = { x: number; y: number; id: string; bar: Bar }
@@ -53,7 +53,7 @@ function Axis({ max, onWidth }: { max: number; onWidth: (w: number) => void }) {
 }
 
 /** 历史批次（§8.2、概要设计 v0.3 §3.2.4）：用途与标注进度、筛选、步骤甘特、表格；勾选批次进入对比。
- * 宽屏：每个批次一行，左侧信息、右侧步序色条；窄屏：色条在上、表格在下，悬停联动。 */
+ * 每个批次一行：左侧信息、右侧步序色条。 */
 export default function BatchesPage() {
   const [rows, setRows] = useState<BatchRow[]>([])
   const [err, setErr] = useState('')
@@ -64,19 +64,9 @@ export default function BatchesPage() {
   const [msg, setMsg] = useState('')
   const [sel, setSel] = useStored<string[]>('batches.picked', [])
   const [links, setLinks] = useState<OverviewLinks | null>(null)
-  const [hov, setHov] = useState<string | null>(null)
   const [tip, setTip] = useState<Tip | null>(null)
   const [width, setWidth] = useState(0)
   const [dlg, setDlg] = useState<{ kind: 'usage' | 'strategy'; id: string } | null>(null)
-  // 布局：手动选过就一直用选的（关掉程序也记得），没选过按窗口宽度
-  const [layout, setLayout] = useStored<'' | 'side' | 'stack'>('batches.layout', '', true)
-  const [auto, setAuto] = useState(() => matchMedia(WIDE).matches)
-  const wide = layout ? layout === 'side' : auto
-  useEffect(() => {
-    const m = matchMedia(WIDE), f = () => setAuto(m.matches)
-    m.addEventListener('change', f)
-    return () => m.removeEventListener('change', f)
-  }, [])
   const nav = useNavigate()
 
   const load = () => offline.batches().then(setRows).catch((e) => setErr(String(e)))
@@ -97,8 +87,6 @@ export default function BatchesPage() {
 
   // 横轴上限：最长批次向上取整到 10 min；筛选后不变，便于前后比较
   const max = useMemo(() => Math.max(30, Math.ceil(Math.max(0, ...rows.flatMap((r) => r.segments.map((s) => s.e))) / 10) * 10), [rows])
-  const on = (id: string) => ({ onMouseEnter: () => setHov(id), onMouseLeave: () => setHov(null) })
-  const cls = (id: string) => `${hov === id ? 'hov' : ''} ${sel.includes(id) ? 'picked' : ''}`
   const at = (r: BatchRow, key: string) => {
     const m = links?.minimum[key]
     return m && `/batches/${r.id}?min=${encodeURIComponent(m.group ? `g:${m.group}` : `c:${m.constraint}`)}`
@@ -118,69 +106,62 @@ export default function BatchesPage() {
           {uniq('strategy').map((v) => <option key={v} value={v}>{STRATEGY_TEXT[v] ?? v}</option>)}</select></label>
         <label>热值 <select value={fHv} onChange={(e) => setFHv(e.target.value)}><option value="">全部</option>
           {uniq('hv_level').map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
-        <label>用途 <select value={fUse} onChange={(e) => setFUse(e.target.value)}><option value="">全部</option>
-          {[...Object.keys(USAGE_TEXT), 'unreviewed'].map((v) => <option key={v} value={v}>{USAGE_TEXT[v] ?? '未确定'}</option>)}</select></label>
         <span className="spacer" />
-        <span className="seg-btns"><button className={wide ? 'on' : ''} onClick={() => setLayout('side')}>左右</button><button className={wide ? '' : 'on'} onClick={() => setLayout('stack')}>上下</button></span>
         <button className="btn primary" title="先勾选要对比的批次；不勾选时默认取前几个"
           onClick={() => nav(sel.length ? `/compare?batches=${sel.join(',')}` : '/compare')}>对比{sel.length > 0 && ` ${sel.length} 个批次`}</button>
       </div>
       {err && <p className="error">{err}</p>}
-      <div className="panel usage-bar">
-        <b>批次用途</b>
-        {Object.entries(USAGE_TEXT).map(([k, t]) => <span key={k}><span className={`usage usage-${k}`}>{t}</span> {nUse(k)}</span>)}
-        <span>未确定 {nUnreviewed}</span>
-        <Help>经验只从参考批次提取，风险经验只从原因已核实的异常批次归纳。虚线框是系统初筛意见，点一下由工艺专家确定或修改。</Help>
+      <div className="usage-bar pills" role="group" aria-label="按用途筛选">
+        <span className="muted">用途</span>
+        <button className={`chip ${fUse ? '' : 'on'}`} aria-pressed={!fUse} onClick={() => setFUse('')}>全部 <small>{rows.length}</small></button>
+        {[...Object.keys(USAGE_TEXT), 'unreviewed'].filter((k) => nUse(k) || k === fUse).map((k) =>
+          <button key={k} data-use={k} className={`chip ${fUse === k ? 'on' : ''}`} aria-pressed={fUse === k} onClick={() => setFUse(fUse === k ? '' : k)}>{USAGE_TEXT[k] ?? '未确定'} <small>{nUse(k)}</small></button>)}
+        <Help>经验只从参考批次提取，风险经验只从原因已核实的异常批次归纳。表格里虚线框是系统初筛意见，点一下由工艺专家确定或修改。</Help>
         <span className="spacer" />
-        <button className="btn" disabled={!nUnreviewed} onClick={accept}>按初筛意见批量确定</button>
+        {nUnreviewed > 0 && <button className="btn" onClick={accept}>按初筛意见批量确定</button>}
       </div>
       {msg && <p className="ok">{msg}</p>}
-      <div className="legend-row muted">
-        {getStages().map((g) => {
-          const id = links?.steps[g.codes.find((c) => links.refs[c]?.length && rows.some((r) => r.strategies.some((x) => x.code === c))) ?? g.codes[0]]
-          return <span key={g.no + g.name} title={g.note}><i className="swatch" style={{ background: STAGE_COLOR[g.color] }} />
-            <To to={id && onto(id)} title={`${g.note}。点击查看本体中的定义`}>{g.no} {g.name}</To></span>
-        })}
-      </div>
-      {!wide && <div className="panel g-panel">
-        {shown.map((r) => <div key={r.id} className={`g-row ${cls(r.id)}`} data-batch={r.id} {...on(r.id)}>
-          <Link to={`/batches/${r.id}`}>{r.id}</Link><Bars r={r} max={max} width={width} onTip={setTip} /></div>)}
-        <div className="g-row"><span /><Axis max={max} onWidth={setWidth} /></div>
-      </div>}
-      <div className="panel overview-box">
-        <table className={`grid overview ${wide ? 'wide' : ''}`}>
-          <thead><tr><th /><th>批次</th><th>开始</th><th>用途</th><th>结果</th><th>工况</th><th>识别策略</th><th>热值</th><th className="num">总时长<br />min</th>
+      {!rows.length && !err && <Loading page>正在读取批次…</Loading>}
+      {rows.length > 0 && <div className="panel overview-box">
+        <div className="legend-row muted">
+          {getStages().map((g) => {
+            const id = links?.steps[g.codes.find((c) => links.refs[c]?.length && rows.some((r) => r.strategies.some((x) => x.code === c))) ?? g.codes[0]]
+            return <span key={g.no + g.name} title={g.note}><i className="swatch" style={{ background: STAGE_COLOR[g.color] }} />
+              <To to={id && onto(id)} title={`${g.note}。点击查看本体中的定义`}>{g.no} {g.name}</To></span>
+          })}
+        </div>
+        <table className="grid overview">
+          <thead><tr><th /><th>批次</th><th>用途</th><th>结果</th><th>工况</th><th>识别策略</th><th className="num">总时长<br />min</th>
             <th className="num">轮数</th><th className="num">COT 最低<br />℃</th><th className="num">原料压力<br />余量 MPa</th><th>标注进度</th>
-            {wide && <th className="g-cell">各步序用时 min<Axis max={max} onWidth={setWidth} /></th>}</tr></thead>
+            <th className="g-cell">各步序用时 min<Axis max={max} onWidth={setWidth} /></th></tr></thead>
           <tbody>
             {shown.map((r) => {
               const issue = r.prescreen?.issue_round
               const cause = r.trip_cause && links?.interlocks[r.trip_cause]
               return (
-                <tr key={r.id} data-batch={r.id} className={cls(r.id)} {...on(r.id)}>
+                <tr key={r.id} data-batch={r.id} className={sel.includes(r.id) ? 'picked' : ''}>
                   <td><input type="checkbox" aria-label={`选择 ${r.id}`} checked={sel.includes(r.id)} onChange={() => toggle(r.id)} /></td>
-                  <td><Link to={`/batches/${r.id}`}><b>{r.id}</b></Link></td>
-                  <td>{r.start_ts.slice(0, 16)}</td>
+                  <td><Link to={`/batches/${r.id}`}><b>{r.id}</b></Link><small>{r.start_ts.slice(0, 16)}</small></td>
                   <td><button className="tag-btn" title="确定或修改批次用途" onClick={() => setDlg({ kind: 'usage', id: r.id })}><UsageTag r={r} /></button></td>
                   <td><To to={issue && `/batches/${r.id}?seg=${encodeURIComponent(issue)}`} title={issue ? `定位到${human(issue)}` : ''}>
                     <span className={`res res-${r.result}`}>{RESULT_LABEL[r.result] ?? r.result}</span></To>
-                    {r.trip_cause && <> <To to={cause && onto(cause)} title="查看本体中的联锁">{r.trip_cause}</To></>}</td>
-                  <td className="muted cond">{COND_TEXT(r.conditions ?? {})}</td>
+                    {r.trip_cause && <small><To to={cause && onto(cause)} title="查看本体中的联锁">{r.trip_cause}</To></small>}</td>
+                  <td>{COND(r.conditions ?? {})[0]} · 热值<To to={links?.hv_level && onto(links.hv_level)} title="查看本体中的热值分级">{r.hv_level} {r.hv.toFixed(2)}</To>
+                    <small>{COND(r.conditions ?? {})[1]}</small></td>
                   <td>{r.strategy ? <button className="link" title="各阶段识别结果与本体依据" onClick={() => setDlg({ kind: 'strategy', id: r.id })}>{STRATEGY_TEXT[r.strategy] ?? r.strategy}</button> : '—'}</td>
-                  <td><To to={links?.hv_level && onto(links.hv_level)} title="查看本体中的热值分级">{r.hv_level}</To> <span className="muted">{r.hv.toFixed(2)}</span></td>
                   <td className="num">{r.total_min?.toFixed(0) ?? '—'}</td>
                   <td className="num"><To to={r.rounds ? `/compare?batches=${r.id}` : null} title="查看各轮对比">{r.rounds ?? '—'}</To></td>
                   <td className="num"><To to={r.cot_min != null && at(r, 'cot_min')} title="定位到最低点">{r.cot_min?.toFixed(1) ?? '—'}</To></td>
                   <td className="num"><To to={r.feed_p_margin_min != null && at(r, 'feed_p_margin_min')} title="定位到最低点">{r.feed_p_margin_min?.toFixed(3) ?? '—'}</To></td>
                   <td><To to={`/batches/${r.id}?todo=1`} title="查看待标注的日志"><Progress done={r.annotated} total={r.annotatable} /></To></td>
-                  {wide && <td className="g-cell"><Bars r={r} max={max} width={width} onTip={setTip} /></td>}
+                  <td className="g-cell"><Bars r={r} max={max} width={width} onTip={setTip} /></td>
                 </tr>
               )
             })}
           </tbody>
         </table>
         {!shown.length && rows.length > 0 && <p className="muted">没有符合筛选条件的批次</p>}
-      </div>
+      </div>}
       {tip && <TipBox t={tip} />}
       {cur && dlg.kind === 'usage' && <Modal title={`${cur.id} 批次用途`} onClose={() => setDlg(null)}>
         <ReviewForm id={cur.id} review={cur.review} prescreen={cur.prescreen} onSaved={(m) => { setDlg(null); setMsg(m); load() }} /></Modal>}
@@ -226,5 +207,5 @@ function Strategy({ r, links }: { r: BatchRow; links: OverviewLinks | null }) {
 
 function Progress({ done, total }: { done: number; total: number }) {
   const p = total ? Math.min(1, done / total) : 0
-  return <span className="progress"><i style={{ width: `${p * 100}%` }} /><small className="muted">{done}/{total}</small></span>
+  return <span className="progress"><i style={{ '--p': `${p * 100}%` } as React.CSSProperties} /><small className="muted">{done}/{total}</small></span>
 }

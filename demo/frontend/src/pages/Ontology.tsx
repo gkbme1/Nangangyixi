@@ -76,7 +76,7 @@ export default function OntologyPage() {
     <div className="sfc-strip"><span className="muted">步序</span>{sfc.map((s, i) => <span key={s.id} className="sfc-item">{i > 0 && <span className="arrow">→</span>}
       <button data-code={s.attrs.code} className={`chip ${s.type === 'LoopBlock' ? 'loop' : ''} ${(view === 'process' ? step : sel) === s.id ? 'on' : ''}`} title={stepLabel(s.attrs.code)} onClick={() => pick(s.id)}>
         {stepLabel(s.attrs.code)}{s.type === 'LoopBlock' && <small> 循环</small>}</button></span>)}</div>
-    <div className="onto-tabs" role="tablist" aria-label="视图">{VIEWS.map((v) => <button key={v.id} role="tab" data-view={v.id} aria-selected={v.id === view} title={v.d} className={`chip ${v.id === view ? 'on' : ''}`} onClick={() => put(sel, v.id)}>{v.t}</button>)}
+    <div className="onto-tabs tabs" role="tablist" aria-label="视图">{VIEWS.map((v) => <button key={v.id} role="tab" data-view={v.id} aria-selected={v.id === view} title={v.d} className={`chip ${v.id === view ? 'on' : ''}`} onClick={() => put(sel, v.id)}>{v.t}</button>)}
       <span className="muted">{VIEWS.find((v) => v.id === view)?.d}</span></div>
     <div className="onto-main">
       <section className="onto-body" role="tabpanel">

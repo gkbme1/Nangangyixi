@@ -114,7 +114,7 @@ export default function ExperiencesPage() {
           return <button key={c} data-code={c} className={`stage-tab ${cur === c ? 'on' : ''}`} style={colorOf(c)} aria-pressed={cur === c} disabled={!n} onClick={() => pick(c)}>
             <b>{stepNo(c)}</b><span>{stepName(c)}</span><small>{n ? `${n} 条` : '暂无'}{r > 0 && <em> · 风险 {r}</em>}</small></button> })}
       </div>
-      <div className="toolbar small exp-filter">
+      <div className="toolbar small exp-filter pills">
         {['all', 'draft', 'confirmed', 'published'].map((t) => <button key={t} className={`chip ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>{t === 'all' ? '全部' : STATUS[t]} <small className="muted">{counts[t] ?? 0}</small></button>)}
         <button className={`chip ${showMore || more ? 'on' : ''}`} aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>更多筛选</button>
         <Help label="在线怎么选" className="pick-rule">在线只给 1 条主建议，最多附带 1 条动作顺序不同的可选做法。<RankRules />风险经验和操作时机不参与排序，符合条件时单独提示。</Help>
@@ -122,7 +122,7 @@ export default function ExperiencesPage() {
         {tab !== 'case' && LOOPS.includes(cur) && <><button className="btn" onClick={() => setBrief('effect')}>本阶段综合分析</button>
           <button className="btn primary ai-main" onClick={() => setBrief('ai')}>AI 综合诊断</button></>}
       </div>
-      {showMore && <div className="toolbar small more-filter">
+      {showMore && <div className="toolbar small more-filter pills">
         <span className="kind-pick">类型 {['all', 'Experience', 'StateJudgement', 'RiskPattern', 'OpExperience'].map((k) => <button key={k} className={`chip small ${kind === k ? 'on' : ''}`} disabled={tab === 'case'} onClick={() => setKind(k)}>{k === 'all' ? '全部' : KIND[k]}</button>)}</span>
         <span className="kind-pick scope-pick">作用范围 {['all', ...SCOPES].map((k) => <button key={k} className={`chip small ${scope === k ? 'on' : ''}`} disabled={tab === 'case'} onClick={() => setScope(k)}>{k === 'all' ? '全部' : k}</button>)}</span>
         <span className="kind-pick">其他记录 {(['rejected', 'case', 'fact'] as const).map((t) => <button key={t} className={`chip small ${tab === t ? 'on' : ''}`} title={{ rejected: '', case: '某一轮实际怎么做、结果如何，不是经验', fact: '历史上做过，但没有找到稳定的触发条件，不会发布' }[t]} onClick={() => setTab(tab === t ? 'all' : t)}>{STATUS[t]} <small className="muted">{counts[t] ?? 0}</small></button>)}</span>

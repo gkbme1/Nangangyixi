@@ -1,3 +1,4 @@
+import { Loading } from './Loading'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type EffectPractice, type EffectView } from '../api'
@@ -12,7 +13,7 @@ export function EffectCompare({ block, onOpen, onStandard }: { block: string; on
   const [d, setD] = useState<EffectView | null>(null)
   const [err, setErr] = useState('')
   useEffect(() => { exp.effect(block).then(setD).catch((e) => setErr(e instanceof Error ? e.message : String(e))) }, [block])
-  if (!d) return err ? <p className="error">{err}</p> : <p className="muted">正在统计各种做法的效果…</p>
+  if (!d) return err ? <p className="error">{err}</p> : <Loading>正在统计各种做法的效果…</Loading>
   const has = Object.keys(d.standard).length > 0
   const sum = Object.values(d.standard).reduce((s, x) => s + x.weight, 0)
   return <div className="effect">

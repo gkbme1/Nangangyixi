@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { meta, type MechCrit, type MechMark, type Mechanisms } from '../api'
@@ -253,13 +254,13 @@ export default function MechanismsPage() {
   const [sp, setSp] = useSearchParams()                       // 标签记在地址里：从本体浏览返回时仍在原来那一页
   const cur = SECTIONS.find((s) => s.id === sp.get('tab')) ?? SECTIONS[0]
   useEffect(() => { meta.mechanisms().then(setM).catch((e) => setErr(String(e))) }, [])
-  if (!m) return <div className="page"><h2>策略与机制</h2>{err ? <p className="error">{err}</p> : <p className="muted">读取中…</p>}</div>
+  if (!m) return <div className="page"><h2>策略与机制</h2>{err ? <p className="error">{err}</p> : <Loading>读取中…</Loading>}</div>
   const body: Record<string, ReactNode> = { segment: <Segment m={m} />, distill: <Distill m={m} />, online: <Online m={m} />, edit: <Editable m={m} /> }
   return (
     <div className="page mech">
       <div className="toolbar"><h2>策略与机制</h2><span className="tag">本体 {m.version}</span>
         <span className="muted">只读。数值取自当前本体版本和正在生效的配置；选“快速”参数组演示时，时间类数值按比例缩短。</span></div>
-      <div className="mech-nav" role="tablist" aria-label="本页内容">{SECTIONS.map((s, i) => (
+      <div className="mech-nav tabs" role="tablist" aria-label="本页内容">{SECTIONS.map((s, i) => (
         <button key={s.id} role="tab" aria-selected={s === cur} className={`chip ${s === cur ? 'on' : ''}`} onClick={() => setSp({ tab: s.id }, { replace: true })}>{i + 1} {s.t}</button>))}</div>
       <section key={cur.id} id={`mech-${cur.id}`} role="tabpanel" aria-label={cur.t} className="panel mech-sec">{body[cur.id]}</section>
     </div>

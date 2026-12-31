@@ -123,7 +123,7 @@ function Local({ graph, types, rels, sel, pick, modes }: Props & { modes: ReactN
   }, [nodes, links, two, rels, sel])
 
   return <>
-    <div className="toolbar">{modes}<span className="muted onto-hop">范围</span>
+    <div className="toolbar pills">{modes}<span className="muted onto-hop">范围</span>
       <button className={`chip small ${two ? '' : 'on'}`} onClick={() => setDeep(false)}>直接关系</button>
       <button className={`chip small ${two ? 'on' : ''}`} onClick={() => setDeep(true)}>两层关系</button>
       <span className="muted" data-nodes={nodes.length}>{nodes.length} 个节点</span></div>

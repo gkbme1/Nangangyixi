@@ -34,17 +34,16 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   const n = (r) => rows.filter((x) => x.result === r).length
   await shot('off1_overview')
   check('离线1 总览', rows.length === 12 && n('trip') === 1 && n('abnormal') === 1, `批次 ${rows.length}，停车 ${n('trip')}，异常 ${n('abnormal')}`)
-  // 1b. 上下布局：色条与表格悬停联动；策略弹窗链接到本体；总览上可直接确定用途
-  await page.getByRole('button', { name: '上下', exact: true }).click()
+  // 1b. 一个批次一行、色条在行内；用途筛选切换页面后保留；策略弹窗链接到本体；总览上可直接确定用途
   const id0 = rows[1].id
-  await page.locator(`.g-row[data-batch="${id0}"]`).hover()
-  const linked = await page.locator('table.overview tr.hov').getAttribute('data-batch')
+  const oneRow = await page.evaluate(() => [...document.querySelectorAll('table.overview tbody tr')].every((t) => t.querySelector('.g-bar')) && document.documentElement.scrollWidth <= innerWidth)
+  await page.locator('.usage-bar [data-use=unreviewed]').click()
   await page.getByRole('button', { name: '对比', exact: true }).click()
   await page.waitForURL(/#\/compare/)
   await page.locator('.topbar').getByRole('link', { name: '历史批次', exact: true }).click()
   await page.waitForSelector('.g-bar')
-  const kept = await page.locator('.g-panel').count()                  // 切换页面后布局不变
-  await page.getByRole('button', { name: '左右', exact: true }).click()
+  const kept = await page.locator('.usage-bar [data-use=unreviewed].on').count()
+  await page.locator('.usage-bar .chip').first().click()
   const tr0 = page.locator(`table.overview tr[data-batch="${id0}"]`)
   await tr0.locator('.tag-btn').click()
   const usable = await page.locator('.modal .review-box button').count()
@@ -53,7 +52,7 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await page.locator('.modal a').first().click()
   await page.waitForSelector('.detail h2, .detail h3')
   const menu1 = await page.locator('.topbar nav a, .topbar > a').allInnerTexts()
-  check('离线1b 总览联动与链接', menu1.filter((x) => x !== '投料导航 Demo').join() === '历史批次,经验库,在线导航' && linked === id0 && kept === 1 && usable === 4 && page.url().includes('/ontology?obj=SFC'), `悬停 ${id0} → 表格 ${linked}；用途可选 ${usable} 项；策略 → ${decodeURIComponent(page.url().split('obj=')[1] ?? '')}`)
+  check('离线1b 总览联动与链接', menu1.filter((x) => x !== '投料导航 Demo').join() === '历史批次,经验库,在线导航' && oneRow && kept === 1 && usable === 4 && page.url().includes('/ontology?obj=SFC'), `一个批次一行 ${oneRow}；用途可选 ${usable} 项；策略 → ${decodeURIComponent(page.url().split('obj=')[1] ?? '')}`)
 
   // 2. 正常批次：色带与轮次；点 A 第 2 轮 → 前后 10 min 日志，相关置顶、无关可折叠
   const normal = rows.find((r) => r.result === 'normal')

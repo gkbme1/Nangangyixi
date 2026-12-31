@@ -1,3 +1,4 @@
+import { Loading } from './Loading'
 import { notify, useCanOperate } from '../lib/conn'
 import { human, roundLabel, stageOf, stepLabel, stepName, stepNo } from '../lib/steps'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -189,7 +190,7 @@ function TracePanel({ sessionId, sug }: { sessionId: number; sug: Suggestion }) 
   const [tr, setTr] = useState<any>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({ basis: true })
   useEffect(() => { online.trace(sessionId, sug.id).then(setTr).catch(() => setTr({ error: true })) }, [sessionId, sug.id])
-  if (!tr) return <div className="muted">加载依据链…</div>
+  if (!tr) return <Loading>加载依据链…</Loading>
   if (tr.error) return <div className="error">依据链不可用（会话已结束）</div>
   const T = (k: string, title: string, n: number) => (
     <div className="trace-head" onClick={() => setOpen({ ...open, [k]: !open[k] })}>{open[k] ? '▾' : '▸'} {title} <span className="muted">（{n}）</span></div>

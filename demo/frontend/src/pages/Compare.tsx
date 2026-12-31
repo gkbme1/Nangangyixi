@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading'
 import { roundLabel, stepLabel } from '../lib/steps'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -66,12 +67,11 @@ export default function ComparePage() {
       <div className="toolbar">
         <Link to="/batches" className="muted">← 历史批次</Link>
         <h2>批次对比</h2>
-        <span>步序</span>
-        {blocks.map((b) => <button key={b} className={`chip ${b === block ? 'on' : ''}`} onClick={() => setSp({ block: b, batches: sel.join(',') })}>{stepLabel(b)}</button>)}
-        {loading && <span className="muted">计算中…</span>}
+        <span className="pills"><span className="muted">步序</span>{blocks.map((b) => <button key={b} className={`chip ${b === block ? 'on' : ''}`} onClick={() => setSp({ block: b, batches: sel.join(',') })}>{stepLabel(b)}</button>)}</span>
+        {loading && data && <Loading>计算中…</Loading>}
         <span className="spacer" /><Link className="btn" to={`/experiences?stage=${block}&brief=1`}>本阶段综合分析</Link>
       </div>
-      <div className="panel batch-pick">
+      <div className="panel batch-pick pills">
         <span className="muted">批次（最多 8 个）</span>
         {all.map((b) => (
           <button key={b.id} className={`chip small ${sel.includes(b.id) ? 'on' : ''}`} onClick={() => toggle(b.id)}>
@@ -80,6 +80,7 @@ export default function ComparePage() {
           </button>))}
       </div>
       {err && <p className="error">{err}</p>}
+      {loading && !data && <Loading page>正在对齐各批次的曲线…</Loading>}
       {data && <>
         <div className="cmp-charts">
           {charts.map((c) => <div key={c.meta.key} className="panel" style={{ height: 240 }}><EChart option={c.option} /></div>)}

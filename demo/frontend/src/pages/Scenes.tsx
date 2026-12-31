@@ -1,3 +1,4 @@
+import { Loading } from '../components/Loading'
 import { Help } from '../components/Help'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -26,14 +27,14 @@ export default function ScenesPage() {
     exp.assess().then(setRate).catch(bad)
   }, [])
   if (err) return <div className="page bad">{err}</div>
-  if (!d) return <div className="page muted">正在统计历史样本…</div>
+  if (!d) return <Loading page>正在统计历史样本…</Loading>
   const sel = d.scenes.find((s) => s.id === selId)
   const live = items.filter((i) => i.status !== 'rejected' && i.status !== 'withdrawn')
   const best = (t: ExpItem['type']) => live.filter((i) => i.type === t).sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || a.attrs.bind_to.localeCompare(b.attrs.bind_to) || (rate[b.id]?.batches ?? 0) - (rate[a.id]?.batches ?? 0))[0]
   return (
     <div className="page scenes">
       <div className="toolbar"><Link to="/experiences" className="muted">← 经验库</Link><h2>工况场景</h2>{d.note && <Help>{d.note}</Help>}</div>
-      <div className="toolbar">
+      <div className="toolbar pills">
         <button className={`chip ${cat === '' ? 'on' : ''}`} onClick={() => setCat('')}>全部场景 <small className="muted">{d.scenes.length}</small></button>
         {d.categories.map((c) => <button key={c.id} className={`chip ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(c.id)}>{c.name}</button>)}
       </div>

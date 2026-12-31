@@ -1,7 +1,8 @@
+import { Loading } from '../components/Loading'
 import { roundLabel, stageOf, stepLabel, stepNo } from '../lib/steps'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { offline, STRATEGY_TEXT, type Alarm, type LogRow, type Segment, type Trend } from '../api'
+import { offline, STRATEGY_TEXT, USAGE_TEXT, type Alarm, type LogRow, type Segment, type Trend } from '../api'
 import { ReviewForm, UsageTag } from '../components/Review'
 import { Help } from '../components/Help'
 import { DistillDialog } from '../components/Distill'
@@ -32,7 +33,7 @@ const pad = (n: number) => String(n).padStart(2, '0')
 const fmt = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 
 /** 趋势 / 日志区高度：窗口高度减去上方工具栏、步序条 */
-const boxHeight = () => Math.max(580, window.innerHeight - 350)
+const boxHeight = () => Math.max(580, window.innerHeight - 264)
 
 /** 批次详情（§8.3）：步骤色带 + 趋势分组 + 时间窗日志 + 标注 + 边界修正。 */
 export default function BatchDetailPage() {
@@ -50,6 +51,7 @@ export default function BatchDetailPage() {
   const [brush, setBrush] = useState<[number, number] | null>(null)
   const [editing, setEditing] = useState(false)
   const [distilling, setDistilling] = useState(false)
+  const [openUse, setOpenUse] = useState<boolean | null>(null)       // 展开批次用途表单；还没确定用途的批次默认展开
   const [pickId, setPickId] = useState<number | null>(null)          // 正在改标注的那条日志
   const [opened, setOpened] = useState<number[]>([])                 // 点开的折叠行
   const [msg, setMsg] = useState('')
@@ -162,8 +164,9 @@ export default function BatchDetailPage() {
   }
 
   if (err) return <div className="page"><p className="error">{err}</p></div>
-  if (!info) return <div className="page muted">加载中…</div>
-  const b = info.batch
+  if (!info) return <Loading page>正在读取批次…</Loading>
+  const b = info.batch, cond = b.conditions ?? {}
+  const showUse = openUse ?? !b.review
   const steps = segs.filter((s) => s.kind !== 'round' && s.code !== 'PREP')
   const rounds = (code: string) => segs.filter((s) => s.kind === 'round' && s.parent === code)
   const rows = (logs?.logs ?? []).filter((r) => (!sel || !onlyRel || r.relevant) && (!onlyTodo || (r.symbol && !r.label)))
@@ -187,16 +190,20 @@ export default function BatchDetailPage() {
         <h2>{b.id}</h2>
         <span className={`res res-${b.result}`}>{RESULT_LABEL[b.result] ?? b.result}</span>
         {b.trip_cause && <span className="error">{b.trip_cause}</span>}
-        <span className="muted" title={`本体 ${segs[0]?.onto_version ?? '—'}`}>{b.start_ts.slice(0, 16)} · 热值{b.hv_level} · {STRATEGY_TEXT[b.strategy_label] ?? '做法未识别'}</span>
+        <button className="tag-btn" aria-expanded={showUse} title="确定或修改批次用途" onClick={() => setOpenUse(!showUse)}><UsageTag r={{ review: b.review, prescreen: b.prescreen }} /> <small className="muted">{showUse ? '▴' : '▾'}</small></button>
+        <span className="muted" title={`本体 ${segs[0]?.onto_version ?? '—'}`}>{[b.start_ts.slice(0, 16), cond.feed_type, cond.charge_type, cond.other_furnace && `另一台炉${cond.other_furnace}`, `热值${b.hv_level}`, STRATEGY_TEXT[b.strategy_label] ?? '做法未识别'].filter(Boolean).join(' · ')}</span>
         <span className="spacer" />
         <button className="btn" title="把本批次的系统建议一次确认下来；人工标过的不会被覆盖。剧本里标明调过头的轮同时标为“调整过量”"
           onClick={async () => { const r = await offline.preset(id); setMsg(`已采纳系统建议 ${r.labeled} 条，人工标注未改动`); reload(); loadLogs() }}>
           采纳全部建议</button>
       </div>
 
-      <ReviewPanel b={b} onSaved={(m) => { setMsg(m); reload() }} />
+      {showUse && <div className="panel">
+        {b.review && <div className="muted">{b.review.reviewer} {b.review.ts.slice(0, 16).replace('T', ' ')} 确定为{USAGE_TEXT[b.review.usage]}{b.review.reason && `：${b.review.reason}`}</div>}
+        <ReviewForm id={b.id} review={b.review} prescreen={b.prescreen} onSaved={(m) => { setOpenUse(false); setMsg(m); reload() }} /></div>}
 
-      <div className="seg-strip panel">
+      <div className="panel seg-panel">
+      <div className="seg-strip">
         {steps.map((s) => (
           <div key={s.id} className="seg-col" style={{ '--c': STAGE_COLOR[stageOf(s.code)?.color ?? 'gray'] } as React.CSSProperties}>
             <button data-code={s.code} className={`chip ${s.kind === 'loop' ? 'loop' : ''} ${sel?.id === s.id ? 'on' : ''}`} title={s.name} onClick={() => zoomTo(s)}>
@@ -215,7 +222,7 @@ export default function BatchDetailPage() {
       </div>
 
       {sel && (
-        <div className="sel-bar panel">
+        <div className="sel-bar">
           <b>{sel.kind === 'round' ? `步序 ${stepNo(sel.parent ?? '')} · ${roundLabel(sel.code)}` : `步序 ${stepLabel(sel.code)}`}</b>
           <span className="muted">{fmtTime(sel.start_ts)} – {sel.end_ts ? fmtTime(sel.end_ts) : '…'} · {sel.auto_or_manual === 'manual' ? '人工修正' : '自动识别'}</span>
           {sel.kind === 'round' && <span className="label-btns">轮效果：
@@ -234,7 +241,8 @@ export default function BatchDetailPage() {
           {sel.auto_or_manual === 'manual' && <button className="btn" onClick={async () => { await offline.revertSegment(sel.id); reload() }}>恢复自动结果</button>}
         </div>
       )}
-      {!sel && <div className="sel-bar panel muted">点一个步序或轮次，只看这一段的曲线和日志</div>}
+      {!sel && <div className="sel-bar muted">点一个步序或轮次，只看这一段的曲线和日志</div>}
+      </div>
       {msg && <p className="ok">{msg}</p>}
       {distilling && sel?.kind === 'round' && <DistillDialog key={sel.id} seg={sel} batch={b.id} review={b.review} prescreen={b.prescreen}
         onReviewed={(m) => { setMsg(m); reload() }} onClose={() => setDistilling(false)} />}
@@ -245,7 +253,7 @@ export default function BatchDetailPage() {
             <TrendLegend trend={trend} />
             <BatchTrend trend={trend} segs={segs} sel={sel} toMin={toMin} clock={clock} zoom={zoom} cursor={cursor} alarm={alarm} editing={editing}
               onSelect={zoomTo} onPick={pickLog} onBrush={setBrush} height={boxH - 34} />
-          </> : <p className="muted">加载趋势…</p>}
+          </> : <Loading>加载趋势…</Loading>}
         </div>
 
         <div className="logs-side" style={{ height: boxH + 10 }}>
@@ -288,24 +296,6 @@ export default function BatchDetailPage() {
           </div>
         </div>
       </div>
-    </div>
-  )
-}
-
-/** 批次用途（概要设计 v0.3 §3.2.3）：系统初筛意见 → 专家确定（参考 / 异常 / 排除 / 待确定），记录确定人、时间、理由。 */
-function ReviewPanel({ b, onSaved }: { b: any; onSaved: (m: string) => void }) {
-  const [open, setOpen] = useState(!b.review)
-  const c = b.conditions ?? {}
-  return (
-    <div className="panel">
-      <div className="toolbar small">
-        <b>批次用途</b> <UsageTag r={{ review: b.review, prescreen: b.prescreen }} />
-        {b.review && <span className="muted">{b.review.reviewer} · {b.review.ts.slice(0, 16).replace('T', ' ')}{b.review.reason && ` · ${b.review.reason}`}</span>}
-        <span className="muted">工况：{[c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`, c.hv_level && `热值${c.hv_level}`].filter(Boolean).join(' · ')}</span>
-        <span className="spacer" />
-        <button className="btn small" onClick={() => setOpen(!open)}>{open ? '收起' : b.review ? '修改用途' : '确定用途'}</button>
-      </div>
-      {open && <ReviewForm id={b.id} review={b.review} prescreen={b.prescreen} onSaved={(m) => { setOpen(false); onSaved(m) }} />}
     </div>
   )
 }

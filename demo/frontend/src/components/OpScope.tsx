@@ -1,3 +1,4 @@
+import { Loading } from './Loading'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { exp, type Assess, type CardRow, type ExpItem, type OpScopes } from '../api'
@@ -25,7 +26,7 @@ export function ScopePanel({ version, onOpen, onChanged }: { version: number; on
     try { setErr(''); await exp.setScope(key, v); await load(); onChanged(`“${name}”的作用范围已改，重新提取后生效。`) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
   }
   if (err && !d) return <p className="error">{err}</p>
-  if (!d) return <p className="muted">正在统计每种操作…</p>
+  if (!d) return <Loading>正在统计每种操作…</Loading>
   if (!d.rows.length) return <p className="muted">没有参考批次的操作记录。请先到“历史批次”确定参考批次。</p>
   return <>
     <p>每种操作按哪种范围总结。系统已初判，专家可以改。<Help>系统按出现比例、次数和位置初判。日志里的先后顺序只说明操作发生在哪里，不能证明为什么操作。</Help></p>

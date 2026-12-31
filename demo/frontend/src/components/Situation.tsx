@@ -1,3 +1,4 @@
+import { Loading } from './Loading'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { situation as api, type SitGroup, type SitHit, type SitLeaf, type SitQuantity, type Situation, type SitTrial, type SitValues } from '../api'
@@ -63,7 +64,7 @@ export function SituationEditor({ value, onChange, disabled, block, seg, risk, p
         result={(l) => (busy ? undefined : trial?.self?.leaves[order.indexOf(l)])}
         onChange={(g) => onChange(g && g.items.length ? g : null)} />
       {!order.length && !aux && <p className="warn-text">△ 没有条件，任何情况都{risk ? '会触发' : '适用'}</p>}
-      {!vals && !disabled && <p className="muted">正在统计参考轮的范围…</p>}
+      {!vals && !disabled && <Loading>正在统计参考轮的范围…</Loading>}
       {!ready && !aux && <p className="muted">条件填完后自动试算</p>}
       {busy && <p className="muted">试算中…</p>}
       {err && <p className="error">{err}</p>}
