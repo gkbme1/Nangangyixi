@@ -70,7 +70,8 @@ export default function OntologyPage() {
 
   return <div className="onto">
     <div className="toolbar"><h2>本体浏览</h2>
-      <label>版本&nbsp;<select value={version ?? ''} onChange={(e) => setVersion(e.target.value)}>{versions.map((v) => <option key={v.version} value={v.version}>{v.version} · {v.note || v.created_ts}</option>)}</select></label>
+      <label>版本&nbsp;<select value={version ?? ''} onChange={(e) => setVersion(e.target.value)}>{versions.map((v) => <option key={v.version} value={v.version}>{v.version} · {v.created_ts.slice(0, 16).replace('T', ' ')}</option>)}</select></label>
+      <span className="onto-note muted" title={versions.find((v) => v.version === version)?.note}>{versions.find((v) => v.version === version)?.note}</span>
       <span className="muted">只读；修改本体请编辑 config/ontology 后执行发布</span></div>
     <div className="sfc-strip"><span className="muted">步序</span>{sfc.map((s, i) => <span key={s.id} className="sfc-item">{i > 0 && <span className="arrow">→</span>}
       <button data-code={s.attrs.code} className={`chip ${s.type === 'LoopBlock' ? 'loop' : ''} ${(view === 'process' ? step : sel) === s.id ? 'on' : ''}`} title={stepLabel(s.attrs.code)} onClick={() => pick(s.id)}>

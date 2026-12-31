@@ -968,7 +968,7 @@ class NavSession:
             return {"kind": "permit", "text": "许可核对：满足全部条件后点“进入主流程”"}
         if not r.is_loop:
             name = self.onto[f"SFC:{self.stage}"].attrs.get("name")
-            return {"kind": "step", "text": f"步 {self.stage}：{name}"}
+            return {"kind": "step", "text": name}
         if r.round is not None:
             return {"kind": "executing", "text": f"第 {r.round_no} 轮执行中，等待稳态"}
         if not (steady and steady.ok):

@@ -3,9 +3,15 @@ import type * as echarts from 'echarts'
 import { EChart } from './EChart'
 import type { Alarm, Segment, Trend } from '../api'
 import { getStages, stageOf, stepLabel } from '../lib/steps'
-import { fmtTime, GRID, HEARTH_COLOR, SERIES, STAGE_COLOR, TEXT2, alpha, textW } from '../lib/viz'
+import { fmtTime, GRID, HEARTH_COLOR, STAGE_COLOR, TEXT2, alpha, textW } from '../lib/viz'
 
-const CONSTRAINT_COLOR = [SERIES[0], SERIES[1], SERIES[2], SERIES[6], SERIES[7]]
+/** 安全余量：炉膛颜色不变，不同的约束用线型区分；跨炉的用灰色 */
+const LINE_TYPES = ['solid', 'dotted', 'dashed'] as const
+const marginLine = (g: Trend['groups'][number], s: Trend['groups'][number]['series'][number]) => {
+  const ids = [...new Set(g.series.map((x) => x.constraint))]
+  const own = HEARTH_COLOR[s.hearth] && s.hearth
+  return { color: own ? HEARTH_COLOR[s.hearth] : TEXT2, type: own ? LINE_TYPES[ids.indexOf(s.constraint) % LINE_TYPES.length] : 'solid' as const }
+}
 const INK = '#1f2328'
 const LEFT = 52, RIGHT = 14, STRIP_H = 44
 
@@ -53,8 +59,8 @@ export function BatchTrend(p: Props) {
     trend.groups.forEach((g, gi) => g.series.forEach((s, si) => series.push({
       name: s.name, type: 'line', xAxisIndex: gi, yAxisIndex: gi, showSymbol: false, sampling: 'lttb',
       data: s.data.map((v, i) => [xs[i], v]),
-      lineStyle: { width: s.dashed ? 1 : 1.8, type: s.dashed ? 'dashed' : 'solid' },
-      color: s.constraint ? CONSTRAINT_COLOR[si % CONSTRAINT_COLOR.length] : HEARTH_COLOR[s.hearth] ?? TEXT2,
+      lineStyle: { width: s.dashed ? 1 : 1.8, type: s.constraint ? marginLine(g, s).type : s.dashed ? 'dashed' : 'solid' },
+      color: s.constraint ? marginLine(g, s).color : HEARTH_COLOR[s.hearth] ?? TEXT2,
       ...(si === 0 ? {
         markArea: { silent: true, data: areas },
         markLine: { silent: true, symbol: 'none', label: { show: false },
@@ -79,10 +85,10 @@ export function BatchTrend(p: Props) {
         return { type: 'group', children: [
           { type: 'rect', shape: { x: x0, y, width: w, height: hh, r: 2 },
             style: { fill: solid ? d.color : alpha(d.color, d.on ? 0.55 : 0.22), opacity: hit && !d.on ? 0.4 : 1, stroke: d.on ? INK : 'transparent', lineWidth: d.on ? 1.5 : 0 } },
-          ...(text ? [{ type: 'text', style: { text, x: x0 + w / 2, y: y + hh / 2, align: 'center', verticalAlign: 'middle', fontSize: 10, fill: solid && !(hit && !d.on) ? '#fff' : INK, opacity: hit && !d.on ? 0.7 : 1 } }] : []),
+          ...(text ? [{ type: 'text', style: { text, x: x0 + w / 2, y: y + hh / 2, align: 'center', verticalAlign: 'middle', fontSize: 12, fill: solid && !(hit && !d.on) ? '#fff' : INK, opacity: hit && !d.on ? 0.7 : 1 } }] : []),
         ] }
       } })
-    // 悬停提示：每组一行，A / B 并列；约束余量只列最小的一条
+    // 悬停提示：每组一行，A / B 并列；安全余量只列最小的一条
     const tip = (ps: any) => {
       const list = (Array.isArray(ps) ? ps : [ps]).filter((x: any) => x.axisIndex < n && x.value?.[1] != null)
       if (!list.length) return ''
@@ -105,16 +111,16 @@ export function BatchTrend(p: Props) {
       grid: [...trend.groups.map((_, i) => ({ left: LEFT, right: RIGHT, top: top + (h + gap) * i, height: h, outerBoundsMode: 'none' })), { left: LEFT, right: RIGHT, top: 4, height: STRIP_H, outerBoundsMode: 'none' }],
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       tooltip: { trigger: 'axis', confine: true, padding: [4, 8], formatter: tip,
-        axisPointer: { type: 'line' }, textStyle: { fontSize: 11 } },
+        axisPointer: { type: 'line' }, textStyle: { fontSize: 12 } },
       xAxis: all.map((i) => ({ type: 'value', gridIndex: i, min: 0, max: xMax,
         axisPointer: { show: i < n, label: { formatter: (v: any) => clock(v.value) } },
         axisLine: { show: i < n }, axisTick: { show: i < n }, splitLine: { show: false },
-        axisLabel: { show: i === n - 1, color: TEXT2, fontSize: 10, alignMinLabel: 'left', alignMaxLabel: 'right', hideOverlap: true, formatter: (v: number) => clock(v) } })),
+        axisLabel: { show: i === n - 1, color: TEXT2, fontSize: 11, alignMinLabel: 'left', alignMaxLabel: 'right', hideOverlap: true, formatter: (v: number) => clock(v) } })),
       yAxis: [...trend.groups.map((g, i) => ({ type: 'value', gridIndex: i, scale: true, name: `${g.name}（${g.unit}）`, nameTextStyle: { color: TEXT2, align: 'left' },
-        nameGap: 5, splitNumber: 2, axisLabel: { color: TEXT2, fontSize: 10 }, splitLine: { lineStyle: { color: GRID } } })),
+        nameGap: 5, splitNumber: 2, axisLabel: { color: TEXT2, fontSize: 11 }, splitLine: { lineStyle: { color: GRID } } })),
       { type: 'value', gridIndex: n, min: 0, max: 1, show: false }],
       dataZoom: [{ type: 'inside', xAxisIndex: all, filterMode: 'weakFilter', ...dz }, { type: 'slider', xAxisIndex: all, filterMode: 'weakFilter', height: 16, bottom: 4, showDetail: false, ...dz }],
-      brush: editing ? { xAxisIndex: all.slice(0, n), brushLink: 'all', brushMode: 'single', transformable: true, brushStyle: { color: 'rgba(244,114,48,0.15)', borderColor: '#f47230' } } : undefined,
+      brush: editing ? { xAxisIndex: all.slice(0, n), brushLink: 'all', brushMode: 'single', transformable: true, brushStyle: { color: 'rgba(23,102,194,0.15)', borderColor: '#1766c2' } } : undefined,
       toolbox: { show: false },
       series,
     }
@@ -189,15 +195,16 @@ export function BatchTrend(p: Props) {
   )
 }
 
-/** 曲线图例：炉膛颜色固定；约束余量每条单独一色。 */
+/** 曲线图例：炉膛颜色固定；安全余量用线型区分不同约束。 */
 export function TrendLegend({ trend }: { trend: Trend }) {
   const g = trend.groups.find((x) => x.series.some((s) => s.constraint))
-  const L = ({ c, t, dash }: { c: string; t: string; dash?: boolean }) => <span><i className="ln" style={{ borderTop: `2px ${dash ? 'dashed' : 'solid'} ${c}` }} />{t}</span>
+  const L = ({ c, t, dash }: { c: string; t: string; dash?: string }) => <span><i className="ln" style={{ borderTop: `2px ${dash ?? 'solid'} ${c}` }} />{t}</span>
   return (
     <div className="trend-legend muted">
-      <L c={HEARTH_COLOR.A} t="炉膛 A" /><L c={HEARTH_COLOR.B} t="炉膛 B" /><L c={TEXT2} t="设定值" dash />
+      <L c={HEARTH_COLOR.A} t="炉膛 A" /><L c={HEARTH_COLOR.B} t="炉膛 B" /><L c={TEXT2} t="设定值" dash="dashed" />
       {g && <span>{g.name}：</span>}
-      {g?.series.map((s, i) => <L key={s.name} c={CONSTRAINT_COLOR[i % CONSTRAINT_COLOR.length]} t={s.name} />)}
+      {g?.series.filter((s, i, a) => a.findIndex((x) => x.constraint === s.constraint) === i).map((s) =>
+        <L key={s.name} c={TEXT2} dash={marginLine(g, s).type} t={HEARTH_COLOR[s.hearth] && s.hearth ? s.name.replace(` ${s.hearth}`, '') : s.name} />)}
     </div>
   )
 }

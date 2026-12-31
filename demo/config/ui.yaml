@@ -5,7 +5,7 @@ trend_groups:
   - {name: 底部燃料输出, unit: "%", series: [{expr: h.qic_op, label: "QIC"}]}
   - {name: DS, unit: kg/h, series: [{expr: h.coils.coil_ds, agg: mean, label: "DS/组"}]}
   - {name: 氧含量, unit: "%", series: [{expr: furnace.o2, label: "O2"}]}
-  - {name: 约束余量, unit: "% 限值", constraints: [LIMIT-02, LIMIT-03, CROSS-01]}
+  - {name: 安全余量, unit: "% 限值", constraints: [LIMIT-02, LIMIT-03, CROSS-01]}
 log_window: {pre_min: 10, post_min: 10}
 # 历史批次各列的链接：热值 → 本体对象；极值列 → 详情页定位到最低点（趋势组名 / 约束编号）
 overview_links:

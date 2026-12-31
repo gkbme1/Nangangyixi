@@ -45,6 +45,7 @@ const listening = (port) => {
   await page.click('.topbar >> text=在线')
   await page.click('text=开始导航')
   await page.waitForSelector('.nav-top')
+  await page.click('.nav-top >> text=演示')
   const [dcs] = await Promise.all([app.waitForEvent('window'), page.click('text=模拟 DCS 面板')])
   await dcs.waitForSelector('.dcs-body')
   ok('DCS 面板独立窗口', dcs.url().includes('#/dcs/'), dcs.url())

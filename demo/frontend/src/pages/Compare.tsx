@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { STRATEGY_TEXT, offline, type BatchRow, type RoundFeat } from '../api'
 import { Help } from '../components/Help'
 import { EChart } from '../components/EChart'
+import { SYMBOL_TEXT } from '../lib/useNav'
 import { GRID, RESULT_LABEL, SERIES, TEXT2 } from '../lib/viz'
 
 type Data = Awaited<ReturnType<typeof offline.compare>>
@@ -90,7 +91,7 @@ export default function ComparePage() {
               <thead><tr><th>顺序</th><th className="num">轮数</th></tr></thead>
               <tbody>{data.skeletons.map((s) => (
                 <tr key={s.skeleton} className={`clickable ${hiSkel === s.skeleton ? 'cur' : ''}`} onClick={() => setHiSkel(hiSkel === s.skeleton ? null : s.skeleton)}>
-                  <td>{s.skeleton.split('→').map((x, i) => <span key={i}>{i > 0 && <span className="arrow"> → </span>}<span className="tag">{x}</span></span>)}</td>
+                  <td>{s.skeleton.split('→').map((x, i) => <span key={i}>{i > 0 && <span className="arrow"> → </span>}<span className="tag">{SYMBOL_TEXT[x] ?? x}</span></span>)}</td>
                   <td className="num">{s.count}</td></tr>))}</tbody>
             </table>
           </div>
@@ -103,7 +104,7 @@ export default function ComparePage() {
               <tbody>{rounds.map((r) => (
                 <tr key={r.batch + r.round}>
                   <td><i className="swatch" style={{ background: colorOf(r.batch) }} /> <Link to={`/batches/${r.batch}`}>{r.batch}</Link></td>
-                  <td>{r.no}</td><td className="muted">{r.skeleton_text}</td>
+                  <td>{r.no}</td><td className="muted">{r.skeleton_text?.split('→').map((x) => SYMBOL_TEXT[x] ?? x).join(' → ')}</td>
                   <td className="num">{r.feed_step.toFixed(2)}</td><td className="num">{r.fuel_delta.toFixed(2)}</td>
                   <td className="num">{r.fuel_ratio?.toFixed(2) ?? '—'}</td><td className="num">{r.fuel_delay_s?.toFixed(0) ?? '—'}</td>
                   <td className="num">{r.settle_min.toFixed(1)}</td><td className="num">{r.wait_min?.toFixed(1) ?? '—'}</td>

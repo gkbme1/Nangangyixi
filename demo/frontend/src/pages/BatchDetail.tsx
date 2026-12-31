@@ -300,7 +300,7 @@ function ReviewPanel({ b, onSaved }: { b: any; onSaved: (m: string) => void }) {
     <div className="panel">
       <div className="toolbar small">
         <b>批次用途</b> <UsageTag r={{ review: b.review, prescreen: b.prescreen }} />
-        {b.review && <span className="muted">{b.review.reviewer} · {b.review.ts}{b.review.reason && ` · ${b.review.reason}`}</span>}
+        {b.review && <span className="muted">{b.review.reviewer} · {b.review.ts.slice(0, 16).replace('T', ' ')}{b.review.reason && ` · ${b.review.reason}`}</span>}
         <span className="muted">工况：{[c.feed_type, c.charge_type, c.other_furnace && `另一台炉${c.other_furnace}`, c.hv_level && `热值${c.hv_level}`].filter(Boolean).join(' · ')}</span>
         <span className="spacer" />
         <button className="btn small" onClick={() => setOpen(!open)}>{open ? '收起' : b.review ? '修改用途' : '确定用途'}</button>

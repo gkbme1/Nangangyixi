@@ -4,7 +4,7 @@ import { useParams } from 'react-router-dom'
 import { online } from '../api'
 import type { DcsTag, Snapshot } from '../api'
 import { notify, useCanOperate } from '../lib/conn'
-import { HEARTH_COLOR } from '../lib/viz'
+import { HEARTH_DARK } from '../lib/viz'
 import { SYMBOL_TEXT, fmtSim, useNav } from '../lib/useNav'
 
 /** 模拟 DCS 面板（§9.7）：独立页面，扮演 DCS。所有写入都在这里（或由自动演示的模拟操作员完成）。
@@ -51,7 +51,7 @@ export default function DcsPage() {
         </div>
         {groups.hearths.map(({ h, main, coils }) => (
           <div key={h} className="dcs-col">
-            <section className="dcs-box" style={{ borderTopColor: HEARTH_COLOR[h] }}>
+            <section className="dcs-box" style={{ borderTopColor: HEARTH_DARK[h] }}>
               <h4>炉膛 {h}</h4>
               {main.map((t) => <Control key={t.tag} t={t} snap={snap} write={write} />)}
             </section>
@@ -75,7 +75,7 @@ function Readings({ snap }: { snap: Snapshot }) {
     <div className="dcs-read">
       {items.map(([k, label, d]) => (
         <div key={k} className="rd"><span>{label}</span>
-          {hs.map((h) => <b key={h} style={{ color: HEARTH_COLOR[h] }}>{h} {last[`${k}.${h}`] == null ? '—' : (last[`${k}.${h}`] as number).toFixed(d)}</b>)}
+          {hs.map((h) => <b key={h} style={{ color: HEARTH_DARK[h] }}>{h} {last[`${k}.${h}`] == null ? '—' : (last[`${k}.${h}`] as number).toFixed(d)}</b>)}
         </div>
       ))}
       <div className="rd"><span>负荷</span><b>{last.load_pct == null ? '—' : `${(last.load_pct as number).toFixed(1)} %`}</b></div>
@@ -123,7 +123,7 @@ function FieldBox({ snap, id, setMsg }: { snap: Snapshot; id: number; setMsg: (s
       {Object.keys(snap.lit).sort().map((h) => (
         <div key={h} className="ctl">
           <span className="ctl-name">炉膛 {h} 二级喷枪</span>
-          <span className="lit"><i style={{ width: `${(snap.lit[h] / snap.burners) * 100}%`, background: HEARTH_COLOR[h] }} /></span>
+          <span className="lit"><i style={{ width: `${(snap.lit[h] / snap.burners) * 100}%`, background: HEARTH_DARK[h] }} /></span>
           <span className="pv">{snap.lit[h]}/{snap.burners}</span>
           <button className="btn" disabled={snap.lit[h] >= snap.burners}
                   onClick={async () => { const r = await online.dcsLight(id, h).catch(notify); if (r) setMsg(r.ok ? null : `炉膛 ${h} 无法点火：喷枪阀未开或压力未建立`) }}>点燃一支</button>

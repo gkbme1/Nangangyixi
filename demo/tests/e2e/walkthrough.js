@@ -537,6 +537,12 @@ const check = (step, ok, detail) => { results.push({ step, ok: !!ok, detail }); 
   await shot('on2_suggestion_trace', '.nav-center')
   check('在线2 建议与依据', /依据 \d+ 个历史批次/.test(card) && !card.includes(rec.id) && tr.includes(rec.id) && tr.includes(v1) && /第 [\d,\s]+ 轮|轮/.test(tr),
     `建议卡“${card.match(/依据 \d+ 个[^\n看]*/)?.[0]}”；依据面板写明 ${rec.id}（${v1}），展开到证据批次与轮次、约束 → 联锁 → 来源`)
+  // 趋势始终留在一屏内；模拟 DCS 入口收在“演示”菜单里
+  const lay = await page.evaluate(() => ({ b: Math.round(document.querySelector('.nav-bottom').getBoundingClientRect().bottom), h: innerHeight, dash: /第 - 轮/.test(document.body.innerText) }))
+  await page.locator('.nav-top').getByRole('button', { name: /^演示/ }).click()
+  const inMenu = await page.locator('.menu-list').getByText('模拟 DCS 面板').count()
+  await page.keyboard.press('Escape')
+  check('在线2 一屏布局', lay.b <= lay.h && !lay.dash && inMenu === 1 && (await page.locator('.menu-list').count()) === 0, `趋势底边 ${lay.b} / 窗口高 ${lay.h}；“演示”菜单含模拟 DCS 面板`)
   const sug2 = (await st()).suggestion
   const shut2 = !/可选做法|参照案例/.test(card)                           // 平时收起，点“更多参考”才显示
   await page.locator('.sug-more > summary').click()

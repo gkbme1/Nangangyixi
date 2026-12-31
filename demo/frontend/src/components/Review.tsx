@@ -3,7 +3,7 @@ import { offline, USAGE_TEXT, type Prescreen, type Review } from '../api'
 
 /** 用途：已确定的实心；未确定的显示系统初筛意见（虚线框）。 */
 export function UsageTag({ r }: { r: { review: Review | null; prescreen: Prescreen | null } }) {
-  if (r.review) return <span className={`usage usage-${r.review.usage}`} title={`${r.review.reviewer} ${r.review.ts}${r.review.reason ? `：${r.review.reason}` : ''}`}>{USAGE_TEXT[r.review.usage]}</span>
+  if (r.review) return <span className={`usage usage-${r.review.usage}`} title={`${r.review.reviewer} ${r.review.ts.slice(0, 16).replace('T', ' ')}${r.review.reason ? `：${r.review.reason}` : ''}`}>{USAGE_TEXT[r.review.usage]}</span>
   if (!r.prescreen) return <span className="muted">—</span>
   const p = r.prescreen
   return <span className={`usage usage-${p.suggest} usage-suggest`} title={[p.reason, ...p.outcome, ...p.process].filter(Boolean).join('；') || '结果与过程无明显问题'}>

@@ -1,12 +1,12 @@
 import { notify, useCanOperate } from '../lib/conn'
-import { human, roundLabel, stepLabel, stepName, stepNo } from '../lib/steps'
-import { useEffect, useMemo, useState } from 'react'
+import { human, roundLabel, stageOf, stepLabel, stepName, stepNo } from '../lib/steps'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Help } from './Help'
 import { EChart } from './EChart'
 import { online } from '../api'
 import type { ConstraintRow, FeedGroup, NavAction, NavEvent, Prediction, RefCase, SfcItem, Snapshot, Suggestion } from '../api'
-import { GRID, HEARTH_COLOR, TEXT2 } from '../lib/viz'
+import { GRID, HEARTH_COLOR, NAV_RESULT, STAGE_COLOR, TEXT2, alpha } from '../lib/viz'
 import { LEVEL, SYMBOL_TEXT, fmtSim } from '../lib/useNav'
 
 const sym = (s: string) => SYMBOL_TEXT[s] ?? s
@@ -15,8 +15,14 @@ const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFix
 
 // ------------------------------------------------------------------ SFC
 export function SfcPanel({ snap }: { snap: Snapshot }) {
+  const box = useRef<HTMLDivElement>(null)
+  // 换步序时把当前步滚到可见处（只滚本栏，不动整页）
+  useEffect(() => {
+    const el = box.current, cur = el?.querySelector<HTMLElement>('.st-active')
+    if (el && cur) el.scrollTop = Math.max(0, cur.offsetTop - el.clientHeight / 3)
+  }, [snap.stage])
   return (
-    <div className="panel nav-sfc">
+    <div className="panel nav-sfc" ref={box}>
       <div className="section-title">步序</div>
       {snap.sfc.map((s: SfcItem) => {
         const loop = s.type === 'LoopBlock'
@@ -100,23 +106,26 @@ const PRED_SERIES: { key: 'cot' | 'fg_p' | 'feed_p'; input: string; title: strin
   { key: 'feed_p', input: 'h.feed_p', title: '原料压力', digits: 3 },
 ]
 
-/** 5 分钟预测：COT / 燃料气压力 / 原料压力 三个小图（各自一根纵轴），A 蓝 B 橙；限值线取约束行。 */
+/** 5 分钟预测：COT / 燃料气压力 / 原料压力 三个小图（各自一根纵轴）；限值线取约束行。 */
 export function PredChart({ pred, rows, violations }: { pred: Prediction; rows: ConstraintRow[]; violations: Suggestion['violations'] }) {
   const option = useMemo(() => {
     const hs = Object.keys(pred.hearths).sort()
-    const n = PRED_SERIES.length
-    const top = 26, gap = 34, h = 76
-    const grids = PRED_SERIES.map((_, i) => ({ left: 58, right: 74, top: top + i * (h + gap), height: h }))
+    // 预测越界的量排在最前面
+    const bad = (p: { input: string }) => violations.some((v) => rows.find((r) => r.id === v.id)?.input === p.input)
+    const list = [...PRED_SERIES.filter(bad), ...PRED_SERIES.filter((p) => !bad(p))]
+    const n = list.length
+    const top = 44, gap = 28, h = 60
+    const grids = list.map((_, i) => ({ left: 58, right: 74, top: top + i * (h + gap), height: h }))
     const series: any[] = []
-    PRED_SERIES.forEach((p, i) => {
+    list.forEach((p, i) => {
       const row = rows.find((r) => r.input === p.input && r.level !== 'inactive')
       const lines: any[] = []
       if (row) {
         const lims = Array.isArray(row.limit) ? row.limit : [row.limit]
-        lims.forEach((l) => lines.push({ yAxis: l, label: { formatter: `${row.kind === 'interlock' ? '联锁' : '规程'} ${l}`, color: '#c62828', fontSize: 10 }, lineStyle: { color: '#c62828', type: 'dashed', width: 1 } }))
+        lims.forEach((l) => lines.push({ yAxis: l, label: { formatter: `${row.kind === 'interlock' ? '联锁' : '规程'} ${l}`, color: '#c62828', fontSize: 11 }, lineStyle: { color: '#c62828', type: 'dashed', width: 1 } }))
         if (row.red && !Array.isArray(row.limit)) {
           const y = row.op === 'le' ? row.limit + row.red : row.limit - row.red
-          lines.push({ yAxis: +y.toFixed(4), label: { formatter: `红区 ${+y.toFixed(3)}`, color: '#b26a00', fontSize: 10 }, lineStyle: { color: '#b26a00', type: 'dotted', width: 1 } })
+          lines.push({ yAxis: +y.toFixed(4), label: { formatter: `红区 ${+y.toFixed(3)}`, color: '#b26a00', fontSize: 11 }, lineStyle: { color: '#b26a00', type: 'dotted', width: 1 } })
         }
       }
       hs.forEach((hk) => {
@@ -145,29 +154,28 @@ export function PredChart({ pred, rows, violations }: { pred: Prediction; rows: 
       tooltip: { trigger: 'axis', axisPointer: { type: 'line' }, valueFormatter: (v: number) => (typeof v === 'number' ? v.toFixed(3) : v) },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: grids,
-      title: PRED_SERIES.map((p, i) => ({ text: p.title, left: grids[i].left + 4, top: grids[i].top - 20, textStyle: { fontSize: 12, fontWeight: 500, color: TEXT2 } })),
-      xAxis: PRED_SERIES.map((_, i) => ({ type: 'value', gridIndex: i, min: 0, max: pred.t[pred.t.length - 1], axisLabel: { show: i === n - 1, formatter: '{value} s', color: TEXT2 }, splitLine: { show: false }, axisLine: { lineStyle: { color: GRID } } })),
-      yAxis: PRED_SERIES.map((_, i) => ({ type: 'value', gridIndex: i, scale: true, splitNumber: 2, axisLabel: { color: TEXT2 }, splitLine: { lineStyle: { color: GRID } } })),
+      title: list.map((p, i) => ({ text: p.title, left: grids[i].left + 4, top: grids[i].top - 20, textStyle: { fontSize: 12, fontWeight: 500, color: TEXT2 } })),
+      xAxis: list.map((_, i) => ({ type: 'value', gridIndex: i, min: 0, max: pred.t[pred.t.length - 1], axisLabel: { show: i === n - 1, formatter: '{value} s', color: TEXT2 }, splitLine: { show: false }, axisLine: { lineStyle: { color: GRID } } })),
+      yAxis: list.map((_, i) => ({ type: 'value', gridIndex: i, scale: true, splitNumber: 2, axisLabel: { color: TEXT2 }, splitLine: { lineStyle: { color: GRID } } })),
       series,
     }
   }, [pred, rows, violations])
-  return <EChart option={option} style={{ height: 26 + 3 * 76 + 2 * 34 + 24 }} />
+  return <EChart option={option} style={{ height: 44 + 3 * 60 + 2 * 28 + 24 }} />
 }
 
 // ---------------------------------------------------------- actions table
 function ActionsTable({ actions }: { actions: NavAction[] }) {
   return (
     <table className="grid actions">
-      <thead><tr><th>时刻</th><th>炉膛</th><th>动作</th><th>位号</th><th className="num">当前</th><th className="num">目标</th><th className="num">调整量</th></tr></thead>
+      <thead><tr><th>时刻</th><th>炉膛</th><th>动作</th><th className="num">当前</th><th className="num">目标</th><th className="num">调整量</th></tr></thead>
       <tbody>
         {actions.map((a, i) => (
           <tr key={i} title={a.note}>
             <td className="num">+{a.t_s.toFixed(0)} s</td>
             <td><span className="swatch" style={{ background: HEARTH_COLOR[a.hearth] }} />{a.hearth}</td>
-            <td>{sym(a.symbol)}</td>
-            <td><code>{a.tags.join(', ')}</code></td>
+            <td>{sym(a.symbol)}<code>{a.tags.join(', ')}</code></td>
             <td className="num">{num(a.from)}</td>
-            <td className="num"><b>{num(a.to)}</b></td>
+            <td className="num act-to"><b>{num(a.to)}</b></td>
             <td className="num">{signed(a.delta)}</td>
           </tr>
         ))}
@@ -246,7 +254,7 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
   if (sug.kind === 'step') {
     return (
       <div className="panel sug-card">
-        <div className="sug-head"><h3 className="card-title">步序 {sug.step} 操作要点</h3></div>
+        <div className="sug-head"><h3 className="card-title">步序 {stepNo(sug.step)} 操作要点</h3></div>
         <div className="sug-text">{sug.text}</div>
         {sug.hint && <div className="muted">提示：{sug.hint}</div>}
         {snap.confirm_pending && (
@@ -270,11 +278,11 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
       <div className="sug-head">
         <h3 className="card-title">步序 {stepLabel(sug.step)} · 第 {sug.round_no} 轮建议</h3>
         <span className={`st st-sug-${sug.status}`}>{SUG_STATUS[sug.status] ?? sug.status}</span>
+        {g && <span className="sug-why">{g.type === 'Experience' ? `依据${g.batches ? ` ${g.batches} 个` : ''}历史批次的常用做法` : '没有适用的已发布经验，按默认规则'}{few && <span className="warn-text">（{few}）</span>}
+        <button className="link" onClick={() => setShowTrace(!showTrace)}>{showTrace ? '收起依据' : '看依据'}</button></span>}
         <span className="spacer" />
         <span className="muted">{sug.ts.slice(11)} 给出</span>
       </div>
-      {g && <div className="sug-why">{g.type === 'Experience' ? `依据${g.batches ? ` ${g.batches} 个` : ''}历史批次的常用做法` : '没有适用的已发布经验，按默认规则'}{few && <span className="warn-text">（{few}）</span>}
-        <button className="link" onClick={() => setShowTrace(!showTrace)}>{showTrace ? '收起依据' : '看依据'}</button></div>}
       {sug.confidence?.level === 'low' && (
         <div className="lowconf-box"><b>{sug.confidence.text}</b>：{sug.confidence.reasons?.join('；')}。本轮不显示预测。</div>
       )}
@@ -297,15 +305,18 @@ export function SuggestionCard({ snap, reasons }: { snap: Snapshot; reasons: str
           <button className={`chip ${view === 'alt' ? 'on' : ''}`} onClick={() => setView('alt')}>备选建议</button>
         </div>
       )}
+      <div className="sug-body"><div>
       <ActionsTable actions={cur.actions} />
-      <div className="muted">
+      <div className="sug-wait">
         {[sug.wait_min && `稳定 ${sug.wait_min} min 后下一轮`, sug.confidence?.level === 'low' ? '' : cur.settle_s != null ? `预计 ${cur.settle_s.toFixed(0)} s 回稳` : '5 分钟内未回稳'].filter(Boolean).join(' · ')}
       </div>
+      </div>
       {cur.prediction && <PredChart pred={cur.prediction} rows={snap.constraints} violations={cur.violations} />}
+      </div>
       {sug.risk_hits.length > 0 && (
         <div className="risk-box">! 历史风险提示：{sug.risk_hits.map((r) => <div key={r.id}><b>{r.id}</b> {human(r.message)}</div>)}</div>
       )}
-      <div className="toolbar">
+      <div className="toolbar sug-acts">
         <button className="btn" disabled={sug.status !== 'shown' || !can} onClick={() => online.ack(snap.id, sug.id).catch(notify)}>已阅</button>
         <button className="btn" disabled={!active || !can} onClick={() => setRejecting(!rejecting)}>不采纳</button>
       </div>
@@ -361,7 +372,7 @@ function Spark({ ys }: { ys: number[] }) {
   return (
     <svg width={w} height={h} className="spark" aria-label="之后 5 分钟 COT 变化">
       <line x1={0} x2={w} y1={z} y2={z} stroke="#c9ced6" strokeDasharray="2 2" />
-      <polyline points={pts} fill="none" stroke="#2a6fdb" strokeWidth={2} />
+      <polyline points={pts} fill="none" stroke="#4a5260" strokeWidth={2} />
     </svg>
   )
 }
@@ -543,17 +554,17 @@ export function TrendPanel({ snap }: { snap: Snapshot }) {
   const last = snap.trend[n - 1]?.t ?? 0
   const option = useMemo(() => {
     const hs = Object.keys(snap.lit).sort()
-    const top = 24, gap = 30, h = 70
-    const grids = TREND_PANELS.map((_, i) => ({ left: 56, right: 16, top: top + i * (h + gap), height: h }))
+    const w = 100 / TREND_PANELS.length
+    const grids = TREND_PANELS.map((_, i) => ({ left: `${(i * w + 4.2).toFixed(2)}%`, width: `${(w - 5.4).toFixed(2)}%`, top: 46, bottom: 26 }))
     const bands = snap.sfc.filter((s) => s.start !== null).map((s, i) => [
-      { xAxis: s.start! / 60, name: ((s.end ?? last) - s.start!) / Math.max(last, 1) > 0.05 ? stepNo(s.code) : '', itemStyle: { color: s.type === 'LoopBlock' ? 'rgba(0,184,148,0.10)' : (i % 2 ? 'rgba(93,100,112,0.06)' : 'rgba(93,100,112,0.12)') } },
+      { xAxis: s.start! / 60, name: ((s.end ?? last) - s.start!) / Math.max(last, 1) > 0.05 ? stepNo(s.code) : '', itemStyle: { color: alpha(STAGE_COLOR[stageOf(s.code)?.color ?? 'gray'], i % 2 ? 0.08 : 0.14) } },
       { xAxis: (s.end ?? last) / 60 },
     ])
     const series: any[] = []
     TREND_PANELS.forEach((p, i) => hs.forEach((hk, j) => series.push({
       name: `炉膛 ${hk}`, type: 'line', xAxisIndex: i, yAxisIndex: i, showSymbol: false, lineStyle: { width: 2 }, color: HEARTH_COLOR[hk],
       data: snap.trend.map((pt) => [pt.t! / 60, pt[`${p.key}.${hk}`]]),
-      markArea: i === 0 && j === 0 ? { silent: true, label: { position: 'insideTop', color: TEXT2, fontSize: 10 }, data: bands } : undefined,
+      markArea: j === 0 ? { silent: true, label: { position: 'insideTop', color: TEXT2, fontSize: 11 }, data: bands } : undefined,
     })))
     return {
       animation: false,
@@ -561,15 +572,15 @@ export function TrendPanel({ snap }: { snap: Snapshot }) {
       tooltip: { trigger: 'axis', valueFormatter: (v: number) => (typeof v === 'number' ? v.toFixed(3) : v) },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: grids,
-      title: TREND_PANELS.map((p, i) => ({ text: p.title, left: grids[i].left + 4, top: grids[i].top - 20, textStyle: { fontSize: 12, fontWeight: 500, color: TEXT2 } })),
-      xAxis: TREND_PANELS.map((_, i) => ({ type: 'value', gridIndex: i, min: 0, max: Math.max(5, Math.ceil(last / 60)), axisLabel: { show: i === TREND_PANELS.length - 1, formatter: '{value} min', color: TEXT2 }, splitLine: { show: false } })),
+      title: TREND_PANELS.map((p, i) => ({ text: p.title, left: grids[i].left, top: 22, padding: 0, textStyle: { fontSize: 12, fontWeight: 500, color: TEXT2 } })),
+      xAxis: TREND_PANELS.map((_, i) => ({ type: 'value', gridIndex: i, min: 0, max: Math.max(5, Math.ceil(last / 60)), axisLabel: { formatter: '{value} min', color: TEXT2, hideOverlap: true }, splitLine: { show: false } })),
       yAxis: TREND_PANELS.map(() => ({ type: 'value', scale: true, splitNumber: 2, axisLabel: { color: TEXT2 }, splitLine: { lineStyle: { color: GRID } } })).map((y, i) => ({ ...y, gridIndex: i })),
       series,
     }
     // 每 10 个点重绘一次即可
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [Math.floor(n / 5), snap.sfc.length, snap.stage, snap.round])
-  return <EChart option={option} style={{ height: 24 + 3 * 70 + 2 * 30 + 26 }} />
+  return <EChart option={option} style={{ height: '100%', minHeight: 180 }} />
 }
 
 // ------------------------------------------------------------- events
@@ -585,7 +596,7 @@ export const evText = (e: NavEvent): string => human(rawEvText(e))
 function rawEvText(e: NavEvent): string {
   switch (e.kind) {
     case 'stage_change': return `进入步序 ${stepLabel(e.stage)}`
-    case 'suggestion': return `第 ${e.round_no ?? '-'} 轮建议（${stepLabel(e.step)}）${e.generated_by ? ' · ' + e.generated_by : ''}${e.violations ? ` · 预测越界 ${e.violations} 项` : ''}${e.risk_hits?.length ? ' · 命中风险 ' + e.risk_hits.join(',') : ''}`
+    case 'suggestion': return `${e.round_no == null ? '操作要点' : `第 ${e.round_no} 轮建议`}（${stepLabel(e.step)}）${e.generated_by ? ' · ' + e.generated_by : ''}${e.violations ? ` · 预测越界 ${e.violations} 项` : ''}${e.risk_hits?.length ? ' · 命中风险 ' + e.risk_hits.join(',') : ''}`
     case 'predicted_violation': return `建议 #${e.suggestion} 预测越界：${e.items.map((i: any) => `${i.group} ${i.name} ${(+i.value).toFixed(i.value > 50 ? 1 : 3)}`).join('；')}${e.alternative ? ` → 备选：${e.alternative}` : ''}`
     case 'round_start': return `${e.round} 开始${e.suggestion !== null && e.suggestion !== undefined ? `（对应建议 #${e.suggestion}）` : e.text ? `（${e.text}）` : ''}`
     case 'round_end': return `${e.round} 结束（稳态）`
@@ -602,7 +613,7 @@ function rawEvText(e: NavEvent): string {
     case 'suggestion_ack': return `建议 #${e.suggestion} 已阅`
     case 'suggestion_reject': return `建议 #${e.suggestion} 不采纳：${e.reason}`
     case 'autopilot': return `自动演示${e.on ? `开启（延时 ${e.delay_s} s，幅度 ×${e.scale}）` : '关闭'}`
-    case 'finished': return `导航结束：${e.result}`
+    case 'finished': return `导航结束：${NAV_RESULT[e.result] ?? e.result}`
     case 'data_bad': return `数据异常：${e.tag} ${e.quality}`
     case 'data_ok': return `${e.tag} 数据恢复`
     case 'no_advice': return e.text + (e.cases?.length ? `（参照 ${e.cases.join('、')}）` : '')
@@ -652,10 +663,10 @@ export function HintPanel({ snap }: { snap: Snapshot }) {
 // ------------------------------------------------------------- summary
 export function SummaryPanel({ s }: { s: any }) {
   if (!s) return null
-  const R: Record<string, string> = { completed: '投料完成', aborted: '中止', stopped: '手动结束', timeout: '超时' }
+
   return (
     <div className="panel summary">
-      <h3 className="card-title">复盘摘要 · {R[s.result] ?? s.result}</h3>
+      <h3 className="card-title">复盘摘要 · {NAV_RESULT[s.result] ?? s.result}</h3>
       <div className="kpis">
         <div><b>{s.total_min}</b><span>总用时 min</span></div>
         <div><b>{s.adoption_rate === null ? '—' : `${Math.round(s.adoption_rate * 100)}%`}</b><span>建议采纳率（{s.adopted}/{s.suggestions}）</span></div>

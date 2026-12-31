@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { online } from '../api'
 import type { OnlineConfig } from '../api'
 import { useCanOperate } from '../lib/conn'
+import { NAV_RESULT } from '../lib/viz'
 
 /** 在线首页：选场景、倍速、是否自动演示，启动导航；历史会话。 */
 export default function OnlineStartPage() {
@@ -65,7 +66,7 @@ export default function OnlineStartPage() {
         <table className="grid">
           <thead><tr><th>#</th><th>炉号</th><th>参数组</th><th>场景</th><th>开始</th><th>结束</th><th>结果</th><th>本体版本</th><th /></tr></thead>
           <tbody>{(all ? sessions : sessions.slice(0, 8)).map((s) => (
-            <tr key={s.id}><td>{s.id}</td><td>{s.furnace ?? 'F-001'}</td><td>{s.profile ?? '标准'}</td><td>{s.scenario}</td><td>{s.start_ts}</td><td>{s.end_ts ?? ''}</td><td>{s.result ?? (s.live ? '进行中' : '')}</td><td>{s.onto_version}</td>
+            <tr key={s.id}><td>{s.id}</td><td>{s.furnace ?? 'F-001'}</td><td>{s.profile ?? '标准'}</td><td>{s.scenario}</td><td>{s.start_ts.replace('T', ' ')}</td><td>{s.end_ts?.replace('T', ' ') ?? ''}</td><td>{NAV_RESULT[s.result] ?? s.result ?? (s.live ? '进行中' : '未正常结束')}</td><td>{s.onto_version}</td>
               <td><Link to={`/online/${s.id}`}>{s.live ? '进入导航' : '查看记录'}</Link>{s.live && <> · <a href={`#/dcs/${s.id}`} target={`dcs-${s.id}`}>DCS 面板</a></>}</td></tr>))}</tbody>
         </table>
         {!all && sessions.length > 8 && <button className="link" onClick={() => setAll(true)}>全部 {sessions.length} 条</button>}
